@@ -74,7 +74,7 @@ func (a *api) systemRecovery(w http.ResponseWriter, r *http.Request) {
 	}
 	q.jobs[kind].delay = 0
 	a.startRecoveryLocked(r.Context(), kind, finish)
-	current.Tasks[idx].State = "running"
+	current.Tasks[idx] = recoveryTask{ID: id, State: "running"}
 	current.Revision = openwrt.Revision([]any{q.version, current.Tasks})
 	q.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")

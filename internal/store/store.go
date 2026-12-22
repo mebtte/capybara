@@ -50,7 +50,9 @@ func databasePath(root, path string) (string, error) {
 // DatabasePath 让在线更新的快照和恢复记录也使用同一真实目录.
 func DatabasePath(path string) (string, error) { return databasePath("/", path) }
 
-func connect(path string) (*sql.DB, error) {
+// OpenPrivate 供主库和独立历史库共用私有目录校验及事务设置.
+// 两个库分别初始化各自的表结构.
+func OpenPrivate(path string) (*sql.DB, error) {
 	path, err := DatabasePath(path)
 	if err != nil {
 		return nil, err

@@ -12,6 +12,14 @@ const pendingSuffix = ".pending"
 
 var candidateName = regexp.MustCompile("^" + regexp.QuoteMeta(downloadPrefix) + "[0-9]{1,10}$").MatchString
 
+// IsRecoveryRecord 供整目录迁移使用. 兼顾同一目录内的自定义数据库,
+// 按更新恢复使用的候选名识别记录, 保留文件名相似的其它文件.
+func IsRecoveryRecord(filename string) bool {
+	stem, ok := strings.CutSuffix(filename, ownerSuffix)
+	i := strings.LastIndex(stem, downloadPrefix)
+	return ok && i > 0 && candidateName(stem[i:])
+}
+
 func absent(path string) bool {
 	_, err := os.Lstat(path)
 	return os.IsNotExist(err)

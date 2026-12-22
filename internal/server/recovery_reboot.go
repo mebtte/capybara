@@ -14,7 +14,11 @@ func (a *api) upgradeRebootGuard(ctx context.Context) bool {
 		return false
 	}
 	err := a.runtime.UpgradeRebootGuard(ctx)
+	if errors.Is(err, openwrt.ErrTaskPending) {
+		a.scheduleRecovery(recoverTasks)
+	}
 	conflict := errors.Is(err, openwrt.ErrCronConflict)
+	a.rebootBlocked.Store(conflict)
 	retry := err != nil && !conflict
 	previous := a.rebootPending.Swap(retry)
 	switch {

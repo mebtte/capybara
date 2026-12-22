@@ -62,7 +62,7 @@ func (f deviceField[R]) finish(change deviceChange[R]) error {
 }
 
 func (f deviceField[R]) recover(ctx context.Context) error {
-	unlock, err := lockDeviceDHCP(ctx)
+	unlock, err := f.client.lockDeviceDHCP(ctx)
 	if err != nil {
 		return err
 	}

@@ -39,7 +39,7 @@ test("手机和电脑编辑同一设备限速, 过期的修改和取消都要重
     await page.getByRole("button", { name: /Living-Room/ }).tap();
     const panel = page.locator(".device-limits");
     const button = (name: string) => page.getByRole("button", { name, exact: true });
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("dialog", { name: /^(设置|修改)限速$/ });
     await button("修改限速").waitFor();
     async function reloadAfterConflict() {
       await panel.getByText(/限速已变化.*重新加载.*再次确认/).waitFor();

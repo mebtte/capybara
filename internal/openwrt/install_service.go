@@ -22,7 +22,10 @@ func (i serviceInstaller) bootLinks() (int, error) {
 			continue
 		}
 		if err != nil || link != "../init.d/capybara" && link != "/etc/init.d/capybara" {
-			return 0, fmt.Errorf("请核对开机和关机链接 %s", path)
+			if err == nil {
+				err = fmt.Errorf("请核对开机和关机链接 %s", path)
+			}
+			return 0, installCheck("migration_boot", filepath.Join("/etc/rc.d", name), err)
 		}
 		count++
 	}

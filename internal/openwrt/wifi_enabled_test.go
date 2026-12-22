@@ -42,7 +42,7 @@ func isolatedWireless(t *testing.T, wireless string, reload func() error) *Clien
 		"uci.cursor()", fmt.Sprintf("uci.cursor(%q, %q, %q)", dir, dir+"/delta", dir+"/overlay"),
 		`require("ubus").connect(null, 1)`, "null",
 	)
-	c := New()
+	c := testClient(t)
 	c.wifiRoot = root
 	c.run = func(cmd *exec.Cmd) error {
 		if slices.Equal(cmd.Args, []string{"/usr/sbin/nft", "-n", "list", "chain", "inet", "fw4", "capybara_access"}) {

@@ -31,3 +31,7 @@ export function capacity(bytes: number, round?: (n: number) => number) {
   }
   return `${(round ?? Math.round)(bytes * 100) / 100} ${capacityUnits[unit]}`;
 }
+
+export function date(seconds?: number) {
+  return seconds ? new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false }) : "暂无";
+}

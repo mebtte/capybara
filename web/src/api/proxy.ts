@@ -4,11 +4,13 @@ import { logRequestId, readJSON, request, responseError, SessionError, withReque
 
 export interface ProxyService {
   revision: string;
+  packageRevision?: string;
   installed: boolean;
   enabled: boolean;
   running: boolean;
   version: string;
   recommended: string;
+  latest?: string;
   downloadUrl: string;
   size: number;
   rollback: boolean;
@@ -19,8 +21,11 @@ export interface ProxyService {
 
 type Destination = { id: string; name: string; revision: string; current?: string };
 export type ProxyNode = { name: string; alive: boolean; delay: number };
+export const subscriptionHours = [1, 12, 24, 0] as const;
+type UpdateHours = typeof subscriptionHours[number];
 export interface Subscription extends Destination {
   autoUpdate: boolean;
+  updateHours: UpdateHours;
   nodes: ProxyNode[];
   updatedAt?: number;
   nextAt?: number;
@@ -38,24 +43,42 @@ export interface Group extends Destination {
 }
 
 export type DeviceProxy = { mac: string; revision: string; mode: "smart" | "global"; target: string };
-export type ProxyRules = { revision: string; direct: string[]; proxy: string[]; updatedAt?: number; error?: string };
+export type RuleEntry = { mode: "direct" | "proxy"; value: string; remark?: string };
+export interface ProxyRules {
+  revision: string;
+  direct: string[];
+  proxy: string[];
+  remarks?: Record<string, string>;
+  updateTarget?: string;
+  updateRevision: string;
+  updatedAt?: number;
+  error?: string;
+}
 export interface ProxyState {
   service: ProxyService;
-  task: { state: "idle" | "running" | "success" | "failed"; action?: string; progress?: string; reason?: string };
+  task: {
+    state: "idle" | "running" | "success" | "failed";
+    action?: string;
+    progress?: string;
+    downloaded?: number;
+    reason?: string;
+  };
   subscriptions: Subscription[];
   groups: Group[];
   devices: DeviceProxy[];
   rules: ProxyRules;
 }
 
-export type ServiceAction = "install" | "start" | "stop" | "repair" | "rollback" | "uninstall";
+export type ServiceAction = "install" | "check-update" | "update" | "start" | "stop" | "repair" | "rollback" | "uninstall";
 export type ProxyCommand = { revision: string } & (
   | { action: ServiceAction | "refresh-rules" }
-  | { action: "subscription"; id?: string; name: string; autoUpdate: boolean; url?: string }
+  | { action: "subscription"; id?: string; name: string; updateHours: UpdateHours; url?: string }
   | { action: "group"; id?: string; name: string; strategy: Group["strategy"]; members: Member[] }
   | { action: "delete" | "refresh" | "test"; id: string }
   | { action: "device"; mac: string; mode: DeviceProxy["mode"] | "direct"; target: string }
-  | { action: "rules"; direct: string[]; proxy: string[] }
+  | ({ action: "rule"; original?: RuleEntry } & RuleEntry)
+  | { action: "delete-rule"; original: RuleEntry }
+  | { action: "rule-update-target"; target: string }
 );
 export type ProxyChange = ProxyCommand | { action: "upload"; revision: string; file: File };
 
@@ -69,20 +92,42 @@ function count(value: number) {
   return Number.isFinite(value) && value >= 0;
 }
 
+function kernelVersion(value: unknown) {
+  return text(value) && /^v\d+\.\d+\.\d+$/.test(value);
+}
+
 function destination(row: Destination) {
   return text(row?.id) && !!row.id && text(row.name) && isRevision(row.revision)
     && (row.current === undefined || text(row.current));
+}
+
+export function validRuleRemark(value: string) {
+  return [...value].length <= 128 && !/[\p{Cc}\uFFFD]/u.test(value);
+}
+
+function validRemarks({ direct, proxy, remarks }: ProxyRules) {
+  if (remarks === undefined) return true;
+  if (!remarks || typeof remarks !== "object" || Array.isArray(remarks)) return false;
+  const addresses = new Set([...direct, ...proxy]);
+  return Object.entries(remarks).every(([address, note]) => addresses.has(address)
+    && text(note) && !!note && note.trim() === note && validRuleRemark(note));
 }
 
 // Go 的空切片可能编码为 null. 校验写入时要引用的 ID 和版本, 以及主动打开的下载地址.
 function valid(data: ProxyState) {
   const { service, rules, task } = data ?? {};
   if (!service || !rules || !task || !isRevision(service.revision) || !isRevision(rules.revision)
+    || !isRevision(rules.updateRevision)
+    || (service.packageRevision !== undefined && !isRevision(service.packageRevision))
     || !["idle", "running", "failed", "success"].includes(task.state)
+    || (task.downloaded !== undefined && (!Number.isSafeInteger(task.downloaded)
+      || task.downloaded < 0 || task.downloaded > service.size))
     || [task.reason, task.progress, service.reason, rules.error].some(v => v !== undefined && !text(v))
     || ![service.installed, service.enabled, service.running, service.rollback].every(v => typeof v === "boolean")
-    || !text(service.version) || !text(service.recommended) || !text(service.downloadUrl)
-    || (service.downloadUrl && !/^https:\/\/github\.com\/MetaCubeX\/mihomo\/releases\/download\/[\w.-]+\/[\w.-]+\.gz$/.test(service.downloadUrl))
+    || !text(service.version) || !kernelVersion(service.recommended)
+    || (service.latest !== undefined && !kernelVersion(service.latest))
+    || (service.downloadUrl !== "" && service.downloadUrl !==
+      `https://github.com/MetaCubeX/mihomo/releases/download/${service.recommended}/mihomo-linux-arm64-${service.recommended}.gz`)
     || ![service.size, service.upload, service.download].every(count)) return false;
   if (data.groups === null) data.groups = [];
   if (data.subscriptions === null) data.subscriptions = [];
@@ -90,6 +135,7 @@ function valid(data: ProxyState) {
   if (rules.direct === null) rules.direct = [];
   if (rules.proxy === null) rules.proxy = [];
   return [rules.direct, rules.proxy].every(list => Array.isArray(list) && list.every(text))
+    && validRemarks(rules)
     && Array.isArray(data.devices) && data.devices.every(d => validMAC(d?.mac) && isRevision(d.revision)
       && ["smart", "global"].includes(d.mode) && text(d.target))
     && Array.isArray(data.groups) && data.groups.every(group => {
@@ -98,10 +144,13 @@ function valid(data: ProxyState) {
       return Array.isArray(group.members) && group.members.every(m => text(m?.subscription) && text(m.node));
     })
     && Array.isArray(data.subscriptions) && data.subscriptions.every(sub => {
-      if (!destination(sub) || typeof sub.autoUpdate !== "boolean" || (sub.error !== undefined && !text(sub.error))) return false;
+      if (!destination(sub) || !subscriptionHours.includes(sub.updateHours) || sub.autoUpdate !== (sub.updateHours > 0)
+        || (sub.error !== undefined && !text(sub.error))) return false;
       if (sub.nodes === null) sub.nodes = [];
       return Array.isArray(sub.nodes) && sub.nodes.every(n => text(n?.name) && typeof n.alive === "boolean" && count(n.delay));
-    });
+    })
+    && (rules.updateTarget === undefined || rules.updateTarget === ""
+      || data.groups.some(g => g.id === rules.updateTarget) || data.subscriptions.some(s => s.id === rules.updateTarget));
 }
 
 async function read(response: Response): Promise<ProxyState | null> {

@@ -10,11 +10,18 @@ export interface SpeedProgress {
 }
 
 type Direction = "download" | "upload";
+// 方向内的计时单位为毫秒, 速率为截至采样时的平均带宽.
+export interface BandwidthSample {
+  direction: Direction;
+  elapsed: number;
+  mbps: number;
+}
+
 const binary = "application/octet-stream";
 const probe = 32 * 1024;
 const maxBlock = 16 * 1024 * 1024;
 const maxBytes = 1024 * 1024 * 1024;
-const duration = 3000;
+export const bandwidthDuration = 3000;
 const expired = Symbol("expired");
 class SpeedError extends Error {
   constructor(text: string, response?: Response) {
@@ -60,7 +67,7 @@ function blockSize(bytes: number, ms: number) {
   return Math.min(maxBlock, Math.max(4096, 2 ** Math.round(Math.log2(estimate))));
 }
 
-async function bandwidth(signal: AbortSignal, direction: Direction, update: (fraction: number, mbps: number) => void) {
+async function bandwidth(signal: AbortSignal, direction: Direction, update: (fraction: number, sample: BandwidthSample) => void) {
   // 上传共用只读缓冲区, 每轮按实际大小创建视图.
   const buffer = direction === "upload" ? new Uint8Array(maxBlock) : undefined;
   const send = (n: number) => transfer(signal, n, buffer?.subarray(0, n));
@@ -72,9 +79,13 @@ async function bandwidth(signal: AbortSignal, direction: Direction, update: (fra
   let completed = 0;
   let reported = start;
 
+  function publish(fraction: number, elapsed: number) {
+    update(fraction, { direction, elapsed, mbps: completed * 8 / (elapsed * 1000) });
+  }
+
   async function worker() {
     let size = initial;
-    while (remaining > 0 && performance.now() - start < duration) {
+    while (remaining > 0 && performance.now() - start < bandwidthDuration) {
       // 两路请求共享总量上限, 先预留传输额度, 成功后按同一段实际耗时计算合计速率.
       const n = Math.min(size, remaining);
       remaining -= n;
@@ -84,8 +95,8 @@ async function bandwidth(signal: AbortSignal, direction: Direction, update: (fra
       completed += n;
       if (now - reported >= 100) {
         const elapsed = now - start;
-        const fraction = Math.max(elapsed / duration, completed / (maxBytes - probe));
-        update(Math.min(0.98, fraction), completed * 8 / (elapsed * 1000));
+        const fraction = Math.max(elapsed / bandwidthDuration, completed / (maxBytes - probe));
+        publish(Math.min(0.98, fraction), elapsed);
         reported = now;
       }
       size = blockSize(n, now - began);
@@ -95,12 +106,12 @@ async function bandwidth(signal: AbortSignal, direction: Direction, update: (fra
   else await worker();
   const elapsed = performance.now() - start;
   if (!completed || elapsed <= 0) throw new SpeedError("测速用时异常, 请重试");
-  update(1, completed * 8 / (elapsed * 1000));
+  publish(1, elapsed);
 }
 
 export async function runSpeedTest(
   signal: AbortSignal,
-  onProgress: (progress: SpeedProgress) => void,
+  onProgress: (progress: SpeedProgress, sample?: BandwidthSample) => void,
 ): Promise<SpeedProgress | null> {
   const cancel = new AbortController();
   const timeout = AbortSignal.timeout(25_000);
@@ -108,11 +119,11 @@ export async function runSpeedTest(
   const result: SpeedProgress = {
     phase: "latency", progress: 0, latency: null, jitter: null, download: null, upload: null,
   };
-  function report(phase: SpeedProgress["phase"], progress: number) {
+  function report(phase: SpeedProgress["phase"], progress: number, sample?: BandwidthSample) {
     task.throwIfAborted();
     result.phase = phase;
     result.progress = progress;
-    onProgress({ ...result });
+    onProgress({ ...result }, sample);
   }
   try {
     report("latency", 0);
@@ -136,9 +147,10 @@ export async function runSpeedTest(
     for (const direction of ["download", "upload"] as const) {
       const base = direction === "download" ? 0.1 : 0.55;
       report(direction, base);
-      await bandwidth(task, direction, (fraction, rate) => {
-        result[direction] = rate;
-        report(direction, base + fraction * 0.45);
+      await bandwidth(task, direction, (fraction, sample) => {
+        // 曲线使用本方向预热后的实际计时. 进度还受传输总量影响, 单独上报.
+        result[direction] = sample.mbps;
+        report(direction, base + fraction * 0.45, sample);
       });
     }
     report("done", 1);

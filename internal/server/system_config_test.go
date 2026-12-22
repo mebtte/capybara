@@ -2,39 +2,11 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"slices"
-	"strings"
 	"testing"
+	"testing/synctest"
 
 	"capybara/internal/openwrt"
-	"capybara/internal/store"
 )
-
-func (r *fakeRouter) RebootPlan(context.Context) (store.RebootPlan, error) {
-	if r.plan.Time == "" {
-		return store.DefaultRebootPlan(), nil
-	}
-	return r.plan, r.cronErr
-}
-
-func (r *fakeRouter) SetRebootPlan(ctx context.Context, expected, p store.RebootPlan) error {
-	current, _ := r.RebootPlan(ctx)
-	if r.cronErr == nil && current.Equal(p) {
-		return nil
-	}
-	if !current.Equal(expected) {
-		return openwrt.ErrRebootPlanChanged
-	}
-	r.writes++
-	if r.cronErr != nil {
-		return r.cronErr
-	}
-	p.Days = slices.Sorted(slices.Values(p.Days))
-	r.plan = p
-	return nil
-}
 
 func (r *fakeRouter) RefreshDeviceLimits(context.Context) error {
 	r.limitMigrations++
@@ -42,72 +14,33 @@ func (r *fakeRouter) RefreshDeviceLimits(context.Context) error {
 }
 
 func TestAdoptSystemConfig(t *testing.T) {
-	// 系统服务启动时保留已有计划, 无论 cron 是否正在运行.
-	plan := store.RebootPlan{Enabled: true, Time: "05:07", Days: []int{1, 7}}
-	r := &fakeRouter{plan: plan, cronErr: openwrt.ErrCronStopped}
-	a := newHandler(t, r).(*api)
-	defer a.WaitForSetup()
-	a.AdoptSystemConfig(t.Context())
-	if r.limitMigrations != 1 || !r.plan.Equal(plan) || r.writes != 0 {
-		t.Fatalf("startup changed cron or skipped limits: %+v", r)
-	}
-	if got, issue, err := a.readRebootPlan(t.Context()); err != nil || issue != "stopped" || !got.Equal(plan) {
-		t.Fatalf("stopped plan: %+v, issue=%s, err=%v", got, issue, err)
-	}
-}
-
-func TestRebootPlanRespectsNewPausedSchedule(t *testing.T) {
-	paused := store.RebootPlan{Time: "01:20", Days: []int{4}}
-	r := &fakeRouter{plan: paused}
-	a := newHandler(t, r).(*api)
-	c := request(a, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
-	if w := planRequest(a, c, "PUT", planBody, nil); w.Code != 412 || !r.plan.Equal(paused) || r.writes != 0 {
-		t.Fatalf("stale edit: %d, plan=%+v", w.Code, r.plan)
-	}
-	if got, issue, err := a.readRebootPlan(t.Context()); err != nil || issue != "" || !got.Equal(paused) {
-		t.Fatalf("latest plan: %+v, issue=%s, err=%v", got, issue, err)
-	}
-	body := planChange(`{"time":"01:20","days":[4],"enabled":false}`, enabledPlanJSON)
-	if w := planRequest(a, c, "PUT", body, nil); w.Code != 200 || r.writes != 1 {
-		t.Fatalf("confirmed update: %d, plan=%+v", w.Code, r.plan)
-	}
-}
-
-func TestSystemPlanIsSourceOfTruth(t *testing.T) {
-	r := &fakeRouter{zone: "UTC", plan: store.RebootPlan{Enabled: true, Time: "03:00", Days: []int{7}}}
-	h := newHandler(t, r)
-	c := request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
-	for _, tc := range []struct {
-		err   error
-		issue string
-		code  int
-	}{
-		{openwrt.ErrCronStopped, "stopped", http.StatusServiceUnavailable},
-		{openwrt.ErrCronMissing, "missing", http.StatusFailedDependency},
-		{openwrt.ErrCronConflict, "", http.StatusConflict},
-		{openwrt.ErrCronRollback, "", http.StatusInternalServerError},
-	} {
-		r.cronErr = tc.err
-		w := planRequest(h, c, "GET", "", nil)
-		if tc.issue != "" {
-			var plan struct {
-				CronIssue string `json:"cronIssue"`
-				Time      string
+	synctest.Test(t, func(t *testing.T) {
+		r := &fakeRouter{}
+		a := newHandler(t, r).(*api)
+		defer a.WaitForSetup()
+		c := request(a, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
+		attempts := 0
+		a.runtime.UpgradeRebootGuard = func(context.Context) error {
+			attempts++
+			if attempts == 1 {
+				return openwrt.ErrCronConflict
 			}
-			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &plan) != nil || plan.CronIssue != tc.issue || plan.Time != r.plan.Time {
-				t.Fatal("unavailable cron", w.Code, plan)
-			}
-		} else if w.Code != tc.code {
-			t.Fatal("cron error", w.Code)
+			return nil
 		}
-		body := planChange(`{"time":"03:00","days":[7],"enabled":true}`, enabledPlanJSON)
-		if w := planRequest(h, c, "PUT", body, nil); w.Code != tc.code {
-			t.Fatal("write error", w.Code)
+		// 手动修改的旧计划在系统恢复中等待核对, 其余配置继续处理.
+		a.AdoptSystemConfig(t.Context())
+		report := readRecovery(t, a, c)
+		if r.limitMigrations != 1 || attempts != 1 || len(report.Tasks) != 1 ||
+			report.Tasks[0].ID != "reboot" || report.Tasks[0].State != "blocked" {
+			t.Fatal(report, r.limitMigrations, attempts)
 		}
-	}
-	r.cronErr = nil
-	r.plan.Time = "05:45"
-	if w := planRequest(h, c, "GET", "", nil); !strings.Contains(w.Body.String(), `"time":"05:45"`) {
-		t.Fatal("stale cron read")
-	}
+		body := `{"id":"reboot","expected":"` + report.Revision + `"}`
+		if res := settingRequest(a, c, recoveryPath, "POST", body, archiveHeaders); res.Code != 202 {
+			t.Fatal(res.Code)
+		}
+		synctest.Wait()
+		if updated := readRecovery(t, a, c); attempts != 2 || len(updated.Tasks) != 0 {
+			t.Fatal(updated, attempts)
+		}
+	})
 }

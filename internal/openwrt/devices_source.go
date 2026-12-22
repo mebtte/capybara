@@ -126,9 +126,24 @@ for (let dev, hostapd in wifi) {
 `
 
 func (c *Client) Devices(ctx context.Context) ([]Device, error) {
-	return c.readDevices(ctx, devicesCode)
+	_, rows, err := c.readOnlineDevices(ctx, devicesCode)
+	return rows, err
 }
 
+func (c *Client) readOnlineDevices(ctx context.Context, code string) (deviceSnapshot, []Device, error) {
+	c.deviceReads.Add(1)
+	defer c.deviceReads.Add(-1)
+	snapshot, err := c.readDeviceSnapshot(ctx, code)
+	if err != nil {
+		return deviceSnapshot{}, nil, err
+	}
+	var scope deviceEventScope
+	rows := snapshot.collectDevices(os.DirFS("/sys/class/net"), &scope)
+	c.eventScope.Store(&scope)
+	return snapshot, rows, nil
+}
+
+// 状态页只读取计数所需的精简快照, 事件过滤沿用最近的完整设备列表.
 func (c *Client) readDevices(ctx context.Context, code string) ([]Device, error) {
 	snapshot, err := c.readDeviceSnapshot(ctx, code)
 	if err != nil {

@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 )
 
 var (
+	errRelay    = errors.New("代理 DNS 转发服务未就绪, 请修复并启动")
+	errRelayCA  = errors.New("代理 DNS 缺少 ca-bundle 证书包, 请修复并启动")
 	errStartup  = errors.New("代理服务启动失败, 请检查内核, 监听端口和配置")
 	errFirewall = errors.New("透明代理网络未就绪, 请检查防火墙, 路由和依赖")
 	errPackages = errors.New("安装透明代理组件失败, 请检查软件源, 存储空间和内核版本")
@@ -29,6 +33,12 @@ func platformCheck(c Config, installed bool) error {
 		return errors.New("代理开机启动配置已变化, 请修复服务")
 	}
 	if c.Enabled {
+		if !exists(caBundle) {
+			return errRelayCA
+		}
+		if c.Relay != "" && (!sameRelay(c) || !exists(runDir+"/dns.json")) {
+			return errRelay
+		}
 		if !exists(runDir+"/active") || !exists(runDir+"/applied") {
 			return errFirewall
 		}
@@ -101,7 +111,8 @@ func platformApply(ctx context.Context, c Config, installed bool) error {
 			return err
 		}
 	}
-	if sameCore() && exists(runDir+"/active") && coreReady(ctx, c) {
+	// 从旧模板升级或切换转发器二进制时重新创建 procd 实例. 普通编辑沿用原进程.
+	if sameCore() && sameRelay(c) && exists(runDir+"/active") && coreReady(ctx, c) {
 		if err := runService(ctx, "reload"); err != nil {
 			return err
 		}
@@ -118,7 +129,7 @@ func platformApply(ctx context.Context, c Config, installed bool) error {
 	}
 	// procd 接收请求后异步拉起核心. 等到本机控制器版本与目标一致, 由上层事务再次回读.
 	for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); {
-		if sameCore() && coreReady(ctx, c) {
+		if sameCore() && sameRelay(c) && coreReady(ctx, c) && relayReady(ctx, c) {
 			return platformCheck(c, installed)
 		}
 		select {
@@ -148,7 +159,18 @@ func waitForPorts(ctx context.Context) error {
 
 // 校验执行文件 inode 来区分正在运行的旧版本和外部安装的 Mihomo.
 func sameCore() bool {
-	wanted, err := os.Stat(Root + "/mihomo")
+	return sameProgram(Root + "/mihomo")
+}
+
+func sameRelay(c Config) bool {
+	if c.Relay == "" {
+		return !exists(runDir + "/relay")
+	}
+	return sameProgram(Root + "/dnsrelay-" + c.Relay)
+}
+
+func sameProgram(path string) bool {
+	wanted, err := os.Stat(path)
 	if err != nil {
 		return false
 	}
@@ -159,4 +181,29 @@ func sameCore() bool {
 		}
 	}
 	return false
+}
+
+// 端口就绪后再确认变更. 本地握手只检查监听, 不依赖外部 DNS 服务可达.
+func relayReady(ctx context.Context, c Config) bool {
+	if c.Relay == "" {
+		return true
+	}
+	ports := []string{"19053"}
+	if len(c.Devices) > 0 {
+		// 控制器会先于规则库和出口开放. 等待初始化结束再确认启动成功.
+		var rules coreRulesStatus
+		if !localController(c).call(ctx, http.MethodGet, "/providers/rules", &rules) || rules.Providers["domain-cn"].RuleCount == 0 {
+			return false
+		}
+		ports = append(ports, "19054", "19055")
+	}
+	d := net.Dialer{Timeout: 250 * time.Millisecond}
+	for _, port := range ports {
+		conn, err := d.DialContext(ctx, "tcp4", "127.0.0.1:"+port)
+		if err != nil {
+			return false
+		}
+		conn.Close()
+	}
+	return true
 }

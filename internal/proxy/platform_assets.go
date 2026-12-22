@@ -44,7 +44,7 @@ func networkProgram() string {
 	var program strings.Builder
 	program.WriteString(`let fs = require("fs"), root = "` + Root + `", runDir = "` + runDir + `";
 `)
-	for _, name := range []string{"helpers", "devices", "rules", "routing", "controller", "runtime"} {
+	for _, name := range []string{"helpers", "devices", "localdns", "rules", "routing", "controller", "runtime"} {
 		program.WriteString(script(name + ".uc"))
 	}
 	return program.String()
@@ -61,12 +61,24 @@ func platformAssets() []platformFile {
 		{initScript, 0755, []byte(script("service"))},
 	}
 }
+
+// 只迁移已发布的受管脚本. 新脚本也能读取旧模板, 事务回滚时恢复原 DNS 路径.
+func (a platformFile) legacy(data []byte) bool {
+	switch {
+	case strings.HasSuffix(a.path, networkScript):
+		return digestOf(data) == "8ae1b1b24e5f001ff00f6f82f5ee5cd4bc9099c6c7b88a773ea943145a62ad94"
+	case strings.HasSuffix(a.path, initScript):
+		return digestOf(data) == "22b2001054d94dfa32c10688da4b00aff6545741113ca71f0951539eb0e417a2"
+	}
+	return false
+}
+
 func (a platformFile) inspect() (bool, error) {
 	data, err := readFile(a.path)
 	if err != nil || data == nil {
 		return false, err
 	}
-	if !bytes.Equal(a.content, data) {
+	if !bytes.Equal(a.content, data) && !a.legacy(data) {
 		return false, ErrConflict
 	}
 	return true, nil
@@ -83,11 +95,24 @@ func (a platformFile) ensure(install bool) error {
 		}
 		return discard(a.path)
 	}
-	if !found {
+	if found {
+		data, err := readFile(a.path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(a.content, data) {
+			if !a.legacy(data) {
+				return ErrConflict
+			}
+			if err := writeMode(a.path, a.content, false, a.mode); err != nil {
+				return err
+			}
+		}
+	} else {
 		if os.MkdirAll(dir, 0755) != nil {
 			return ErrStorage
 		}
-		if err := atomicWrite(a.path, a.content, true); err != nil {
+		if err := writeMode(a.path, a.content, true, a.mode); err != nil {
 			return err
 		}
 	}

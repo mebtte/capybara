@@ -13,7 +13,7 @@ var errCycleChanged = errors.New("traffic: accounting cycle changed during sampl
 // UTC 起点标识统计周期, 本地日期标识对应的 nlbwmon 归档文件.
 func sameCycle(before, after time.Time) bool {
 	a, b := cycleStart(before), cycleStart(after)
-	return a.Equal(b) && a.Format(time.DateOnly) == b.Format(time.DateOnly)
+	return before.Format(time.DateOnly) == after.Format(time.DateOnly) && a.Equal(b) && a.Format(time.DateOnly) == b.Format(time.DateOnly)
 }
 
 // 损坏的读数也可能被用于登记待重置请求, 同样需要确认所属周期.

@@ -4,6 +4,8 @@
 
 [服务端路由](../internal/server/server.go)以 `/api/session` 为入口. POST 登录, GET 查询状态, DELETE 登出. 写请求需要 `X-Capybara-Request: 1`. Cookie 使用 HttpOnly 和 SameSite=Strict, 有效期与 SQLite 中的会话一致.
 
+状态中的 `system.wan.rate` 返回实时速率 (字节/秒), `system.wan.traffic` 返回当前 WAN 网络设备累计的 `download` 和 `upload` (字节). 接口断开或计数读取失败时省略对应字段. 计数归零时返回 0.
+
 `internal/openwrt` 先确认本机 root 已设置密码, 再由 `http://127.0.0.1:80/ubus` 上的 rpcd 校验. 登录时仅借助 rpcd 校验密码. 后续请求通过卡皮巴拉的持久会话校验后, 用本机 ucode 和 ubus 查询设备状态.
 
 SQLite 文件通过 `/etc/capybara/capybara.db` 访问, 安装后实际位于 `/opt/capybara/data/capybara.db`. 数据目录 (0700) 和数据库 (0600) 由 root 持有.
@@ -31,12 +33,49 @@ SQLite 文件通过 `/etc/capybara/capybara.db` 访问, 安装后实际位于 `/
 - `GET /api/session/hostname` 返回运行名称 `hostname` 和已保存名称 `configured`. PUT 提交新名称 `hostname`, 并将读取的原值分别填入 `expectedHostname` 和 `expectedConfigured`. 409 表示结果待确认, 412 表示设备名已变化, 423 表示 OpenWrt 有待应用的系统配置.
 - `GET /api/session/timezone` 返回时区名称和规则对应的 `revision`. PUT 提交 `zone` 和原 `revision`. HTTP 412 表示时区配置已变化.
 - `GET /api/session/hosts` 返回自定义 DNS 记录和版本. PUT 提交 `hosts` 数组和原 `revision`. 每条记录包含 `name` 和 `ip`. HTTP 409 表示同名冲突, 412 表示列表已变化, 423 表示有待应用的 DHCP 修改.
-- `GET /api/session/reboot-plan` 读取定时重启计划. `PUT /api/session/reboot-plan` 提交目标计划的 `enabled`, `time` 和 `days`, 并在 `expected` 对象中提供读取时的这三个字段. 收到 HTTP 412 后重新读取计划, 核对后再提交. HTTP 409 表示 cron 任务表存在冲突.
 - `GET /api/session/power-history` 查询开关机记录, `POST /api/session/reboot` 请求立即重启.
+
+## 加密 DNS
+
+[DoH 接口](../internal/server/doh.go)要求同源请求和已登录的会话. POST 携带 `X-Capybara-Request: 1`, 提交最多 32 KiB 的 JSON 对象.
+
+| 方法与路径 | 参数和返回值 |
+| --- | --- |
+| `GET /api/session/doh` | 返回 `revision`, `state`, `config` 和可选的 `health`. 首次配置默认选中全部 7 家[预设服务商](doh.md#选择服务商), DoH 处于停用状态, 故障回退默认开启. |
+| `POST /api/session/doh/test` | 提交 `providers` 和可选的 `domain` (默认 `example.com`), 直接测试候选服务商. 按提交顺序返回 `results`. 同时只能运行一组测试, 重复请求返回 HTTP 429. |
+| `POST /api/session/doh/setup` | 提交 `action`, 打开编辑器时的 `revision` 和完整的 `config`. HTTP 202 表示后台任务已受理, 重复提交相同请求共享进度. |
+| `GET /api/session/doh/setup` | 返回任务状态 `state` 和失败原因 `reason`. 状态为 `idle`, `running`, `success`, `failed` 或 `changed`. 收到 `changed` 后重新读取并确认. |
+
+`action` 可选安装并启用 `install`, 保存或启用 `apply`, 修复并启用 `repair`, 停用并恢复原上游 `disable`. `config` 必填开关 `enabled`, 故障回退开关 `fallback`, 策略 `strategy` (自动选择 `auto`, 故障转移 `ordered`, 并发查询 `parallel`) 和有序的 `providers` 数组. 服务商限 1-8 个, 每项包含 `name`, HTTPS 地址 `url` 和 1-4 个引导 DNS 地址组成的 `bootstrap` 数组.
+
+服务运行时 `state` 为 `running` (加密解析), `fallback` (使用系统 DNS, 查询可能以明文传输) 或 `failed` (加密上游不可用). `health` 提供最近检查时间 `checkedAt` 和状态切换时间 `changedAt` (Unix 秒), `results` 按服务商顺序返回延迟 `latencyMs` 和故障原因 `reason`. 支持 `servers.bind` 统计的 dnsmasq 还会提供各上游累计的 `queries` 和 `errors`. 配置操作中断后可在[系统恢复](#服务设置与恢复)中查看 `doh` 任务.
+
+日志接口返回 `dns` 模块的故障, 回退和恢复事件. `dns.fallback` 表示切换至系统 DNS, `dns.upstream` 的 `failed` 和 `recovered` 分别表示加密解析失败和恢复.
+
+## 定时任务
+
+[任务接口](../internal/server/tasks.go)统一使用 `/api/session/tasks` 前缀, 校验同源和当前登录会话. POST 提交 JSON 并携带 `X-Capybara-Request: 1`. 任务 ID 为 32 位小写十六进制字符串, 版本为 64 位小写十六进制字符串. 时间使用 Unix 秒.
+
+| 方法与路径 | 参数和返回值 |
+| --- | --- |
+| `GET /api/session/tasks` | 返回 `time`, `timezone`, `interpreters` 和任务摘要数组 `tasks`. 已启用计划的 cron 异常时附带 `cronIssue` (`missing` 或 `stopped`). |
+| `POST /detail` | 提交 `id`, 获取任务摘要和时区 `timezone`. 自定义任务附带完整脚本 `code`, 重启预设附带 `action: "reboot"`. |
+| `POST /preview` | 提交 `plans`, 返回 `time`, `timezone` 和去重的接下来 3 次运行时间 `next`. |
+| `POST /save` | 提交 `id`, `revision`, `timezone`, `name` 和 `plans`. 自定义脚本另传 `code`, `interpreter`, `timeout` (分钟), 重启预设另传 `action: "reboot"`. 新建时 ID 和版本均传空串, 编辑时保留任务类型. 返回保存的 `id`. |
+| `POST /run` | 提交自定义脚本的 `id` 和 `revision`, 独立执行器登记后返回运行记录. 断线时先查历史再决定是否重新运行. |
+| `POST /reboot` | 提交重启预设的 `id` 和 `revision`. 受理返回 202, 系统忙返回 423, 重复请求返回 429. 断线后通过会话状态核对重启结果. |
+| `POST /delete`, `POST /repair` | 提交 `id` 和 `revision`. 删除任务或恢复已启用计划的 cron 服务, 成功返回 204. |
+| `POST /history` | 提交 `id` 获取单个任务最近 100 条记录. 空串返回所有定时任务最近 30 条记录. |
+| `POST /output` | 提交任务 `id` 和运行记录 `runId`, 返回合并输出 `output`. |
+
+任务列表和详情通过 `action` 区分预设. 缺少 `/bin/ubus` 时重启预设带有 `missingAction: true`. 自定义脚本的 `interpreter` 可选 `sh`, `bash` 或 `python3`. 每条计划包含 `kind` (`step`, `hour`, `daily`, `week`, `month` 或 `cron`), 布尔值 `enabled` 和[五字段表达式](openwrt.md#任务和运行计划) `cron`. 仅手动运行可提交空数组.
+
+HTTP 409 表示受管配置冲突, 412 表示任务版本或时区已变更, 423 表示任务正在运行, 424 表示缺少所需的命令或服务. 发生冲突时重新读取最新配置, 核对后重新确认. 对应的系统恢复任务 ID 为 `tasks`.
 
 ## 设备管理
 
 - `GET /api/session/devices` 返回 `devices` 数组. 每台设备提供 `mac`, `online`, `blocked`, `hostname`, `connection`, `interface`, `ssid` 和当前地址 `addresses`. 已设置别名时另带 `alias`, 有固定 IPv4 时另带 `fixedIp`. 在线设备排在前面, 离线设备按 `lastSeen` (最后确认在线的 Unix 秒数) 从近到远排列.
+- 可选的顶层字段 `traffic3d` 按小写 MAC 返回近 3 个统计日的上传和下载合计字节数. 零值表示已确认无流量, 缺项表示该设备的统计暂不可用.
 - `PUT /api/session/device-alias` 提交 `mac`, 新别名 `alias` 和列表原值 `expectedAlias` (未设置时传空字符串). 别名支持单行文本, 去除首尾空格后最多 64 个 Unicode 码点, 空字符串表示清除. HTTP 200 和 412 均返回 `mac` 与当前 `alias`, 412 需核对后重新确认. 404 表示首次设置时设备已移除, 424 表示该设备有待恢复的清理任务.
 - 离线时 `addresses` 为空数组, `signal` 和 `connectedSeconds` 为 null. 最近的连接方式, 接口, WiFi 和频段沿用原字段, 上次地址通过 `lastAddresses` 提供. 只有配置的设备可省略 `lastSeen`. 有离线历史时, 顶层 `routerTime` 提供路由器当前时间和偏移, `timeZone` 提供已配置的时区名称. 优先按时区名称换算历史时间, 其次使用当前偏移或浏览器时间.
 - 配置了[设备代理](#设备代理)时带有 `proxyConfigured: true`. 支持忘记的离线设备提供 `forgetRevision`, 覆盖该 MAC 的最后在线时间, 别名, 已设置的主机名, 固定 IP, 双向限速和代理. `POST /api/session/device-forget` 提交 `mac` 和 `revision` (原 `forgetRevision`). HTTP 204 表示清理完成, 412 表示设备已重连, 拉黑或配置有变, 422 表示需核对 OpenWrt 配置, 424 表示已记录待恢复的清理任务. 系统恢复页的任务 ID 为 `device-cleanup`.
@@ -49,26 +88,35 @@ SQLite 文件通过 `/etc/capybara/capybara.db` 访问, 安装后实际位于 `/
 
 [代理接口](../internal/server/proxy.go)要求同源请求和已登录的会话 Cookie. POST 另需 `X-Capybara-Request: 1`, 非浏览器客户端应携带与管理页面协议和主机一致的 `Origin`.
 
-- `GET /api/session/proxy` 返回 `service`, `task`, `subscriptions`, `groups`, `devices` 和 `rules`. 订阅地址与控制器口令仅保存在路由器. 时间使用 Unix 秒, 节点延迟使用毫秒, 流量和速率分别使用字节和字节每秒.
+- `GET /api/session/proxy` 返回 `service`, `task`, `subscriptions`, `groups`, `devices` 和 `rules`. 可选的 `rules.remarks` 以 `rules.direct` 或 `rules.proxy` 中的规范地址为键, 仅包含有备注的规则. 订阅地址与控制器口令仅保存在路由器. 时间使用 Unix 秒, 节点延迟使用毫秒, 流量和速率分别使用字节和字节每秒.
 - `POST /api/session/proxy` 提交最多 256 KiB 的 JSON 对象, 包含 `action`, 对应资源的原 `revision` 和下表所列字段. 新建订阅或分组时省略 `id` 并传空字符串版本, 首次设置某个 MAC 也传空字符串版本.
-- `POST /api/session/proxy/upload?revision=...` 携带 `service.revision`, 以 `application/octet-stream` 原样提交 `service.downloadUrl` 对应的压缩包, `Content-Length` 为 `service.size`. 校验通过后安装并启用.
+- `POST /api/session/proxy/upload?revision=...` 携带 `service.packageRevision`, 以 `application/octet-stream` 原样提交 `service.downloadUrl` 对应的压缩包, `Content-Length` 为 `service.size`. 首次安装或同版本重装后启用, 升级时保留原启停状态.
 
 | action | 版本来源 | 其他字段 |
 | --- | --- | --- |
-| `subscription` | 订阅 | `name`, `url`, 可选 `id` 和 `autoUpdate` (默认 true). `url` 支持[带 HTTP Basic Auth 的链接](proxy.md#使用-http-basic-auth-订阅). 编辑时留空或省略 `url` 沿用原地址及凭据. |
+| `subscription` | 订阅 | `name`, `url`, 可选 `id` 和 `updateHours` (1, 12, 24 小时或 0 表示手动更新). 新建默认 24, 编辑时省略周期沿用原设置. 旧客户端可用 `autoUpdate` 代替 `updateHours`. `url` 支持[带 HTTP Basic Auth 的链接](proxy.md#使用-http-basic-auth-订阅). 编辑时留空或省略 `url` 沿用原地址及凭据. |
 | `group` | 分组 | `name`, `strategy` (`url-test` 或 `fallback`), 有序 `members` 数组, 可选 `id`. 每项含订阅 ID `subscription` 和节点名 `node`. |
 | `device` | 同一 MAC 的设备 | `mac`, `mode` 和 `target`. `smart` 或 `global` 的目标为订阅或分组 ID, `direct` 的目标为空字符串. |
-| `rules` | `rules` | `direct` 和 `proxy` 两个字符串数组, 一次提交两份完整列表. |
+| `rule` | `rules.revision` | 单条保存. `mode` 为 `direct` 或 `proxy`, `value` 为域名, IP 或 CIDR. 可选 `remark` 为最多 128 个字符的单行备注, 省略时沿用, 空字符串清除. 编辑时另传打开弹窗时的 `original: {mode, value, remark?}`, 有原备注时一并传入. 新增时省略 `original`. |
+| `delete-rule` | `rules.revision` | 传入 `original: {mode, value, remark?}` 删除规则及其备注. 单条操作在写锁内核对原值, 原备注和目标地址, 其它条目可独立修改. |
+| `rules` | `rules.revision` | 兼容整表提交, `direct` 和 `proxy` 为两个完整的字符串数组, 按规范地址保留现有备注. |
+| `rule-update-target` | `rules.updateRevision` | `target` 为已有的订阅或分组 ID, 空字符串表示直连. 手动和每日更新共用此出口, GET 在 `rules.updateTarget` 返回选中的 ID, 直连时省略. |
 | `delete` | 订阅或分组 | 对应的 `id`. |
 | `refresh`, `test` | 订阅 | 订阅 `id`, 分别执行更新和延迟检测. |
-| `refresh-rules` | `rules` | 仅需动作和版本. |
+| `refresh-rules` | `rules.updateRevision` | 按已保存的出口更新域名和 IP 规则库. |
 | `install`, `start`, `repair`, `stop`, `rollback`, `uninstall` | `service` | 仅需动作和版本. |
+| `check-update` | `service.revision` | 主动查询 Mihomo 官方稳定版, 成功后在 `service.latest` 返回检查到的版本号. |
+| `update` | `service.packageRevision` | 下载并切换至确认时的 `service.recommended`, 保留启停状态. |
 
-保存和删除成功返回 HTTP 200 及最新状态. 其余操作含上传返回 202 表示受理, 再用 GET 查看 `task.state` 从 `running` 变为 `success` 或 `failed`, 进度和失败原因见 `progress` 和 `reason`. HTTP 409 表示资源冲突, 出口仍被引用或服务未运行, 412 时重新读取并确认, 423 时等待当前操作完成. 使用方式见[按设备设置代理](proxy.md).
+首次安装使用内置版本. 安装后, `service.recommended` 取内置版本, 当前版本和最近检查到的稳定版中的最高版本. `service.downloadUrl` 和 `service.size` 对应该版本的 Linux ARM64 压缩包. 更新和上传用的 `packageRevision` 同时核对服务状态, 目标版本, 文件大小和摘要. 检查结果保存在当前进程中, 已安装版本和上一版的校验信息随配置保存.
+
+保存和删除成功返回 HTTP 200 及最新状态. 其余操作含上传返回 202 表示受理, 再用 GET 查看 `task.state` 从 `running` 变为 `success` 或 `failed`, 进度和失败原因见 `progress` 和 `reason`. 在线下载 Mihomo 时, `task.downloaded` 表示已收压缩包字节数 (从 0 开始), 总量为 `service.size`. 进入下一阶段后省略 `task.downloaded`. HTTP 409 表示资源冲突, 出口仍被引用或服务未运行, 412 时重新读取并确认, 423 时等待当前操作完成. 使用方式见[按设备设置代理](proxy.md).
 
 ## 流量统计
 
-- `GET /api/session/device-traffic?mac=...` 读取流量汇总, `states` 分别标记五档数据的状态, `resetAt` 表示设备重置时间.
+- 登录和 `GET /api/session` 在顶层 `wanTraffic` 返回路由器 WAN 日统计, 采用与设备相同的日期, 窗口和字节数格式. `system.wan.traffic` 单独表示当前接口的累计计数.
+- 自然日以路由器时区 00:00 为界. `start` 是当天零点, `resetAt` 是窗口内的首次采样或最近重置时间. `legacyUntil` 及以前的设备记录按原生周期逐日展示, 汇总和 `traffic3d` 从自然日统计起点开始累加.
+- `GET /api/session/device-traffic?mac=...` 返回 `totals` 和对应的 `states`, 依次为当天, 近 3 天, 近 7 天, 近 30 天和近 90 天, 均含当前统计日. `daily` 按路由器日期倒序返回最多 90 条 `{date, state, upload, download}`. 汇总和每日数据均在 `ready` 时提供有效字节数, `loading` 表示读取中, `incomplete` 表示数据不完整. 每日状态 `unavailable` 表示旧版归档缺少日统计.
 - `GET /api/session/traffic-reset?mac=...` 读取重置基准的 `revision`. POST 提交 `mac` 和 `revision`, 需要确认头 `X-Capybara-Confirm: reset-device-traffic`. 204 表示完成, 202 表示等待有效采样, 412 带 `X-Capybara-Reset-Changed: 1` 表示重置基准已变化.
 - `POST /api/session/traffic-setup` 提交操作前看到的状态 `expected`, 取值为 `missing`, `stopped`, `monthly` 或 `mismatch`. GET 查询进度, 收到 `changed` 后刷新服务状态并等待用户重新确认.
 
@@ -81,10 +129,19 @@ SQLite 文件通过 `/etc/capybara/capybara.db` 访问, 安装后实际位于 `/
   - 综合编辑用 `update` 携带变更字段, 其中 `access` 包含原权限快照. 例如从单频扩为双频时, `expectedRadios` 为 `["radio0"]`, `update.radios` 为 `["radio0","radio1"]`. 无线密码通过标准输入传给配置脚本.
 - `PUT /api/session/wifi-radio` 修改共享无线网卡. 热点和网卡写入返回 HTTP 424 时, 服务将自动重试待恢复的编辑. HTTP 409 带有 `X-Capybara-WiFi-Recovered: 1` 表示上次编辑已恢复, 本次操作需重新读取配置并确认后提交.
 
+## WebDAV 同步
+
+[使用与文件格式](webdav.md). 三个接口均需登录和同源校验. 写操作均使用 POST 和 JSON, 带 `X-Capybara-Request: 1`.
+
+- `GET /api/session/webdav` 返回 `revision`, `address`, `username` 和 `hasPassword`. POST 提交 `action` (`test`, `save`, `clear`), 当前 `revision`, `address`, `username`, `password`. 测试使用本次草稿并返回已保存设置, 清除时三个文本字段传空字符串.
+- `GET /api/session/proxy/rules-sync` 和 `GET /api/session/hosts/sync` 分别返回 `revision`, `configured`, `enabled`, `running`, `lastAt` 和 `nextAt` (Unix 秒, 0 表示暂无). 可选字段有 `error`, `cron`, `missing` 和 `conflicts`. 每个冲突包含 `id` 以及上次同步、本地、远端三份记录 `base`, `local`, `remote`. 缺少的记录表示该端没有此项.
+- 同路径 POST 提交 `action` (`enable`, `disable`, `sync`, `resolve`, `restore`, `repair`), 原 `revision` 和 `choices`. 处理冲突时用 `choices` 将每个冲突 ID 映射到 `local` 或 `remote`, 其余操作传 `{}`. 请求返回当前状态, 后台同步期间轮询 GET. 状态过期返回 412, 正在处理时返回 423. 系统恢复任务 ID 为 `rules-sync`.
+
 ## 服务设置与恢复
 
 - `/api/session/settings` 使用 GET 查询实际端口和启动参数覆盖状态, PUT 提交 `port` 和原端口 `expectedPort`. `/api/session/logs` 使用 PUT 提交 `debug` 和 `expectedDebugUntil`, 后者取自 GET 返回的 `debugUntil` (关闭时为 `null`). 两个接口均用 HTTP 412 提示配置已变化.
-- `GET /api/session/recovery` 返回当前恢复任务与版本号. `POST /api/session/recovery` 携带任务 ID 和原版本号, 仅提前处理已存在的恢复任务.
+- `GET /api/session/recovery` 返回当前恢复任务与版本号. 安装目录迁移暂停时, `installation` 任务可包含原因代码 `reason` 和需核对的固定路径 `path`. 两者参与版本校验, 重查开始后清空.
+- `POST /api/session/recovery` 携带任务 ID 和原版本号, 仅提前处理已存在的恢复任务.
 
 ## 程序与固件更新
 

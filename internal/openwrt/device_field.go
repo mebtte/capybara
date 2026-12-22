@@ -20,16 +20,6 @@ type deviceField[R deviceRecord[R]] struct {
 	changed, conflict, unsupported, pending, blocked error
 }
 
-// 网段, DNS 映射和设备配置都提交 dhcp 包, 从读取到重载或回滚共用写锁.
-func lockDeviceDHCP(ctx context.Context) (func(), error) {
-	select {
-	case dhcpWrites <- struct{}{}:
-		return func() { <-dhcpWrites }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
 type deviceChange[R deviceRecord[R]] struct {
 	MAC    string `json:"mac"`
 	Before R      `json:"expected"`

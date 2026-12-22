@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+var ErrDataConflict = errors.New("原数据目录和目标数据目录同时存在")
+
 // 数据目录仅接受属主私有目录或指向预定目标的绝对链接.
 func dataEntry(path, target string) (os.FileInfo, error) {
 	info, err := os.Lstat(path)
@@ -84,7 +86,10 @@ func PrepareData(root string, apply bool) error {
 	ready := next != nil && next.IsDir()
 	staged := next != nil && !ready
 	// 原目录和新目录同时存在时保留双方. 正常链接须指向已创建的数据目录.
-	if move && ready || linked && !ready || staged && !move {
+	if move && ready {
+		return fmt.Errorf("%w: %s 和 %s", ErrDataConflict, link, target)
+	}
+	if linked && !ready || staged && !move {
 		return fmt.Errorf("请核对数据目录 %s 和 %s 的迁移状态", link, target)
 	}
 	if move {

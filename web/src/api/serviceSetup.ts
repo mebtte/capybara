@@ -10,7 +10,7 @@ export type ServiceSetupStatus<Reason extends string = string> = {
 export async function readSetup<Reason extends string>(
   response: Response,
   expected: 200 | 202,
-  action: "trafficSetup" | "trafficArchive",
+  action: "trafficSetup" | "trafficArchive" | "doh",
   reasons: Record<Reason, string>,
 ): Promise<ServiceSetupStatus<Reason> | null> {
   if (response.status === 401) return null;

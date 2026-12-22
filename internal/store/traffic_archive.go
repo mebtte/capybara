@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// 每台设备只保留一对累计值. 每个已提交日期保留一条文件指纹, 支持断电重试和日期空洞.
+// 保留第 10/11 版的基础结构, 启动迁移时统一添加按天存储所需的表和标记.
 const trafficArchiveSchema = `
 CREATE TABLE traffic_totals (
   mac TEXT PRIMARY KEY CHECK (length(mac) = 17 AND mac = lower(mac)),
@@ -27,95 +27,111 @@ type TrafficCounts struct {
 }
 
 type TrafficArchive struct {
-	Totals map[string]TrafficCounts
-	Days   map[string]string
+	Version string
+	Days    map[string]string
+	// 已归档日期的空表表示零流量, nil 表示仅有旧版指纹, 等待原件补录.
+	Daily map[string]map[string]TrafficCounts
 }
 
 var errTrafficArchive = errors.New("invalid traffic archive")
 
-const selectTrafficTotals = "SELECT mac,upload,download FROM traffic_totals"
-
-func scanTrafficTotal(row interface{ Scan(...any) error }) (string, TrafficCounts, error) {
-	var mac string
-	var up, down []byte
-	if err := row.Scan(&mac, &up, &down); err != nil {
-		return "", TrafficCounts{}, err
-	}
-	if !validDeviceMAC(mac) || len(up) != 8 || len(down) != 8 {
-		return "", TrafficCounts{}, errTrafficArchive
-	}
-	return mac, TrafficCounts{binary.BigEndian.Uint64(up), binary.BigEndian.Uint64(down)}, nil
-}
-
 // cron 按待清理文件的日期查主键. 空串表示尚未提交, 归档时在写事务内再次核对.
-func (s *Store) TrafficArchiveFingerprint(ctx context.Context, day string) (string, error) {
+func (s *Store) TrafficArchiveFingerprint(ctx context.Context, day string) (string, bool, error) {
 	if _, err := time.Parse(time.DateOnly, day); err != nil {
-		return "", errTrafficArchive
+		return "", false, errTrafficArchive
 	}
 	return archiveFingerprint(ctx, s.db, day)
 }
 
-func archiveFingerprint(ctx context.Context, q queryer, day string) (string, error) {
+func archiveFingerprint(ctx context.Context, q queryer, day string) (string, bool, error) {
 	var saved string
-	err := q.QueryRowContext(ctx, "SELECT fingerprint FROM traffic_archive_days WHERE day=?", day).Scan(&saved)
+	var daily bool
+	err := q.QueryRowContext(ctx, "SELECT fingerprint,daily FROM traffic_archive_days WHERE day=?", day).Scan(&saved, &daily)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if saved == "" {
-		return "", errTrafficArchive
+		return "", false, errTrafficArchive
 	}
-	return saved, nil
+	return saved, daily, nil
 }
 
-// 已归档日期只追加. 历史统计结束时只需核对扫描期间新增的提交.
-func (s *Store) TrafficArchiveCount(ctx context.Context) (int, error) {
-	var count int
-	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM traffic_archive_days").Scan(&count)
-	return count, err
+// 清理和新增日期可能同时发生, 用有序的日期和归档标记核对扫描期间的变更.
+func (s *Store) TrafficArchiveVersion(ctx context.Context) (string, error) {
+	return archiveVersion(ctx, s.db)
 }
 
-// TrafficArchive 在同一快照中读取日期和累计, 供统计任务排除已计入 SQLite 的原始文件.
+func archiveVersion(ctx context.Context, q queryer) (string, error) {
+	var version string
+	err := q.QueryRowContext(ctx, `SELECT coalesce(group_concat(day || daily ORDER BY day),'') FROM traffic_archive_days`).Scan(&version)
+	return version, err
+}
+
+// TrafficArchive 在同一快照中读取指纹和每日统计, 供统计任务排除已计入 SQLite 的原始文件.
 func (s *Store) TrafficArchive(ctx context.Context) (TrafficArchive, error) {
+	return s.TrafficArchiveRange(ctx, "", "")
+}
+
+// 列表只需前两个统计日. 用日期主键限定 [first, until), 保留整份归档版本供并发核对.
+func (s *Store) TrafficArchiveRange(ctx context.Context, first, until string) (TrafficArchive, error) {
+	var filter string
+	var args []any
+	if first != "" || until != "" {
+		filter = " WHERE day >= ? AND day < ?"
+		args = []any{first, until}
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return TrafficArchive{}, err
 	}
 	defer tx.Rollback()
-	days, err := tx.QueryContext(ctx, "SELECT day,fingerprint FROM traffic_archive_days")
+	version, err := archiveVersion(ctx, tx)
+	if err != nil {
+		return TrafficArchive{}, err
+	}
+	days, err := tx.QueryContext(ctx, "SELECT day,fingerprint,daily FROM traffic_archive_days"+filter, args...)
 	if err != nil {
 		return TrafficArchive{}, err
 	}
 	defer days.Close()
-	a := TrafficArchive{Totals: make(map[string]TrafficCounts), Days: make(map[string]string)}
+	a := TrafficArchive{Version: version, Daily: make(map[string]map[string]TrafficCounts), Days: make(map[string]string)}
 	for days.Next() {
 		var day, fingerprint string
-		if err := days.Scan(&day, &fingerprint); err != nil {
+		var daily bool
+		if err := days.Scan(&day, &fingerprint, &daily); err != nil {
 			return TrafficArchive{}, err
 		}
 		if _, err := time.Parse(time.DateOnly, day); err != nil || fingerprint == "" {
 			return TrafficArchive{}, errTrafficArchive
 		}
 		a.Days[day] = fingerprint
+		if daily {
+			a.Daily[day] = make(map[string]TrafficCounts)
+		}
 	}
 	if err := days.Err(); err != nil {
 		return TrafficArchive{}, err
 	}
-	totals, err := tx.QueryContext(ctx, selectTrafficTotals)
+	rows, err := tx.QueryContext(ctx, "SELECT day,mac,upload,download FROM traffic_daily"+filter, args...)
 	if err != nil {
 		return TrafficArchive{}, err
 	}
-	defer totals.Close()
-	for totals.Next() {
-		mac, total, err := scanTrafficTotal(totals)
-		if err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var day, mac string
+		var up, down []byte
+		if err := rows.Scan(&day, &mac, &up, &down); err != nil {
 			return TrafficArchive{}, err
 		}
-		a.Totals[mac] = total
+		if a.Daily[day] == nil || !validDeviceMAC(mac) || len(up) != 8 || len(down) != 8 {
+			return TrafficArchive{}, errTrafficArchive
+		}
+		a.Daily[day][mac] = TrafficCounts{binary.BigEndian.Uint64(up), binary.BigEndian.Uint64(down)}
 	}
-	if err := totals.Err(); err != nil {
+	if err := rows.Err(); err != nil {
 		return TrafficArchive{}, err
 	}
 	if err := tx.Commit(); err != nil {

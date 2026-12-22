@@ -7,8 +7,9 @@ import { DeviceBlocksDialog } from "./DeviceBlocksDialog";
 import { DeviceForgetDialog } from "./DeviceForgetDialog";
 import { DeviceHostnameDialog } from "./DeviceHostnameDialog";
 import { DeviceIPDialog } from "./DeviceIPDialog";
-import type { DeviceAction } from "./DeviceRow";
+import { DeviceDetailsDialog, type DeviceAction } from "./DeviceDetailsDialog";
 import { DeviceTable } from "./DeviceTable";
+import { useDeviceRates } from "./useDeviceRates";
 import type { DeviceList, SessionExpired } from "./useDeviceList";
 
 const time = new Intl.DateTimeFormat("zh-CN", { timeStyle: "medium", hourCycle: "h23" });
@@ -40,15 +41,23 @@ export function DeviceActions({ list }: { list: DeviceList }) {
 }
 
 export function DevicesPage({ list, onChange }: { list: DeviceList; onChange: SessionExpired }) {
+  // 详情按 MAC 跟随最新快照, 跨列表重连时也能继续查看. 编辑表单另存打开时的原值.
+  const [selected, setSelected] = useState<string>();
+  const device = selected ? list.rows?.find(row => row.mac === selected) : undefined;
+  if (selected && !device) setSelected(undefined);
   const [editing, setEditing] = useState<{ device: Device; field: DeviceAction }>();
-  const table = { list, onChange, edit: (device: Device, field: DeviceAction) => setEditing({ device, field }) };
+  const rates = useDeviceRates(!!list.online?.length && !device && !editing && !list.offlineOpen && !list.blockTarget, onChange);
+  function backToList() {
+    setEditing(undefined);
+    setSelected(undefined);
+  }
   return (
     <>
       <Card className="device-list">
         <DeviceTools list={list} />
-        <DeviceTable {...table} rows={list.online} />
+        <DeviceTable list={list} onOpen={setSelected} rows={list.online} rates={rates} />
       </Card>
-      {/* 离线弹窗保持挂载, 二级操作结束后保留搜索条件和展开的详情. */}
+      {/* 离线弹窗保持挂载, 关闭详情后保留原有筛选和滚动位置. */}
       {list.offlineOpen && (
         <Modal.Backdrop isOpen onOpenChange={list.setOfflineOpen}>
           <Modal.Container placement="center" size="lg" scroll="inside">
@@ -56,9 +65,9 @@ export function DevicesPage({ list, onChange }: { list: DeviceList; onChange: Se
               <Modal.Header><Modal.Heading>离线设备</Modal.Heading></Modal.Header>
               <Modal.Body className="text-foreground">
                 <div className="device-list">
-                  <DeviceTable {...table} rows={list.offline} offline />
+                  <DeviceTable list={list} onOpen={setSelected} rows={list.offline} offline />
                   <p className="text-xs text-muted">
-                    距最后在线超过 90 天后, 自动清除连接记录, 别名, 设备名, 固定 IP, 代理设置和限速. 拉黑期间永久保留设备记录和配置. 流量统计单独保留.
+                    离线超过 180 天后, 自动清除连接记录, 别名, 设备名, 固定 IP, 代理设置和限速. 拉黑期间永久保留设备记录和配置. 流量统计单独保留 90 天.
                   </p>
                 </div>
               </Modal.Body>
@@ -70,13 +79,15 @@ export function DevicesPage({ list, onChange }: { list: DeviceList; onChange: Se
           </Modal.Container>
         </Modal.Backdrop>
       )}
+      {device && <DeviceDetailsDialog key={device.mac} device={device} list={list} onChange={onChange}
+        edit={field => setEditing({ device, field })} onClose={() => { setSelected(undefined); list.refresh(); }} />}
       {editing?.field === "alias" && <DeviceAliasDialog device={editing.device} onSaved={list.applyAlias} onChange={onChange}
         onClose={() => setEditing(undefined)} />}
       {editing?.field === "hostname" && <DeviceHostnameDialog device={editing.device} onRefresh={list.refresh} onChange={onChange}
         onClose={() => setEditing(undefined)} />}
       {editing?.field === "ip" && <DeviceIPDialog device={editing.device} onRefresh={list.refresh} onChange={onChange}
         onClose={() => setEditing(undefined)} />}
-      {editing?.field === "forget" && <DeviceForgetDialog device={editing.device} list={list} onChange={onChange}
+      {editing?.field === "forget" && <DeviceForgetDialog device={editing.device} list={list} onChange={onChange} onReturn={backToList}
         onClose={() => setEditing(undefined)} />}
       {list.blockTarget && <DeviceBlocksDialog list={list} target={list.blockTarget} />}
     </>

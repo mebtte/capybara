@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"time"
 
 	"capybara/internal/diagnostics"
@@ -29,13 +28,13 @@ func (h *History) includeHistory(ctx context.Context, src Source, r *Report, res
 	now := time.Now()
 	cycle := r.Start.Format(time.RFC3339)
 	a := h.cache
-	// 校时后可能回到相同周期. 重置基准变化时, 明细增量和 SQLite 累计需要一起重读.
+	// 校时后可能回到相同周期. 重置基准变化时, 重新核对原始文件和已归档日统计.
 	resetChanged := a != nil && a.listed && a.resets[r.MAC] != reset
 	if a == nil || a.cycle != cycle || resetChanged || (h.done == nil && !a.expires.IsZero() && !now.Before(a.expires)) {
 		if h.cancel != nil {
 			h.cancel()
 		}
-		a = &archives{cycle: cycle, totals: make(map[string]*[5]total)}
+		a = &archives{cycle: cycle}
 		h.cache = a
 	}
 	if h.done == nil && !now.Before(a.nextTry) {
@@ -81,16 +80,12 @@ func (h *History) scan(ctx context.Context, src Source, a *archives, start time.
 		if err == nil && h.Resets != nil {
 			resets, err = h.Resets.TrafficResets(ctx)
 		}
-		// 先列文件, 再在同一个 SQLite 快照中读取累计值和完成日期. 已提交但
+		// 先列文件, 再在同一个 SQLite 快照中读取日统计和完成日期. 已提交但
 		// 上次未及清理的文件只使用 SQLite 结果, 防止断电后的重复统计.
 		var saved store.TrafficArchive
 		var archiveErr error
 		if err == nil && h.Resets != nil {
 			saved, archiveErr = h.Resets.TrafficArchive(ctx)
-			queue = slices.DeleteFunc(queue, func(day archiveDay) bool {
-				_, done := saved.Days[day.name]
-				return done || (archiveErr != nil && day.age >= retainedDays)
-			})
 		}
 		h.mu.Lock()
 		if h.cache != a || h.closed {
@@ -103,8 +98,9 @@ func (h *History) scan(ctx context.Context, src Source, a *archives, start time.
 			h.logResult(ctx, "archive_list", 0)
 			return
 		}
-		a.listed, a.listFailed, a.resets, a.queue = true, false, resets, queue
-		a.archived, a.archiveCount, a.archiveFailed = saved.Totals, len(saved.Days), archiveErr != nil
+		a.listed, a.listFailed, a.resets = true, false, resets
+		a.archiveFailed = archiveErr != nil
+		a.loadDays(start, queue, saved)
 		h.mu.Unlock()
 	}
 
@@ -119,12 +115,12 @@ func (h *History) scan(ctx context.Context, src Source, a *archives, start time.
 			return
 		}
 		// 最后一个待汇总的过期文件可能在扫描期间被 cron 移入 SQLite.
-		// 发布累计值前核对进度, 有新提交时用下一次轮询重新建立一致的快照.
+		// 发布统计前核对进度, 有新提交时用下一次轮询重新建立一致的快照.
 		var checkErr error
 		if h.Resets != nil && day.age >= retainedDays && len(a.queue) == 1 {
-			var latest int
-			latest, checkErr = h.Resets.TrafficArchiveCount(ctx)
-			if checkErr == nil && latest != a.archiveCount {
+			var latest string
+			latest, checkErr = h.Resets.TrafficArchiveVersion(ctx)
+			if checkErr == nil && latest != a.version {
 				h.mu.Lock()
 				if h.cache == a {
 					h.cache = nil
@@ -142,8 +138,9 @@ func (h *History) scan(ctx context.Context, src Source, a *archives, start time.
 		a.archiveFailed = a.archiveFailed || checkErr != nil
 		if err != nil {
 			a.failed = append(a.failed, day)
+			a.days[day.age].state = incomplete
 		} else {
-			a.merge(start, day.age, rows)
+			a.merge(day, rows)
 		}
 		h.mu.Unlock()
 	}

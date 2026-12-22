@@ -33,9 +33,10 @@ func TestStatus(t *testing.T) {
         }`, want: System{
 			Hostname: "Flint", Model: "GL-MT6000", Version: "25.12.6", Kernel: "6.12.1", Target: "mediatek/filogic",
 			Uptime: 100, CPUUsage: &cpu, CPUCores: 2, MemoryTotal: 1024, MemoryFree: 32, MemoryAvailable: 400,
-			Disk:      &DiskUsage{Total: 901256 * 1024, Used: 44020 * 1024},
-			LAN:       Interface{Up: true, Address: "192.168.1.1", Protocol: "static", Device: "br-lan", Uptime: 90},
-			WAN:       Interface{Up: true, Address: "203.0.113.7", Protocol: "dhcp", Device: "eth1", Uptime: 88, Rate: &WANRate{}},
+			Disk: &DiskUsage{Total: 901256 * 1024, Used: 44020 * 1024},
+			LAN:  Interface{Up: true, Address: "192.168.1.1", Protocol: "static", Device: "br-lan", Uptime: 90},
+			WAN: Interface{Up: true, Address: "203.0.113.7", Protocol: "dhcp", Device: "eth1", Uptime: 88,
+				Rate: &WANRate{}, Traffic: &Traffic{Download: 1 << 35, Upload: 1234}},
 			WiFiCount: &wifi, DeviceCount: &devices,
 		}},
 		{name: "missing WAN", output: `{` + board + `,"info":{"uptime":2,"memory":{"total":100,"free":10}},"lan":{"up":true},"wan":null}`,
@@ -62,7 +63,7 @@ func TestStatus(t *testing.T) {
 			c.cpu.read = func() (cpuTimes, bool) {
 				return cpuTimes{busy: 250, idle: 750, cores: 2}, tc.cpuReady
 			}
-			c.wan.read = func(device string) (wanBytes, bool) { return wanBytes{}, device == "eth1" }
+			c.wan.read = func(device string) (wanBytes, bool) { return wanBytes{rx: 1 << 35, tx: 1234}, device == "eth1" }
 			c.run = func(cmd *exec.Cmd) error {
 				if len(cmd.Args) == 3 && (cmd.Args[2] == statusWiFiCountCode || cmd.Args[2] == statusDevicesCode) {
 					if tc.want.WiFiCount == nil {

@@ -140,12 +140,11 @@ func (c *Client) removeWiFiNetwork(ctx context.Context, name string, expected wi
 
 // 与自定义 host 共用 DHCP 写锁. UCI 逐段校验原值, 回滚时只接管本次变更.
 func (c *Client) commitZone(ctx context.Context, change zoneChange) error {
-	select {
-	case dhcpWrites <- struct{}{}:
-		defer func() { <-dhcpWrites }()
-	case <-ctx.Done():
-		return ctx.Err()
+	unlock, err := c.lockDeviceDHCP(ctx)
+	if err != nil {
+		return err
 	}
+	defer unlock()
 	if _, err := c.zoneScript(ctx, change); err != nil {
 		return err
 	}

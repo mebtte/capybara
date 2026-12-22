@@ -10,10 +10,14 @@ import (
 	"capybara/internal/store"
 )
 
+func managedTrafficJobs(path string) string {
+	return archiveCommand.line(path) + "\n" + sampleCommand.line(path) + "\n"
+}
+
 func TestTrafficCronInstallAndReload(t *testing.T) {
 	s := newTestCron(t)
 	ctx := t.Context()
-	target := archiveTarget{Path: store.DefaultPath}
+	target := archiveTarget{Path: store.DefaultPath, Dir: testDirectory}
 	const other = "17 2 * * * /usr/bin/other"
 	if err := os.WriteFile(s.path, []byte(other), 0600); err != nil {
 		t.Fatal(err)
@@ -46,14 +50,17 @@ func TestTrafficCronInstallAndReload(t *testing.T) {
 		t.Fatal("path reload", issue, err, s.changes)
 	}
 	const entry = `15 3 * * * /usr/bin/capybara -db '/etc/卡皮巴拉 data/store.db' archive-traffic 2>&1 | /usr/bin/logger -p user.info -t "capybara[$$]" # capybara-traffic-v1`
-	if got, err := os.ReadFile(s.path); err != nil || string(got) != other+"\n"+entry+"\n" {
+	const sample = `0 * * * * /usr/bin/capybara -db '/etc/卡皮巴拉 data/store.db' sample-traffic 2>&1 | /usr/bin/logger -p user.info -t "capybara[$$]" # capybara-sample-v1`
+	if got, err := os.ReadFile(s.path); err != nil || string(got) != other+"\n"+entry+"\n"+sample+"\n" {
 		t.Fatal("unexpected task", string(got), err)
 	}
 	// 独立模拟 crond 唤起的 shell, 用 printf 和 cat 核对传参.
-	command := strings.TrimPrefix(entry, "15 3 * * * ")
-	command = strings.NewReplacer("/usr/bin/capybara", `printf '%s\n'`, `/usr/bin/logger -p user.info -t "capybara[$$]"`, "cat").Replace(command)
-	if got, err := exec.Command("/bin/sh", "-c", command).CombinedOutput(); err != nil || string(got) != "-db\n"+path+"\narchive-traffic\n" {
-		t.Fatal("command arguments", string(got), err)
+	for _, job := range []trafficCommand{archiveCommand, sampleCommand} {
+		command := strings.TrimPrefix(job.line(path), job.schedule+" * * * ")
+		command = strings.NewReplacer("/usr/bin/capybara", `printf '%s\n'`, `/usr/bin/logger -p user.info -t "capybara[$$]"`, "cat").Replace(command)
+		if got, err := exec.Command("/bin/sh", "-c", command).CombinedOutput(); err != nil || string(got) != "-db\n"+path+"\n"+job.name+"\n" {
+			t.Fatal("command arguments", string(got), err)
+		}
 	}
 }
 
@@ -63,7 +70,7 @@ func TestTrafficCronWithRebootPlan(t *testing.T) {
 	p := store.RebootPlan{Enabled: true, Time: "06:30", Days: []int{7}}
 	result := make(chan error, 2)
 	go func() {
-		_, err := s.ensureTraffic(ctx, archiveTarget{Path: store.DefaultPath}, true, "")
+		_, err := s.ensureTraffic(ctx, archiveTarget{Path: store.DefaultPath, Dir: testDirectory}, true, "")
 		result <- err
 	}()
 	go func() { result <- s.edit(ctx, store.DefaultRebootPlan(), p) }()
@@ -79,7 +86,7 @@ func TestTrafficCronWithRebootPlan(t *testing.T) {
 	if err != nil || !section.plan.Enabled || section.plan.Time != p.Time {
 		t.Fatal("lost plan", err)
 	}
-	if entry, err := trafficCronEntry(file.body); err != nil || entry == "" {
+	if !archiveCommand.present(file.body) || !sampleCommand.present(file.body) {
 		t.Fatal("lost archive task", err)
 	}
 }
@@ -92,20 +99,23 @@ func TestTrafficCronSafety(t *testing.T) {
 			t.Fatalf("accepted %q: %v, %v", path, issue, err)
 		}
 	}
-	line := trafficCronPrefix + store.DefaultPath + trafficCronSuffix
-	for _, bad := range []string{
-		line + "\n" + line, "# " + line, strings.Replace(line, "15 3", "30 4", 1),
-		strings.Replace(line, "-v1", "-v2", 1), strings.Replace(line, "2>&1", "; echo changed", 1),
-		strings.Replace(line, store.DefaultPath, "/etc/db' extra '", 1),
-	} {
-		if err := os.WriteFile(s.path, []byte(bad), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if issue, err := s.ensureTraffic(ctx, archiveTarget{Path: store.DefaultPath}, true, ""); err != nil || issue.Reason != "conflict" {
-			t.Fatalf("malformed task: %s: %v, %v", bad, issue, err)
-		}
-		if got, err := os.ReadFile(s.path); err != nil || string(got) != bad || len(s.changes) > 0 {
-			t.Fatal("changed malformed task", err, s.changes)
+	for _, cmd := range []trafficCommand{archiveCommand, sampleCommand} {
+		line := cmd.line(store.DefaultPath)
+		for _, bad := range []string{
+			line + "\n" + line, "# " + line, strings.Replace(line, cmd.schedule, "30 4", 1),
+			strings.Replace(line, "-v1", "-v2", 1), strings.Replace(line, "2>&1", "; echo changed", 1),
+			strings.Replace(line, store.DefaultPath, "/etc/db' extra '", 1),
+			cmd.line("/etc/other.db"), strings.Split(line, " 2>&1")[0],
+		} {
+			if err := os.WriteFile(s.path, []byte(bad), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if issue, err := s.ensureTraffic(ctx, archiveTarget{Path: store.DefaultPath, Dir: testDirectory}, true, ""); err != nil || issue.Reason != "conflict" {
+				t.Fatalf("malformed task: %s: %v, %v", bad, issue, err)
+			}
+			if got, err := os.ReadFile(s.path); err != nil || string(got) != bad || len(s.changes) > 0 {
+				t.Fatal("changed malformed task", err, s.changes)
+			}
 		}
 	}
 }
@@ -113,7 +123,7 @@ func TestTrafficCronSafety(t *testing.T) {
 func TestTrafficCronRollback(t *testing.T) {
 	s := newTestCron(t)
 	ctx := t.Context()
-	target := archiveTarget{Path: store.DefaultPath}
+	target := archiveTarget{Path: store.DefaultPath, Dir: testDirectory}
 	original := "# user\n" + cronBlock(store.RebootPlan{Enabled: true, Time: "23:09", Days: []int{3, 7}})
 	if err := os.WriteFile(s.path, []byte(original), 0600); err != nil {
 		t.Fatal(err)

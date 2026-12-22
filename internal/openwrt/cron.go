@@ -126,6 +126,11 @@ func (m cronManager) writePlan(ctx context.Context, old cronFile, section cronSe
 
 // 受管任务共用同一把写锁. 从替换任务表到服务核验和回滚全程持锁.
 func (m cronManager) commit(ctx context.Context, old, next cronFile, state cronState, enable bool) error {
+	return m.commitReload(ctx, old, next, state, enable, false)
+}
+
+// 中断后任务表可能已经写入, 此时仅需按当前服务状态补做重载.
+func (m cronManager) commitReload(ctx context.Context, old, next cronFile, state cronState, enable, pending bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -136,7 +141,7 @@ func (m cronManager) commit(ctx context.Context, old, next cronFile, state cronS
 			return err
 		}
 	}
-	if err := m.apply(ctx, state, enable, old != next); err != nil {
+	if err := m.apply(ctx, state, enable, old != next || pending); err != nil {
 		if old != next && replaceCronFile(m.path, next, old) != nil {
 			return ErrCronRollback
 		}

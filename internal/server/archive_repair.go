@@ -8,6 +8,9 @@ import (
 
 // 启动和用户完成 nlbwmon 设置时确保受管计划存在. 每轮重试由现有的系统任务调度器加锁.
 func (a *api) scheduleTraffic(ctx context.Context) {
+	if a.runtime.SampleTraffic != nil {
+		a.runtime.SampleTraffic(ctx)
+	}
 	if a.runtime.ScheduleTraffic == nil {
 		return
 	}

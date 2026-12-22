@@ -132,7 +132,8 @@ func (s startup) run(ctx context.Context, web fs.FS, program *update.Program, fa
 	s.logUpdate(ctx)
 
 	svc := newService(device.SetManagementPort)
-	rt := server.Runtime{Version: version, Updater: program, UpdateFailure: failure, Port: svc.port}
+	tasks := openwrt.NewTaskManager(device)
+	rt := server.Runtime{Tasks: tasks, Version: version, Updater: program, UpdateFailure: failure, Port: svc.port}
 	// 默认数据库入口由安装器管理, 升级后由 procd 启动并从同一路径读取备份.
 	if s.cronPath == store.DefaultPath {
 		fw := firmware.New(db.Snapshot)
@@ -141,7 +142,13 @@ func (s startup) run(ctx context.Context, web fs.FS, program *update.Program, fa
 	}
 	rt.RetryWiFi = func(ctx context.Context) bool { return device.RetryWiFi(ctx) == openwrt.WiFiRetry }
 	rt.WiFiRecoveryStatus = device.WiFiRecoveryStatus
-	rt.UpgradeRebootGuard = device.UpgradeRebootGuard
+	rt.UpgradeRebootGuard = func(ctx context.Context) error {
+		// 先识别各版受管重启命令, 再用任务事务原位接管计划.
+		if err := device.UpgradeRebootGuard(ctx); err != nil {
+			return err
+		}
+		return tasks.MigrateReboot(ctx)
+	}
 	rt.FinishUpdate = func() error { return s.recovery.Finish(s.trial) }
 	if s.addr == "" && s.cronPath == store.DefaultPath && failure != "rollback" && program.Supported() {
 		rt.MigrateInstallation = func(ctx context.Context) error {
@@ -156,6 +163,11 @@ func (s startup) run(ctx context.Context, web fs.FS, program *update.Program, fa
 				return errors.Join(err, resolveErr)
 			}
 			return errors.Join(err, program.RefreshInstallation(path))
+		}
+	}
+	rt.SampleTraffic = func(ctx context.Context) {
+		if err := sampleTraffic(ctx, device, db); err != nil && ctx.Err() == nil {
+			archiveFailure(err)
 		}
 	}
 	rt.ScheduleTraffic = func(ctx context.Context, apply bool, expected string) (openwrt.ArchiveSchedule, error) {

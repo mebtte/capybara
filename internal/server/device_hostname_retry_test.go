@@ -36,7 +36,7 @@ func TestDeviceHostnameRecoveryQueue(t *testing.T) {
 		h.AdoptSystemConfig(t.Context())
 		time.Sleep(time.Minute)
 		status := readRecovery(t, h, c)
-		if len(status.Tasks) != 1 || status.Tasks[0] != (recoveryTask{"device-hostname", "blocked"}) || r.calls.Load() != 1 {
+		if len(status.Tasks) != 1 || status.Tasks[0] != (recoveryTask{ID: "device-hostname", State: "blocked"}) || r.calls.Load() != 1 {
 			t.Fatal(status)
 		}
 		body := `{"id":"device-hostname","expected":"` + status.Revision + `"}`

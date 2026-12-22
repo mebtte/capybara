@@ -1,0 +1,71 @@
+#!/bin/sh /etc/rc.common
+# dnsmasq 在 S19 启动, 挂载 serversfile 时文件必须已经就绪.
+START=18
+STOP=90
+USE_PROCD=1
+
+service_triggers() {
+    # 接口事件可能紧接着 DHCP 续租, 合并短时间内的多次通知.
+    procd_add_raw_trigger "interface.*" 1000 /etc/init.d/capybara-doh reload
+}
+
+reload_service() {
+    [ -f /var/run/capybara-doh/active ] || return 0
+    /usr/bin/ucode /opt/capybara-doh/monitor.uc refresh || return 1
+    start network
+}
+
+# 将默认出口和地址作为代理实例的环境参数. procd 在出口变化时重建 HTTPS
+# 连接, 监控实例继续保留原来的探测计数和回退状态.
+wan_route() {
+    local wan wan6 dev dev6 addr addr6 gw gw6
+    . /lib/functions/network.sh
+    if network_find_wan wan; then
+        network_get_device dev "$wan"
+        network_get_ipaddr addr "$wan"
+        network_get_gateway gw "$wan"
+    fi
+    if network_find_wan6 wan6; then
+        network_get_device dev6 "$wan6"
+        network_get_ipaddr6 addr6 "$wan6"
+        network_get_gateway6 gw6 "$wan6"
+    fi
+    printf '%s' "$wan/$dev/$addr/$gw/$wan6/$dev6/$addr6/$gw6"
+}
+
+start_service() {
+    local config=/opt/capybara-doh/config.json monitor=/opt/capybara-doh/monitor.uc
+    local ids id url bootstrap route port=19553
+    umask 022
+    mkdir -p /var/run/capybara-doh || return 1
+    if [ "$1" != network ]; then
+        /usr/bin/ucode "$monitor" prepare || return 1
+    fi
+    route=$(wan_route)
+    json_load_file "$config" || return 1
+    json_select providers || return 1
+    json_get_keys ids
+    for id in $ids; do
+        json_select "$id" || return 1
+        json_get_var url url || return 1
+        json_get_values bootstrap bootstrap || return 1
+        # 每个实例只监听回环, 将完整 URL 作为一个参数传给 procd.
+        procd_open_instance "upstream$port"
+        procd_set_param env "CAPYBARA_DOH_ROUTE=$route"
+        procd_set_param command /usr/sbin/https-dns-proxy -a 127.0.0.1 -p "$port" \
+            -u nobody -g nogroup -r "$url" -b "${bootstrap// /,}"
+        procd_set_param respawn 3600 5 0
+        procd_close_instance
+        json_select ..
+        port=$((port+1))
+    done
+    procd_open_instance monitor
+    procd_set_param command /usr/bin/ucode "$monitor" watch
+    procd_set_param file "$config" "$monitor"
+    procd_set_param respawn 3600 5 0
+    procd_close_instance
+}
+
+service_stopped() {
+    [ ! -d /var/run/capybara-doh ] || /usr/bin/ucode /opt/capybara-doh/monitor.uc clear
+}

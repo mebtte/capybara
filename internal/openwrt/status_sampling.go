@@ -19,7 +19,7 @@ func (c *Client) sampleStatus(ctx context.Context, system *System) {
 	samples.Go(func() {
 		system.WiFiCount, system.DeviceCount = c.statusCounts(ctx)
 	})
-	samples.Go(func() { system.WAN.Rate = c.wan.rate(ctx, system.WAN) })
+	samples.Go(func() { system.WAN.Rate, system.WAN.Traffic = c.wan.sample(ctx, system.WAN) })
 	cpu := c.cpu.usage(ctx)
 	system.CPUUsage, system.CPUCores = cpu.percent, cpu.cores
 	samples.Wait()

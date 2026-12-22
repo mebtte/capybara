@@ -9,14 +9,20 @@ import (
 	"time"
 )
 
-var dhcpWrites = make(chan struct{}, 1)
-
 type hostsUpdate struct {
 	Previous []Host `json:"previous"`
 	Next     []Host `json:"next"`
 }
 
 func (c *Client) Hosts(ctx context.Context) ([]Host, error) {
+	// 同步快照在写入确认或回滚完成后读取, 避免将中间状态上传到远端.
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	unlock, err := c.lockDeviceDHCP(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return c.readHosts(ctx, hostsReadCode)
 }
 
@@ -53,12 +59,11 @@ func (c *Client) SetHosts(ctx context.Context, revision string, hosts []Host) er
 	// 与 WiFi 共用写锁. 限制排队和初始读取时间, 为提交后的核对和回滚留出时间.
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	select {
-	case dhcpWrites <- struct{}{}:
-		defer func() { <-dhcpWrites }()
-	case <-ctx.Done():
-		return ctx.Err()
+	unlock, err := c.lockDeviceDHCP(ctx)
+	if err != nil {
+		return err
 	}
+	defer unlock()
 	previous, err := c.readHosts(ctx, hostsCheckedReadCode)
 	if err != nil {
 		return err

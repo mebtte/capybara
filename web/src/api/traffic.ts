@@ -1,50 +1,79 @@
 import { isRevision } from "./revision.ts";
 import { validMAC } from "./devices.ts";
 import { readJSON, request, responseError, SessionError } from "./session.ts";
-import { validRouterTime } from "./time.ts";
+import { routerClock, validRouterTime } from "./time.ts";
 import { archiveIssue, type ArchiveIssue } from "./trafficArchive.ts";
 
 export type Bytes = { upload: number; download: number };
 type TrafficState = "ready" | "loading" | "incomplete";
+export type DailyTraffic = { date: string } & (
+  | ({ state: "ready" } & Bytes)
+  | { state: "loading" | "incomplete" | "unavailable" }
+);
 
 export interface TrafficStorage {
   overdueDays?: number;
   lowSpaceBytes?: number;
 }
 
-export interface DeviceTraffic {
-  mac: string;
+export interface TrafficHistory {
   start: string;
   resetAt?: string;
+  legacyUntil?: string;
   storage?: TrafficStorage;
   archiveIssue?: ArchiveIssue;
-  // 依次为本期, 近 3 天, 近 7 天, 近 30 天和累计字节数.
+  // 第五档在含 daily 的响应中表示近 90 天, 在旧版响应中表示长期累计.
   totals: [Bytes, ...(Bytes | null)[]];
   states: TrafficState[];
+  daily?: DailyTraffic[];
 }
 
-function validBytes(value: Bytes | null): value is Bytes {
+export interface DeviceTraffic extends TrafficHistory {
+  mac: string;
+}
+
+export function validBytes(value?: Bytes | null): value is Bytes {
   if (!value) return false;
   return Number.isSafeInteger(value.upload) && value.upload >= 0
     && Number.isSafeInteger(value.download) && value.download >= 0;
 }
 
-export async function loadTraffic(mac: string, signal?: AbortSignal): Promise<DeviceTraffic | null> {
-  if (!validMAC(mac)) throw new SessionError(400, "traffic");
-  const address = mac.toLowerCase();
-  const response = await request(`/api/session/device-traffic?mac=${encodeURIComponent(address)}`, "GET", undefined, signal);
-  if (response.status === 401) return null;
-  if (!response.ok) throw responseError(response, "traffic");
-  const data = await readJSON<DeviceTraffic>(response, "traffic");
-  if (!validMAC(data?.mac) || data.mac.toLowerCase() !== address || !validRouterTime(data.start)
-    || !Array.isArray(data.totals) || data.totals.length > 5 || !validBytes(data.totals[0])
-    || (data.states !== undefined && (!Array.isArray(data.states) || data.states[0] !== "ready"))) {
-    throw responseError(response, "traffic", 0);
+// 按归档所用的路由器本地日期计算窗口, 避免浏览器时区和缺档日期改变范围.
+export function firstTrafficDate(start: string, days: number): string {
+  return routerClock(start, (1 - days) * 86_400_000).toISOString().slice(0, 10);
+}
+
+function readDaily(rows: DailyTraffic[], start: string, current: Bytes, state: TrafficState): DailyTraffic[] {
+  // 当天缺少零点快照时, 首项只用于实时差分, 避免将计数器基线画成当日流量.
+  let previous = start.slice(0, 10);
+  const daily: DailyTraffic[] = [state === "ready"
+    ? { date: previous, state, upload: current.upload, download: current.download }
+    : { date: previous, state }];
+  const first = firstTrafficDate(start, 90);
+  for (const row of rows.slice(0, 90)) {
+    if (typeof row?.date !== "string" || row.date >= previous || row.date < first
+      || !validRouterTime(row.date + "T00:00:00Z")) continue;
+    const { date, state } = row;
+    previous = date;
+    if (state === "ready" && validBytes(row)) {
+      daily.push({ date, state, download: row.download, upload: row.upload });
+    } else {
+      daily.push({ date, state: state === "loading" || state === "unavailable" ? state : "incomplete" });
+    }
   }
+  return daily;
+}
+
+// WAN 和设备共用统计响应. 单独校验可选的历史数据, 状态页的其它读数独立可用.
+export function readTrafficHistory(data?: TrafficHistory): TrafficHistory | undefined {
+  if (!data || !validRouterTime(data.start)
+    || !Array.isArray(data.totals) || data.totals.length > 5 || !validBytes(data.totals[0])
+    || (data.states !== undefined && (!Array.isArray(data.states)
+      || !["ready", "incomplete", "loading"].includes(data.states[0])))) return;
 
   // 旧版响应默认各周期已就绪. 独立校验历史项, 用 null 区分占位值和有效的零流量.
-  const totals: DeviceTraffic["totals"] = [data.totals[0]];
-  const states: TrafficState[] = ["ready"];
+  const totals: TrafficHistory["totals"] = [data.totals[0]];
+  const states: TrafficState[] = [data.states?.[0] ?? "ready"];
   for (let i = 1; i < 5; i++) {
     const state = data.states === undefined ? "ready" : data.states[i];
     const value = data.totals[i];
@@ -56,8 +85,11 @@ export async function loadTraffic(mac: string, signal?: AbortSignal): Promise<De
       states.push(state === "loading" && i < data.totals.length ? "loading" : "incomplete");
     }
   }
-  const result: DeviceTraffic = { mac: address, start: data.start, totals, states };
+  const result: TrafficHistory = { start: data.start, totals, states };
+  if (Array.isArray(data.daily)) result.daily = readDaily(data.daily, data.start, totals[0], states[0]);
   if (data.resetAt !== undefined && validRouterTime(data.resetAt)) result.resetAt = data.resetAt;
+  if (typeof data.legacyUntil === "string" && data.legacyUntil <= data.start.slice(0, 10)
+    && validRouterTime(data.legacyUntil + "T00:00:00Z")) result.legacyUntil = data.legacyUntil;
   const issue = archiveIssue(data.archiveIssue);
   if (issue) result.archiveIssue = issue;
   // 两项告警独立校验. 分区可用空间为 0 时仍需提醒, 统计和速率照常更新.
@@ -69,6 +101,18 @@ export async function loadTraffic(mac: string, signal?: AbortSignal): Promise<De
     result.storage = { ...result.storage, lowSpaceBytes };
   }
   return result;
+}
+
+export async function loadTraffic(mac: string, signal?: AbortSignal): Promise<DeviceTraffic | null> {
+  if (!validMAC(mac)) throw new SessionError(400, "traffic");
+  const address = mac.toLowerCase();
+  const response = await request(`/api/session/device-traffic?mac=${encodeURIComponent(address)}`, "GET", undefined, signal);
+  if (response.status === 401) return null;
+  if (!response.ok) throw responseError(response, "traffic");
+  const data = await readJSON<DeviceTraffic>(response, "traffic");
+  const history = readTrafficHistory(data);
+  if (!history || !validMAC(data.mac) || data.mac.toLowerCase() !== address) throw responseError(response, "traffic", 0);
+  return { mac: address, ...history };
 }
 
 // 单独读取重置基准, 当天的 nlbwmon 数据损坏时也能确认重置.
@@ -102,8 +146,9 @@ export function trafficRetryDelay(status: number, attempt: number): number | nul
 }
 
 export function transferRate(prev: DeviceTraffic, next: DeviceTraffic, elapsedMs: number): Bytes | null {
-  // 对同一设备同一统计周期取差值. 页面恢复或计数器重置后重新采样.
-  if (prev.mac !== next.mac || prev.resetAt !== next.resetAt || Date.parse(prev.start) !== Date.parse(next.start)
+  // 同一设备和统计日内按相同基准取差值. 找回零点快照后重新采样.
+  if (prev.mac !== next.mac || prev.states[0] !== next.states[0] || prev.resetAt !== next.resetAt
+    || Date.parse(prev.start) !== Date.parse(next.start)
     || !Number.isFinite(elapsedMs) || elapsedMs < 1 || elapsedMs > 120_000) return null;
   const upload = next.totals[0].upload - prev.totals[0].upload;
   const download = next.totals[0].download - prev.totals[0].download;

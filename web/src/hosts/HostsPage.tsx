@@ -3,11 +3,13 @@ import { useState } from "react";
 import { loadHosts, saveHosts } from "../api/hosts";
 import { Icon } from "../components/Icon";
 import { useSetting } from "../hooks/useSetting";
+import { SyncPanel } from "../webdav/SyncPanel";
 import { HostEditor, type Edit } from "./HostEditor";
 
 export function HostsPage({ onChange }: { onChange: (session: null) => void }) {
-  const { saved, apply, error, retry } = useSetting(loadHosts, onChange);
   const [edit, setEdit] = useState<Edit>();
+  // 打开编辑弹窗时冻结已读版本, 后台同步导致的变更由用户重读并确认.
+  const { saved, apply, error, retry } = useSetting(loadHosts, onChange, edit ? null : 0);
 
   if (error) return (
     <div className="flex flex-wrap items-center gap-3">
@@ -27,6 +29,7 @@ export function HostsPage({ onChange }: { onChange: (session: null) => void }) {
         </Button>
         <Card.Description>使用路由器 DNS 的 WiFi 和有线设备共享这些记录.</Card.Description>
       </Card.Header>
+      <SyncPanel resource="hosts" revision={revision} busy={!!edit} reload={retry} onChange={onChange} />
       {hosts.length ? (
         <div>
           <div className="host-row host-columns"><span>域名</span><span>IP 地址</span><span>操作</span></div>

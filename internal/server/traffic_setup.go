@@ -188,7 +188,9 @@ func (a *api) WaitForSetup() {
 	probe := job.archive.probe
 	done := job.done
 	job.mu.Unlock()
+	a.davTasks.stop()
 	a.proxyTask.stop()
+	a.dohTask.stop()
 	a.recovery.stop()
 	a.traffic.Stop()
 	a.updates.stop()

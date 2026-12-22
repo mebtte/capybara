@@ -32,6 +32,7 @@ func (h *History) clearLocked() {
 		h.idle = nil
 	}
 	h.current = nil
+	h.rates = rateSample{}
 	h.cache = nil
 	h.storage.next = time.Time{}
 	if h.cancel != nil {

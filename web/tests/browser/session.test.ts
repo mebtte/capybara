@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { readdirSync } from "node:fs";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { openRouter } from "./router.ts";
@@ -8,6 +9,8 @@ before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
 const endpoint = "**/api/session";
+// UTM 开发部署合并脚本, 手机刷新只需等待会话. 标准构建还会独立加载管理页面.
+const singleScript = readdirSync("dist/assets").filter(name => name.endsWith(".js")).length === 1;
 
 async function openWiFi(t: TestContext, width = 1280) {
   const page = await browser.newPage({
@@ -30,7 +33,7 @@ async function checkPendingPage(page: Page) {
 
 for (const [step, path, width] of [
   ["恢复会话", endpoint, 1280],
-  ["加载管理页面", "**/assets/Overview-*.js", 320],
+  singleScript ? ["手机恢复会话", endpoint, 320] as const : ["加载管理页面", "**/assets/Overview-*.js", 320] as const,
 ] as const) {
   test(`刷新时${step}期间显示独立加载提示, 完成后回到 WiFi`, async t => {
     const { page, network } = await openWiFi(t, width);

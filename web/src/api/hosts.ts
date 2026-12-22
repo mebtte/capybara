@@ -14,7 +14,7 @@ export interface HostList {
 const endpoint = "/api/session/hosts";
 const limit = 256;
 
-function canonicalName(input: string): string {
+export function canonicalName(input: string): string {
   if (typeof input !== "string") return "";
   const name = input.replace(/\.$/, "");
   if (!name || name.length > 253 || /(?:^|\.)\d+$/.test(name)) return "";
@@ -22,7 +22,7 @@ function canonicalName(input: string): string {
   return name.split(".").every(validHostname) ? name.toLowerCase() : "";
 }
 
-function canonicalIP(ip: string): string {
+export function canonicalIP(ip: string): string {
   if (typeof ip !== "string" || ip.length > 45 || /[^0-9a-fA-F:.]/.test(ip)) return "";
   if (!ip.includes(":")) {
     // IPv4 仅接受四段严格十进制, 保持与 net/netip 一致.

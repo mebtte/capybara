@@ -2,6 +2,7 @@ package firmware
 
 import (
 	"archive/tar"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 	"capybara/internal/layout"
 )
 
-func addInstallation(dst *tar.Writer, root string, db *os.File) error {
+func addInstallation(ctx context.Context, dst *tar.Writer, root string, db *os.File) error {
 	data, err := layout.DataDir(root)
 	if err != nil {
 		return err
@@ -38,6 +39,9 @@ func addInstallation(dst *tar.Writer, root string, db *os.File) error {
 		return err
 	}
 	if err := backupFile(dst, db, name+"/capybara.db", 0600); err != nil {
+		return err
+	}
+	if err := backupTaskRuns(ctx, dst, data, name, filepath.Dir(db.Name())); err != nil {
 		return err
 	}
 	if err := backupProgram(dst, root, layout.Bin, layout.Program); err != nil {

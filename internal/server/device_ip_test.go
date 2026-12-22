@@ -169,7 +169,7 @@ func TestDeviceIPFailures(t *testing.T) {
 			t.Fatalf("%v: %d %s %s", tc.cause, w.Code, w.Body, logs.String())
 		}
 	}
-	if tasks := readRecovery(t, h, c).Tasks; len(tasks) != 1 || tasks[0] != (recoveryTask{"device-ip", "waiting"}) {
+	if tasks := readRecovery(t, h, c).Tasks; len(tasks) != 1 || tasks[0] != (recoveryTask{ID: "device-ip", State: "waiting"}) {
 		t.Fatalf("pending IP task: %v", tasks)
 	}
 	r.failure = openwrt.ErrDeviceIPUnsupported

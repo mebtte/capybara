@@ -9,15 +9,19 @@ const (
 
 // Config 只在路由器本地持久化. 订阅 URL 可能包含凭证, 对外仅返回脱敏后的 State.
 type Config struct {
-	Template      string         `json:"template,omitempty"`
-	Secret        string         `json:"secret"`
-	Enabled       bool           `json:"enabled"`
-	Version       string         `json:"version"`
-	Previous      string         `json:"previous,omitempty"`
-	Subscriptions []Subscription `json:"subscriptions"`
-	Groups        []Group        `json:"groups"`
-	Devices       []Device       `json:"devices"`
-	Rules         Rules          `json:"rules"`
+	Relay          string            `json:"relay,omitempty"`
+	Template       string            `json:"template,omitempty"`
+	Secret         string            `json:"secret"`
+	Enabled        bool              `json:"enabled"`
+	Version        string            `json:"version"`
+	Previous       string            `json:"previous,omitempty"`
+	Kernel         *kernelPackage    `json:"kernel,omitempty"`
+	PreviousKernel *kernelPackage    `json:"previousKernel,omitempty"`
+	Subscriptions  []Subscription    `json:"subscriptions"`
+	Groups         []Group           `json:"groups"`
+	Devices        []Device          `json:"devices"`
+	Rules          Rules             `json:"rules"`
+	RuleIDs        map[string]string `json:"ruleIds,omitempty"`
 }
 
 type State struct {
@@ -30,41 +34,51 @@ type State struct {
 }
 
 type Service struct {
-	Revision    string `json:"revision"`
-	Installed   bool   `json:"installed"`
-	Enabled     bool   `json:"enabled"`
-	Running     bool   `json:"running"`
-	Version     string `json:"version"`
-	Recommended string `json:"recommended"`
-	DownloadURL string `json:"downloadUrl"`
-	Size        int64  `json:"size"`
-	Rollback    bool   `json:"rollback"`
-	Reason      string `json:"reason,omitempty"`
-	Upload      uint64 `json:"upload"`
-	Download    uint64 `json:"download"`
+	Revision        string `json:"revision"`
+	PackageRevision string `json:"packageRevision"`
+	Installed       bool   `json:"installed"`
+	Enabled         bool   `json:"enabled"`
+	Running         bool   `json:"running"`
+	Version         string `json:"version"`
+	Recommended     string `json:"recommended"`
+	Latest          string `json:"latest,omitempty"`
+	DownloadURL     string `json:"downloadUrl"`
+	Size            int64  `json:"size"`
+	Rollback        bool   `json:"rollback"`
+	Reason          string `json:"reason,omitempty"`
+	Upload          uint64 `json:"upload"`
+	Download        uint64 `json:"download"`
+}
+
+// Progress 是一次进度快照. 仅下载阶段提供已收到的压缩包字节数, 从 0 开始.
+type Progress struct {
+	Message    string
+	Downloaded *int64
 }
 
 type Task struct {
-	State    string `json:"state"`
-	Action   string `json:"action,omitempty"`
-	Progress string `json:"progress,omitempty"`
-	Reason   string `json:"reason,omitempty"`
+	State      string `json:"state"`
+	Action     string `json:"action,omitempty"`
+	Progress   string `json:"progress,omitempty"`
+	Downloaded *int64 `json:"downloaded,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 type Subscription struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	URL        string `json:"url,omitempty"`
-	Revision   string `json:"revision,omitempty"`
-	AutoUpdate bool   `json:"autoUpdate"`
-	Nodes      []Node `json:"nodes"`
-	Current    string `json:"current,omitempty"`
-	UpdatedAt  int64  `json:"updatedAt,omitempty"`
-	NextAt     int64  `json:"nextAt,omitempty"`
-	ExpiresAt  int64  `json:"expiresAt,omitempty"`
-	Used       uint64 `json:"used,omitempty"`
-	Total      uint64 `json:"total,omitempty"`
-	Error      string `json:"error,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url,omitempty"`
+	Revision    string `json:"revision,omitempty"`
+	AutoUpdate  bool   `json:"autoUpdate"`
+	UpdateHours int    `json:"updateHours"`
+	Nodes       []Node `json:"nodes"`
+	Current     string `json:"current,omitempty"`
+	UpdatedAt   int64  `json:"updatedAt,omitempty"`
+	NextAt      int64  `json:"nextAt,omitempty"`
+	ExpiresAt   int64  `json:"expiresAt,omitempty"`
+	Used        uint64 `json:"used,omitempty"`
+	Total       uint64 `json:"total,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 type Node struct {
 	Name  string `json:"name"`
@@ -91,9 +105,12 @@ type Device struct {
 	Target   string `json:"target"`
 }
 type Rules struct {
-	Revision  string   `json:"revision,omitempty"`
-	Direct    []string `json:"direct"`
-	Proxy     []string `json:"proxy"`
-	UpdatedAt int64    `json:"updatedAt,omitempty"`
-	Error     string   `json:"error,omitempty"`
+	Revision       string            `json:"revision,omitempty"`
+	Direct         []string          `json:"direct"`
+	Proxy          []string          `json:"proxy"`
+	Remarks        map[string]string `json:"remarks,omitempty"`
+	UpdateTarget   string            `json:"updateTarget,omitempty"`
+	UpdateRevision string            `json:"updateRevision,omitempty"`
+	UpdatedAt      int64             `json:"updatedAt,omitempty"`
+	Error          string            `json:"error,omitempty"`
 }

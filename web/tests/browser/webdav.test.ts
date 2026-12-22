@@ -1,0 +1,273 @@
+import { strict as assert } from "node:assert";
+import { after, before, test, type TestContext } from "node:test";
+import { chromium, type Browser } from "playwright";
+import type { SyncCommand, SyncStatus, WebDAVCommand } from "../../src/api/webdav.ts";
+import { proxyState } from "../proxyFixture.ts";
+import { openRouter } from "./router.ts";
+
+let browser: Browser;
+before(async () => { browser = await chromium.launch(); });
+after(async () => { await browser?.close(); });
+const revision = "a".repeat(32);
+const changed = "b".repeat(32);
+const id = "c".repeat(32);
+const empty = { revision, address: "", username: "", hasPassword: false };
+const idle = { revision, configured: true, enabled: false, running: false, lastAt: 0, nextAt: 0 };
+
+async function open(t: TestContext, width: number) {
+  const page = await browser.newPage({
+    viewport: { width, height: width === 320 ? 568 : 844 }, isMobile: width < 980, hasTouch: true,
+    locale: "zh-CN", reducedMotion: "reduce",
+  });
+  t.after(() => page.close());
+  page.setDefaultTimeout(7000);
+  await openRouter(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog");
+  const panel = page.getByRole("region", { name: "WebDAV 同步" });
+  const visit = (key: string) => page.evaluate(k => { location.hash = k; }, key);
+  async function layout() {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    assert.ok(await page.locator(".system-settings,.proxy-card,.host-list,.modal__dialog,.modal__body")
+      .evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth + 1)));
+  }
+  return { page, dialog, panel, button, visit, layout };
+}
+
+for (const width of [320, 1280]) {
+  test(width + "px 测试 WebDAV 配置草稿, 修改后重新测试, 保存、沿用密码和确认清除", async t => {
+    const { page, dialog, button, panel, visit, layout } = await open(t, width);
+    const address = "https://nas.lan/" + "x".repeat(75) + "/";
+    const writes: WebDAVCommand[] = [];
+    let settings = empty;
+    await page.route("**/api/session/webdav", route => {
+      if (route.request().method() === "POST") {
+        const cmd = route.request().postDataJSON();
+        writes.push(cmd);
+        if (cmd.password === "wrong") return route.fulfill({ status: 422, json: { error: "WebDAV 认证失败" } });
+        if (cmd.action === "save") settings = { revision: changed, address, username: cmd.username, hasPassword: true };
+        if (cmd.action === "clear") settings = empty;
+      }
+      return route.fulfill({ json: settings });
+    });
+    await visit("proxy-rules");
+    await panel.getByRole("link", { name: "前往设置" }).tap();
+    await button("配置 WebDAV").tap();
+    const url = dialog.getByLabel("WebDAV 地址");
+    const password = dialog.locator('input[type="password"]');
+    const footer = dialog.locator(".modal__footer");
+    const probe = footer.getByRole("button", { name: "测试连接" });
+    assert.ok(await probe.isDisabled());
+    assert.ok(await footer.evaluate(el => {
+      const [test, cancel, save] = Array.from(el.querySelectorAll("button"), b => b.getBoundingClientRect());
+      const center = (r: DOMRect) => r.y + r.height / 2;
+      return Math.abs(test.left - el.getBoundingClientRect().left) < 1 && test.right < cancel.left && cancel.right < save.left
+        && Math.abs(center(test) - center(cancel)) < 1 && Math.abs(center(test) - center(save)) < 1;
+    }));
+    await url.fill("https://name:secret@nas.lan/");
+    assert.ok(await probe.isDisabled());
+    await url.fill(address);
+    await dialog.getByLabel("用户名").fill("alice");
+    await password.fill("wrong");
+    await probe.tap();
+    await dialog.getByText("WebDAV 认证失败").waitFor();
+    assert.equal(await password.inputValue(), "wrong");
+    await password.fill("first");
+    await probe.tap();
+    await dialog.getByText(/连接成功/).waitFor();
+    assert.equal(settings.address, "");
+    await password.fill("second");
+    assert.ok(!await dialog.getByText(/连接成功/).isVisible());
+    await layout();
+    await button("保存").tap();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByText(address, { exact: true }).waitFor();
+    await layout();
+    await button("编辑 WebDAV").tap();
+    assert.equal(await password.inputValue(), "");
+    assert.equal(await password.getAttribute("placeholder"), "留空保留原密码");
+    await url.fill("https://other.lan/");
+    await dialog.getByText(/将与新目录首次合并/).waitFor();
+    assert.notEqual(await password.getAttribute("placeholder"), "留空保留原密码");
+    await url.fill(address);
+    await dialog.getByText(/将与新目录首次合并/).waitFor({ state: "hidden" });
+    await probe.tap();
+    await dialog.getByText(/连接成功/).waitFor();
+    await button("清除配置").tap();
+    await dialog.getByText(/请先关闭/).waitFor();
+    assert.ok(await probe.isHidden());
+    await layout();
+    await button("确认清除").tap();
+    await button("配置 WebDAV").waitFor();
+    assert.deepEqual(writes.map(w => [w.action, w.revision, w.address, w.password]), [
+      ["test", revision, address, "wrong"], ["test", revision, address, "first"],
+      ["save", revision, address, "second"], ["test", changed, address, ""], ["clear", changed, "", ""],
+    ]);
+  });
+
+  for (const hosts of [true, false]) {
+    const feature = hosts ? "域名映射" : "分流规则";
+    test(width + "px " + feature + "开启同步、核对冲突和刷新远端内容", async t => {
+      const { page, panel, button, dialog, visit, layout } = await open(t, width);
+      const name = "a".repeat(63) + ".example.org";
+      const remote = hosts ? { name, ip: "2001:db8::1" } : { mode: "proxy" as const, value: name, remark: "工作" };
+      const proxy = proxyState();
+      const list = { revision, hosts: [] as {name: string; ip: string}[] };
+      let state: SyncStatus = idle;
+      const writes: SyncCommand[] = [];
+      await page.route(hosts ? "**/api/session/hosts" : "**/api/session/proxy", route =>
+        route.fulfill({ json: hosts ? list : proxy }));
+      await page.route(hosts ? "**/api/session/hosts/sync" : "**/api/session/proxy/rules-sync", route => {
+        if (route.request().method() === "POST") {
+          const cmd = route.request().postDataJSON() as SyncCommand;
+          writes.push(cmd);
+          if (cmd.action === "enable") {
+            state = { ...idle, revision: changed, enabled: true, nextAt: 1800000000, conflicts: [{ id, remote,
+              base: hosts ? { name, ip: "2001:db8::2" } : { value: name, mode: "direct" } }] };
+          } else if (cmd.action === "resolve") {
+            state = { ...state, conflicts: undefined, revision: id, running: true };
+          } else if (cmd.action === "disable") state = idle;
+        } else if (state.running) {
+          state = { ...state, running: false, lastAt: 1799999910 };
+          if (hosts) {
+            list.hosts = [{ name, ip: "2001:db8::1" }];
+            list.revision = changed;
+          } else {
+            proxy.rules.proxy.push(name);
+            proxy.rules.revision = changed;
+          }
+        }
+        return route.fulfill({ json: state });
+      });
+      await visit(hosts ? "hosts" : "proxy-rules");
+      const toggle = panel.locator(".switch__content");
+      await toggle.waitFor();
+      assert.ok(await toggle.evaluate(el => {
+        const label = el.querySelector(".label")!.getBoundingClientRect();
+        const control = el.querySelector(".switch__control")!.getBoundingClientRect();
+        return control.x >= label.right && Math.abs(control.y + control.height / 2 - label.y - label.height / 2) <= 2;
+      }));
+      await toggle.tap();
+      await button("处理冲突").waitFor();
+      await layout();
+      await button("处理冲突").tap();
+      await dialog.getByText(/本地.*已删除/).waitFor();
+      await dialog.getByText(hosts ? "2001:db8::1" : "工作", { exact: true }).waitFor();
+      assert.ok(await button("确认同步").isDisabled());
+      await dialog.locator(".radio__content").filter({ hasText: "远端" }).tap();
+      await layout();
+      await button("确认同步").tap();
+      await dialog.waitFor({ state: "hidden" });
+      await page.getByText(name, { exact: true }).waitFor();
+      await panel.getByText("上次同步").waitFor();
+      await layout();
+      const result = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("sync"));
+      await button("立即同步").tap();
+      await result;
+      await button("立即同步").waitFor();
+      await toggle.tap();
+      await button("立即同步").waitFor({ state: "hidden" });
+      assert.deepEqual(writes, [
+        { action: "enable", revision, choices: {} },
+        { action: "resolve", revision: changed, choices: { [id]: "remote" } },
+        { action: "sync", revision: id, choices: {} },
+        { action: "disable", revision: id, choices: {} },
+      ]);
+    });
+  }
+}
+
+test("旧版本清除被拒绝后重新读取 WebDAV, 由用户核对新地址", async t => {
+  const { page, dialog, button, visit } = await open(t, 320);
+  const writes: WebDAVCommand[] = [];
+  await page.route("**/api/session/webdav", route => {
+    if (route.request().method() === "POST") {
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 1) return route.fulfill({ status: 412 });
+    }
+    return route.fulfill({ json: writes.length > 1 ? empty : {
+      ...empty, revision: writes.length ? changed : revision, address: writes.length ? "https://new.lan/" : "https://old.lan/",
+    } });
+  });
+  await visit("settings");
+  await button("编辑 WebDAV").tap();
+  await button("清除配置").tap();
+  await button("确认清除").tap();
+  await dialog.getByText(/已变化/).waitFor();
+  await button("重新加载").tap();
+  await page.getByText("https://new.lan/").waitFor();
+  await button("编辑 WebDAV").tap();
+  await button("清除配置").tap();
+  await button("确认清除").tap();
+  await button("配置 WebDAV").waitFor();
+  assert.deepEqual(writes.map(w => w.revision), [revision, changed]);
+});
+
+test("修复 cron, 远端文件丢失需确认恢复, 过期版本重新读取", async t => {
+  const { page, button, dialog, panel, visit } = await open(t, 320);
+  let state: SyncStatus = { ...idle, enabled: true, cron: "stopped", missing: true };
+  const writes: SyncCommand[] = [];
+  await page.route("**/api/session/hosts/sync", route => {
+    if (route.request().method() === "POST") {
+      const cmd = route.request().postDataJSON();
+      writes.push(cmd);
+      if (cmd.action === "repair") state = { ...state, cron: "", revision: changed };
+      else if (cmd.revision === changed) {
+        state = { ...state, revision: id };
+        return route.fulfill({ status: 412 });
+      } else state = { ...state, missing: false, lastAt: 1800000000 };
+    }
+    return route.fulfill({ json: state });
+  });
+  await visit("hosts");
+  await button("启动并启用 cron").tap();
+  await button("启动并启用 cron").waitFor({ state: "hidden" });
+  await button("恢复远端文件").tap();
+  await dialog.getByText(/重新创建 hosts.json/).waitFor();
+  assert.equal(writes.length, 1);
+  await button("确认恢复").tap();
+  await panel.getByText(/已变化/).waitFor();
+  await button("恢复远端文件").tap();
+  await button("确认恢复").tap();
+  await dialog.waitFor({ state: "hidden" });
+  await button("恢复远端文件").waitFor({ state: "hidden" });
+  assert.deepEqual(writes.map(w => [w.action, w.revision]), [["repair", revision], ["restore", changed], ["restore", id]]);
+});
+
+test("域名映射保存后自动查看后台同步结果, 同步失败时保留本机记录", async t => {
+  const { page, panel, button, dialog, visit } = await open(t, 320);
+  const list = { hosts: [] as { name: string; ip: string }[], revision };
+  let polling = false;
+  const writes: string[] = [];
+  await page.route("**/api/session/hosts", route => {
+    if (route.request().method() === "PUT") {
+      writes.push("save");
+      list.hosts = route.request().postDataJSON().hosts;
+      list.revision = changed;
+      polling = true;
+    }
+    return route.fulfill({ json: list });
+  });
+  await page.route("**/api/session/hosts/sync", route => {
+    if (route.request().method() === "POST") writes.push("sync");
+    const state = {
+      ...idle, enabled: true, running: polling,
+      error: !polling && writes.length === 1 ? "网络中断" : undefined,
+    };
+    polling = false;
+    return route.fulfill({ json: state });
+  });
+  await visit("hosts");
+  await button("立即同步").waitFor();
+  await button("添加 host").tap();
+  await dialog.getByPlaceholder("nas.lan").fill("store.lan");
+  await dialog.getByPlaceholder("IPv4 或 IPv6").fill("192.168.1.20");
+  await button("保存并应用").tap();
+  await panel.getByText("网络中断").waitFor();
+  await page.getByText("store.lan").waitFor();
+  // 保存接口触发同步, 前端只跟踪任务. 手动重试才提交独立的同步操作.
+  assert.deepEqual(writes, ["save"]);
+  await button("立即同步").tap();
+  await panel.getByText("网络中断").waitFor({ state: "hidden" });
+  assert.deepEqual(writes, ["save", "sync"]);
+});

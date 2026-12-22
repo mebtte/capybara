@@ -16,6 +16,7 @@ import (
 )
 
 type fakeRouter struct {
+	dohFixture
 	limitMigrations     int
 	calls, reads        int
 	version             [32]byte
@@ -24,6 +25,7 @@ type fakeRouter struct {
 	configuredHostname  *string
 	hosts               []openwrt.Host
 	devices             []openwrt.Device
+	deviceEvents        chan openwrt.DeviceEvent
 	blocked             []openwrt.DeviceBlock
 	deviceNames         map[string]string
 	deviceIPs           map[string]string
@@ -33,8 +35,6 @@ type fakeRouter struct {
 	writes              int
 	writeErr, zoneErr   error
 	reboot              func(context.Context) error
-	plan                store.RebootPlan
-	cronErr             error
 	setupTraffic        func(context.Context) error
 }
 

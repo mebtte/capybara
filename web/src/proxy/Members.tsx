@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Member, ProxyState } from "../api/proxy";
 import { Icon } from "../components/Icon";
 import { inventory, memberKey, nodeStatus } from "./model";
+import { NodeLabel } from "./NodeLabel";
 
 interface Props {
   state: ProxyState;
@@ -48,7 +49,7 @@ export function Members({ state, members, onChange, ordered, busy }: Props) {
                 onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(undefined)}
                 onDragOver={event => { if (drag !== undefined) event.preventDefault(); }}
                 onDrop={event => { event.preventDefault(); if (drag !== undefined) move(drag, i); }}>
-                <span>{ordered && (i + 1) + ". "}<bdi>{name}</bdi>
+                <span><NodeLabel name={member.node} source={names.get(member.subscription)} />
                   {unknown.has(member.subscription) && <span className="text-muted"> (待核对)</span>}
                   {missing(member) && <span className="text-danger"> (已从订阅移除)</span>}
                 </span>
@@ -86,7 +87,7 @@ export function Members({ state, members, onChange, ordered, busy }: Props) {
                   onChange={add => onChange(add ? [...members, member] : members.filter(m => memberKey(m) !== key))}>
                   <Checkbox.Content className="w-full min-h-11">
                     <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-                    <Label className="min-w-0 flex-1"><bdi>{sub.name} · {node.name}</bdi></Label>
+                    <Label className="min-w-0 flex-1"><NodeLabel name={node.name} source={sub.name} /></Label>
                     <span className="shrink-0 text-muted text-xs">{nodeStatus(node)}</span>
                   </Checkbox.Content>
                 </Checkbox>

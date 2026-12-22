@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { runSpeedTest, type SpeedProgress } from "../api/speed";
+import { runSpeedTest, type BandwidthSample, type SpeedProgress } from "../api/speed";
 
 const initial: SpeedProgress = {
   phase: "latency", progress: 0, latency: null, jitter: null, download: null, upload: null,
@@ -8,7 +8,9 @@ type State = "idle" | "running" | "stopped" | "done" | "failed";
 
 export function useSpeedTest(onChange: (session: null) => void) {
   const [state, setState] = useState<State>("idle");
-  const [sample, setSample] = useState(initial);
+  const [current, setCurrent] = useState(initial);
+  const [samples, setSamples] = useState<BandwidthSample[]>([]);
+  const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState("");
   const task = useRef<AbortController | null>(null);
 
@@ -26,15 +28,20 @@ export function useSpeedTest(onChange: (session: null) => void) {
     task.current = controller;
     setState("running");
     setError("");
-    setSample(initial);
+    setCurrent(initial);
+    setSamples([]);
+    const began = performance.now();
     try {
       // 取消后用户可以立即重测. 上一次任务的延迟回包只属于它自己的控制器.
-      const result = await runSpeedTest(controller.signal, progress => {
-        if (!controller.signal.aborted) setSample({ ...progress });
+      const result = await runSpeedTest(controller.signal, (next, point) => {
+        if (controller.signal.aborted) return;
+        setCurrent(next);
+        if (point) setSamples(previous => [...previous, point]);
       });
       if (controller.signal.aborted) return;
       if (!result) return onChange(null);
-      setSample(result);
+      setCurrent(result);
+      setSeconds((performance.now() - began) / 1000);
       setState("done");
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -45,5 +52,5 @@ export function useSpeedTest(onChange: (session: null) => void) {
     }
   }
 
-  return { state, sample, error, start, stop };
+  return { state, current, samples, seconds, error, start, stop };
 }

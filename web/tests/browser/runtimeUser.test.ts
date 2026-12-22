@@ -18,7 +18,7 @@ test("设置页在运行端口和版本更新之间显示运行用户, 用户名
   await page.evaluate(() => { location.hash = "settings"; });
   await row.waitFor();
   assert.deepEqual(await rows.locator(".card__title").allTextContents(), [
-    "运行端口", "运行用户", "版本更新",
+    "运行端口", "运行用户", "WebDAV", "版本更新",
   ]);
   const value = row.locator("p");
   assert.equal(await value.textContent(), "root UID 0");

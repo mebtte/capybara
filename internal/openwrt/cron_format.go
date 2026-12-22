@@ -45,7 +45,7 @@ func parseCronEntry(line, command string) (store.RebootPlan, error) {
 }
 
 // 使用路由器本地时间. BusyBox crond 的星期编号为 0 到 6, 周日对应 0.
-func cronBlock(p store.RebootPlan) string {
+func rebootExpression(p store.RebootPlan) string {
 	minute, _ := strconv.Atoi(p.Time[3:])
 	hour, _ := strconv.Atoi(p.Time[:2])
 	days := "*"
@@ -56,11 +56,15 @@ func cronBlock(p store.RebootPlan) string {
 		}
 		days = strings.Join(values, ",")
 	}
+	return fmt.Sprintf("%d %d * * %s", minute, hour, days)
+}
+
+func cronBlock(p store.RebootPlan) string {
 	prefix := ""
 	if !p.Enabled {
 		prefix = "# "
 	}
-	return fmt.Sprintf("%s\n%s%d %d * * %s %s\n%s\n", cronBegin, prefix, minute, hour, days, scheduledCommand, cronEnd)
+	return fmt.Sprintf("%s\n%s%s %s\n%s\n", cronBegin, prefix, rebootExpression(p), scheduledCommand, cronEnd)
 }
 
 type cronSection struct {

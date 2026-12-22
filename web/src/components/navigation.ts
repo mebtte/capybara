@@ -17,8 +17,8 @@ export const pages = {
   devices: { title: "设备管理", icon: "devices" },
   wifi: { title: "WiFi", icon: "wifi" },
   ...proxyPages,
-  "reboot-plan": { title: "重启计划", icon: "calendar" },
-  hosts: { title: "自定义 host", icon: "hosts" },
+  tasks: { title: "定时任务", icon: "terminal" },
+  hosts: { title: "DNS", icon: "hosts" },
   speed: { title: "测速", icon: "speed" },
   logs: { title: "日志", icon: "logs" },
   system: { title: "系统", icon: "router" },
@@ -27,8 +27,10 @@ export const pages = {
 
 export type Page = keyof typeof pages;
 const narrowScreen = window.matchMedia("(max-width: 980px)");
+const oldPlanHash = "#reboot-plan";
 
 function currentPage(): Page {
+  if (location.hash === oldPlanHash) return "tasks";
   const name = location.hash.slice(1);
   return Object.hasOwn(pages, name) ? name as Page : "status";
 }
@@ -46,10 +48,14 @@ export function useNavigation() {
       setDrawer(false);
     }
     function navigate() {
-      setPage(currentPage());
+      const next = currentPage();
+      // 旧书签和站内跳转共用新入口, 替换当前位置以保留返回路径.
+      if (location.hash === oldPlanHash) history.replaceState(history.state, "", "#" + next);
+      setPage(next);
       setDrawer(false);
       window.scrollTo({ top: 0 });
     }
+    if (location.hash === oldPlanHash) navigate();
     narrowScreen.addEventListener("change", resize);
     window.addEventListener("hashchange", navigate);
     return () => {

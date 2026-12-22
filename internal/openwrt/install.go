@@ -13,6 +13,7 @@ import (
 
 	"capybara/internal/layout"
 	"capybara/internal/rebootlock"
+	"capybara/internal/update"
 )
 
 type serviceInstaller struct {
@@ -111,7 +112,7 @@ func (i serviceInstaller) inspectFiles(program, init *serviceFile, restore bool)
 		return err
 	}
 	if err := layout.PrepareData(i.root, false); err != nil {
-		return err
+		return installCheck("migration_data", layout.DataLink, err)
 	}
 	if restore {
 		if err := init.restoreEntry(); err != nil {
@@ -124,7 +125,7 @@ func (i serviceInstaller) inspectFiles(program, init *serviceFile, restore bool)
 	for _, f := range []*serviceFile{program, init} {
 		if f.legacy != nil {
 			if err := layout.CheckMigration(f.entry, f.path); err != nil {
-				return err
+				return f.entryError(err)
 			}
 		}
 	}
@@ -163,30 +164,30 @@ func (i serviceInstaller) migrateFiles(program, init *serviceFile) error {
 
 func (i serviceInstaller) placeFiles(program, init *serviceFile) error {
 	if err := program.place(); err != nil {
-		return err
+		return program.entryError(err)
 	}
 	if err := layout.PrepareData(i.root, true); err != nil {
-		return err
+		return installCheck("migration_data", layout.DataLink, err)
 	}
 	if err := migrateServiceHooks(i.root); err != nil {
 		return err
 	}
 	// 服务脚本最后迁移, 中断后启动检查可从仍在原位的入口继续.
-	return init.place()
+	return init.entryError(init.place())
 }
 
 func (i serviceInstaller) checkUpdates() error {
 	dir, err := layout.DataDir(i.root)
 	if err != nil {
-		return err
+		return installCheck("migration_data", layout.DataLink, err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return installCheck("migration_data", layout.DataLink, err)
 	}
 	for _, entry := range entries {
-		if strings.Contains(entry.Name(), ".capybara-update-") && strings.HasSuffix(entry.Name(), ".owner") {
-			return errors.New("请先用原服务完成在线更新恢复, 再重新安装")
+		if update.IsRecoveryRecord(entry.Name()) {
+			return installCheck("migration_update", layout.DataLink, errors.New("请先用原服务完成在线更新恢复, 再重新安装"))
 		}
 	}
 	return nil

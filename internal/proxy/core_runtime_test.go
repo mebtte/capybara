@@ -80,13 +80,18 @@ func launchLocalCore(ctx context.Context, t *testing.T, binary, dir string, c Co
 	}
 	t.Cleanup(func() { cancel(); cmd.Wait() })
 	deadline := time.Now().Add(8 * time.Second)
-	for !api.ready(ctx, c.Version) {
-		if time.Now().After(deadline) {
-			t.Fatal("未能确认内核版本")
+	// 控制器可能先于规则库就绪. 等待两份本地 MRS 完成加载后再触发测试请求.
+	for {
+		var rules coreRulesStatus
+		if api.ready(ctx, c.Version) && api.call(ctx, http.MethodGet, "/providers/rules", &rules) &&
+			rules.Providers["domain-cn"].RuleCount > 0 && rules.Providers["ip-cn"].RuleCount > 0 {
+			return api, client
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			t.Fatal("内核版本或预置规则未就绪", rules)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return api, client
 }
 
 func reloadLocalCore(ctx context.Context, t *testing.T, api controller) {

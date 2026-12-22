@@ -47,7 +47,7 @@ func assertBusy(t *testing.T, h http.Handler, c *http.Cookie) {
 		}
 		t.Fatal("scheduled reboot was not blocked", err)
 	}
-	if got := planRequest(h, c, "GET", "", nil); got.Code != http.StatusOK {
+	if got := settingRequest(h, c, zonePath, "GET", "", nil); got.Code != http.StatusOK {
 		t.Fatal("read-only query blocked", got.Code)
 	}
 }
@@ -117,12 +117,13 @@ func TestActivitiesAndExternalLock(t *testing.T) {
 	}
 	assertBusy(t, h, c)
 	lock.Close()
+	h.runtime.Tasks = &fakeTasks{}
 	scheduled, err := rebootlock.Reboot(activityPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer scheduled.Close()
-	if got := planRequest(h, c, "PUT", planBody, nil); got.Code != 503 {
+	if got := settingRequest(h, c, tasksPath+"/save", "POST", rebootTaskBody, archiveHeaders); got.Code != 503 {
 		t.Fatal(got.Code)
 	}
 	if got := settingRequest(h, c, settingsPath, "PUT", `{"port":9090,"expectedPort":8080}`, nil); got.Code != 503 {

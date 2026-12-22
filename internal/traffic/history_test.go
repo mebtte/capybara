@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	macA = "02:00:00:00:00:01"
-	macB = "02:00:00:00:00:02"
+	macA       = "02:00:00:00:00:01"
+	macB       = "02:00:00:00:00:02"
+	ninetyDays = 4
 )
 
 type historySource struct {
@@ -83,7 +84,7 @@ func TestHistoryPeriods(t *testing.T) {
 	s := fixture()
 	// 路由器当地 07:59:59 仍在前一天 08:00 开始的周期, 跨越闰日.
 	current := time.Date(2024, 3, 1, 8, 0, 0, 0, s.now.Location())
-	for i, age := range []int{1, 2, 3, 6, 7, 29, 30, 365} {
+	for i, age := range []int{1, 2, 3, 6, 7, 29, 30, 89, 90, 365} {
 		day := current.AddDate(0, 0, -age).Format(time.DateOnly)
 		s.days = append(s.days, day)
 		value := uint64(2 << i)
@@ -100,7 +101,7 @@ func TestHistoryPeriods(t *testing.T) {
 			t.Errorf("period %d=%+v", i, report.Totals[i])
 		}
 	}
-	if len(s.calls) != 9 || s.calls["2024-02-29"] != 1 {
+	if s.calls[s.days[8]] != 0 || s.calls[s.days[9]] != 0 || len(s.calls) != 9 || s.calls["2024-02-29"] != 1 {
 		t.Fatalf("reads=%v", s.calls)
 	}
 	second, err := h.Report(t.Context(), s, macB)

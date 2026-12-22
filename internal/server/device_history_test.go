@@ -17,6 +17,17 @@ import (
 
 const otherMAC = "02:ab:cd:ef:12:35"
 
+func (r *fakeRouter) WatchDeviceEvents(ctx context.Context, emit func(openwrt.DeviceEvent)) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e := <-r.deviceEvents:
+			emit(e)
+		}
+	}
+}
+
 func historyRows(t *testing.T, a *api) map[string]store.DeviceHistory {
 	t.Helper()
 	rows, err := a.db.DeviceHistory(t.Context())
@@ -54,15 +65,17 @@ func TestDeviceHistoryWithoutBrowser(t *testing.T) {
 		signal := -54
 		laptop := openwrt.Device{MAC: deviceNameMAC, Hostname: "laptop", Connection: "wifi", Interface: "phy0-ap0",
 			SSID: "home", Band: "5g", Addresses: []string{"192.168.1.7", "fd00::7"}, Signal: &signal}
-		r := &fakeRouter{zone: "Asia/Shanghai", devices: []openwrt.Device{laptop}}
+		r := &fakeRouter{zone: "Asia/Shanghai", devices: []openwrt.Device{laptop}, deviceEvents: make(chan openwrt.DeviceEvent)}
 		a := newHandler(t, r).(*api)
 		defer a.WaitForSetup()
 		start := time.Now()
 		stop := a.StartDeviceHistory(t.Context())
 		synctest.Wait()
-		time.Sleep(2 * time.Minute)
+		time.Sleep(2*time.Minute - deviceEventDelay)
+		r.deviceEvents <- openwrt.DeviceEvent{Kind: openwrt.DeviceRefresh}
+		time.Sleep(deviceEventDelay)
 		synctest.Wait()
-		if got := historyRows(t, a)[deviceNameMAC]; got.LastSeen != start.Unix() {
+		if got := historyRows(t, a)[deviceNameMAC]; got.LastSeen != start.Unix() || r.reads != 2 {
 			t.Fatal("continuous samples should be batched", got)
 		}
 
@@ -70,16 +83,20 @@ func TestDeviceHistoryWithoutBrowser(t *testing.T) {
 		a.history.mu.Lock()
 		r.failure = errors.New("snapshot unavailable")
 		a.history.mu.Unlock()
-		time.Sleep(time.Minute)
+		r.deviceEvents <- openwrt.DeviceEvent{Kind: openwrt.DeviceBridgeLeave}
+		time.Sleep(deviceEventDelay)
 		synctest.Wait()
+		if r.reads != 3 || len(a.history.recent) != 1 {
+			t.Fatal("failed snapshot must keep last observation")
+		}
 		a.history.mu.Lock()
 		r.failure = nil
 		r.devices = nil
 		a.history.mu.Unlock()
-		time.Sleep(time.Minute)
+		time.Sleep(5 * time.Second)
 		synctest.Wait()
 		want := start.Add(2 * time.Minute).Unix()
-		if got := historyRows(t, a)[deviceNameMAC]; got.LastSeen != want || !slices.Equal(got.Addresses, laptop.Addresses) {
+		if got := historyRows(t, a)[deviceNameMAC]; got.LastSeen != want || !slices.Equal(got.Addresses, laptop.Addresses) || r.reads != 4 {
 			t.Fatal(got)
 		}
 		r.deviceNames = map[string]string{deviceNameMAC: "manual"}
@@ -104,13 +121,16 @@ func TestDeviceHistoryWithoutBrowser(t *testing.T) {
 			t.Fatal("reconnected device", got)
 		}
 		time.Sleep(2 * time.Minute)
+		r.deviceEvents <- openwrt.DeviceEvent{Kind: openwrt.DeviceRefresh}
+		time.Sleep(deviceEventDelay)
 		synctest.Wait()
 		stop()
-		if got := historyRows(t, a)[deviceNameMAC]; got.LastSeen != time.Now().Unix() || got.Connection != "wired" || got.SSID != "" {
+		stopped := time.Now().Unix()
+		if got := historyRows(t, a)[deviceNameMAC]; got.LastSeen != stopped || got.Connection != "wired" || got.SSID != "" {
 			t.Fatal("shutdown flush", got)
 		}
 		time.Sleep(time.Hour)
-		if historyRows(t, a)[deviceNameMAC].LastSeen != start.Add(6*time.Minute).Unix() {
+		if historyRows(t, a)[deviceNameMAC].LastSeen != stopped {
 			t.Fatal("sampling continued after shutdown")
 		}
 	})

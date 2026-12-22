@@ -59,7 +59,8 @@ func (a *api) startProxy(w http.ResponseWriter, r *http.Request, q proxy.Command
 		return
 	}
 	mode := packageChange
-	if q.Action == "refresh" || q.Action == "test" || q.Action == "refresh-rules" {
+	switch q.Action {
+	case "check-update", "refresh", "test", "refresh-rules":
 		mode = sharedChange
 	}
 	finish := a.beginActivity(w, mode)
@@ -80,12 +81,20 @@ func (a *api) runProxy(ctx context.Context, q proxy.Command, body io.ReadCloser,
 	if body != nil {
 		defer body.Close()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	timeout := 5 * time.Minute
+	switch q.Action {
+	case "check-update":
+		timeout = 30 * time.Second
+	case "install", "update":
+		// 在线安装和更新为内核下载单独留出时间, 下载结束后仍需安装依赖和核验服务.
+		timeout += proxy.DownloadTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	t := &a.proxyTask
-	err := a.proxy.Execute(ctx, q, body, func(message string) {
+	err := a.proxy.Execute(ctx, q, body, func(p proxy.Progress) {
 		t.mu.Lock()
-		t.task.Progress = message
+		t.task.Progress, t.task.Downloaded = p.Message, p.Downloaded
 		t.mu.Unlock()
 	})
 	a.proxyResult(err)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 	"time"
 )
 
@@ -20,7 +19,7 @@ func (s *Store) ArchiveTrafficDay(ctx context.Context, day, fingerprint string, 
 		return err
 	}
 	defer tx.Rollback()
-	saved, err := archiveFingerprint(ctx, tx, day)
+	saved, daily, err := archiveFingerprint(ctx, tx, day)
 	if err != nil {
 		return err
 	}
@@ -28,9 +27,27 @@ func (s *Store) ArchiveTrafficDay(ctx context.Context, day, fingerprint string, 
 		if saved != fingerprint {
 			return ErrTrafficArchiveConflict
 		}
+		if daily {
+			return tx.Commit()
+		}
+	}
+	// 已结算的自然日只保留原件指纹用于清理重试, 避免再保存一份整日设备流量.
+	var closed bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM traffic_calendar_days
+		WHERE day=? AND complete=1 AND day<(SELECT max(day) FROM traffic_calendar_days))`, day).Scan(&closed); err != nil {
+		return err
+	}
+	if closed {
+		if saved == "" {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO traffic_archive_days(day,fingerprint,daily) VALUES(?,?,0)", day, fingerprint); err != nil {
+				return err
+			}
+		}
 		return tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO traffic_archive_days(day,fingerprint) VALUES(?,?)", day, fingerprint); err != nil {
+	// 旧版留下了已提交的指纹且原件仍在时, 用同一文件补齐当天明细.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO traffic_archive_days(day,fingerprint,daily) VALUES(?,?,1)
+		ON CONFLICT(day) DO UPDATE SET daily=1`, day, fingerprint); err != nil {
 		return err
 	}
 	for mac, counts := range rows {
@@ -59,15 +76,7 @@ func addTraffic(ctx context.Context, tx *sql.Tx, mac, day string, counts Traffic
 		return nil
 	}
 
-	_, prior, err := scanTrafficTotal(tx.QueryRowContext(ctx, selectTrafficTotals+" WHERE mac=?", mac))
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if counts.Upload > math.MaxUint64-prior.Upload || counts.Download > math.MaxUint64-prior.Download {
-		return errors.New("traffic archive counter overflow")
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO traffic_totals(mac,upload,download) VALUES(?,?,?)
-		ON CONFLICT(mac) DO UPDATE SET upload=excluded.upload, download=excluded.download`,
-		mac, trafficBytes(prior.Upload+counts.Upload), trafficBytes(prior.Download+counts.Download))
+	_, err = tx.ExecContext(ctx, "INSERT INTO traffic_daily(day,mac,upload,download) VALUES(?,?,?,?)",
+		day, mac, trafficBytes(counts.Upload), trafficBytes(counts.Download))
 	return err
 }

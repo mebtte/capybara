@@ -25,7 +25,8 @@ func TestDeviceCleanupRetention(t *testing.T) {
 		const plain = "02:00:00:00:00:10"
 		const blocked = "02:00:00:00:00:11"
 		const active = "02:00:00:00:00:12"
-		before := time.Now().Add(-deviceRetention).Unix()
+		// 按固定的 180 天验证边界, 刚满期限时保留, 超过一秒后才清理.
+		before := time.Now().Add(-180 * 24 * time.Hour).Unix()
 		r.blocked = []openwrt.DeviceBlock{{MAC: blocked, Note: "guest"}}
 		r.deviceNames[blocked] = "guest"
 		r.deviceIPs[blocked] = "192.168.1.15"
@@ -152,7 +153,7 @@ func TestDeviceCleanupSchedule(t *testing.T) {
 		defer a.WaitForSetup()
 		before := time.Now().Add(-deviceRetention).Unix()
 		if err := a.db.RecordDeviceHistory(t.Context(), []store.DeviceHistory{
-			{MAC: deviceNameMAC, LastSeen: before - 1}, {MAC: otherMAC, LastSeen: before + 120},
+			{MAC: deviceNameMAC, LastSeen: before - 1}, {MAC: otherMAC, LastSeen: before + 2*int64(deviceCheckInterval/time.Second)},
 		}); err != nil {
 			t.Fatal(err)
 		}

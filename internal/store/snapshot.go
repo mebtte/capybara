@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"syscall"
 )
@@ -11,6 +12,11 @@ func (s *Store) Snapshot(ctx context.Context, file *os.File) error {
 	if err := s.flushSessions(ctx); err != nil {
 		return err
 	}
+	return SnapshotDB(ctx, s.db, file)
+}
+
+// SnapshotDB 使用 SQLite 一致快照, 支持在独立任务执行器持续写入时备份历史库.
+func SnapshotDB(ctx context.Context, db *sql.DB, file *os.File) error {
 	info, err := file.Stat()
 	if err != nil {
 		return err
@@ -33,7 +39,7 @@ func (s *Store) Snapshot(ctx context.Context, file *os.File) error {
 	if err := check(true); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", file.Name()); err != nil {
+	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", file.Name()); err != nil {
 		return err
 	}
 	return check(false)

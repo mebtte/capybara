@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+var ErrExchangeUnsupported = errors.New("文件系统需要支持原子交换")
+
 // 只信任当前用户创建, 且直接指向预定文件的独立链接.
 func TrustedLink(path, target string) bool {
 	info, err := os.Lstat(path)
@@ -50,7 +52,10 @@ func Migrate(entry, target string, original os.FileInfo) error {
 		return err
 	}
 	info, err := os.Lstat(entry)
-	if err != nil || !os.SameFile(info, original) || info.Mode() != original.Mode() ||
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, original) || info.Mode() != original.Mode() ||
 		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || !TrustedLink(target, target) {
 		return fmt.Errorf("请核对迁移入口 %s 和目标 %s", entry, target)
 	}
@@ -59,6 +64,10 @@ func Migrate(entry, target string, original os.FileInfo) error {
 		return fmt.Errorf("迁移期间文件已变化, 请核对 %s", entry)
 	}
 	if err := Exchange(entry, target); err != nil {
+		// 只有交换操作本身返回这些错误时才提示核对文件系统能力.
+		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EOPNOTSUPP) {
+			err = fmt.Errorf("%w: %w", ErrExchangeUnsupported, err)
+		}
 		return fmt.Errorf("迁移 %s 至 %s: %w", entry, target, err)
 	}
 	return errors.Join(syncParent(target), syncParent(entry))

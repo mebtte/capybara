@@ -57,12 +57,11 @@ func (c *Client) finishWiFiJournal(ctx context.Context, j *wifiJournal) WiFiReco
 
 // 调用方持有无线写锁. DHCP 写锁覆盖从核对 UCI 到重载的全过程.
 func (c *Client) recoverWiFiNetworks(ctx context.Context, pending []wifiJournal) WiFiRecovery {
-	select {
-	case dhcpWrites <- struct{}{}:
-		defer func() { <-dhcpWrites }()
-	case <-ctx.Done():
+	unlock, err := c.lockDeviceDHCP(ctx)
+	if err != nil {
 		return WiFiRetry
 	}
+	defer unlock()
 
 	// 也覆盖仅服务进程退出的情况. 先确保当前无线引用已经落盘, 再清理其余配置.
 	if c.syncWiFiConfig("wireless") != nil {

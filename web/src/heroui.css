@@ -22,6 +22,8 @@
 @import "@heroui/styles/components/separator.css" layer(components);
 @import "@heroui/styles/components/meter.css" layer(components);
 @import "@heroui/styles/components/modal.css" layer(components);
+@import "@heroui/styles/components/radio-group.css" layer(components);
+@import "@heroui/styles/components/radio.css" layer(components);
 @import "@heroui/styles/components/toggle-button.css" layer(components);
 @import "@heroui/styles/components/tooltip.css" layer(components);
 @import "@heroui/styles/components/spinner.css" layer(components);

@@ -25,17 +25,17 @@ func TestArchiveTimezoneAfterReset(t *testing.T) {
 	if count, err := Compact(ctx, s, db, synced); err != nil || count != 1 || len(s.days) != 0 {
 		t.Fatal(count, err, s.days)
 	}
-	if saved, err := db.TrafficArchive(ctx); err != nil || saved.Totals[macA].Download != 5*mb {
+	if saved, err := db.TrafficArchive(ctx); err != nil || saved.Daily["2024-03-01"][macA].Download != 5*mb {
 		t.Fatal(saved, err)
 	}
 
-	check := func(phase string) {
+	check := func(phase string, month uint64) {
 		t.Helper()
 		r, err := sampled(t, h, s.historySource, macA)
 		if err != nil {
 			t.Fatal(phase, err)
 		}
-		for i, want := range [5]uint64{1, 1, 1, 1, 6} {
+		for i, want := range [5]uint64{1, 1, 1, month, 6} {
 			if r.States[i] != ready || r.Totals[i] != (openwrt.Traffic{Download: want * mb}) {
 				t.Errorf("%s period %d: %+v", phase, i, r)
 			}
@@ -44,14 +44,14 @@ func TestArchiveTimezoneAfterReset(t *testing.T) {
 
 	// 同一 UTC 周期在西八区的本地归档日期早一天, 与重置日的日期差从 30 变为 29.
 	east := s.now
-	check("east")
+	check("east", 1)
 	s.now = east.In(time.FixedZone("west", -8*3600))
-	check("west")
-	// 日期差缩短后仍需读取累计. SQLite 归档不可用时, 单独标记累计不完整.
+	check("west", 6)
+	// 换时区后按原始文件日期归入近 30 天. SQLite 暂时不可用时保留当天读数.
 	h.Invalidate()
 	h.Resets = unavailableTotals{db}
 	r, err := sampled(t, h, s.historySource, macA)
-	if err != nil || r.States != [5]string{ready, ready, ready, ready, incomplete} || r.Totals[0].Download != mb {
+	if err != nil || r.States != [5]string{ready, incomplete, incomplete, incomplete, incomplete} || r.Totals[0].Download != mb {
 		t.Fatal(r, err)
 	}
 	h.Stop()
@@ -60,9 +60,9 @@ func TestArchiveTimezoneAfterReset(t *testing.T) {
 	}
 	h = &History{Resets: openArchive(t, path)}
 	defer h.Stop()
-	check("reopened in west")
+	check("reopened in west", 6)
 	s.now = east
-	check("back in east")
+	check("back in east", 1)
 }
 
 func TestArchiveCacheAfterAnotherReset(t *testing.T) {
@@ -74,7 +74,7 @@ func TestArchiveCacheAfterAnotherReset(t *testing.T) {
 	if n, err := Compact(ctx, s, db, synced); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	if r, err := sampled(t, h, s.historySource, macA); err != nil || r.Totals[lifetime].Upload != 32 {
+	if r, err := sampled(t, h, s.historySource, macA); err != nil || r.Totals[ninetyDays].Upload != 32 {
 		t.Fatal(r, err)
 	}
 
@@ -87,10 +87,10 @@ func TestArchiveCacheAfterAnotherReset(t *testing.T) {
 	s.rows[s.days[0]][macA] = openwrt.Traffic{Upload: 5}
 	s.now = now
 	r, err := sampled(t, h, s.historySource, macA)
-	if err != nil || r.States[lifetime] != ready || r.Totals[lifetime].Upload != 5 || r.Totals[1].Upload != 5 {
+	if err != nil || r.States[ninetyDays] != ready || r.Totals[ninetyDays].Upload != 5 || r.Totals[1].Upload != 5 {
 		t.Fatal(r, err)
 	}
-	if other, err := sampled(t, h, s.historySource, macB); err != nil || other.Totals[lifetime].Download != 200 {
+	if other, err := sampled(t, h, s.historySource, macB); err != nil || other.Totals[ninetyDays].Download != 200 {
 		t.Fatal(other, err)
 	}
 }

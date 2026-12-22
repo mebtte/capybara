@@ -36,5 +36,5 @@ func (a *api) login(w http.ResponseWriter, r *http.Request, old string) {
 		return
 	}
 	cookie(w, r, id, int(ttl.Seconds()))
-	respond(w, info)
+	a.respond(w, r, info)
 }

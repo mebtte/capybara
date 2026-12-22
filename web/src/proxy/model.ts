@@ -3,9 +3,9 @@ import type { Member, ProxyNode, ProxyState, Subscription, Group } from "../api/
 export type Outlet = Group | Subscription;
 
 export function currentNode(outlet: Outlet, subscriptions: Subscription[]) {
-  if (!outlet.current) return "";
-  const name = "members" in outlet && subscriptions.find(sub => sub.id === outlet.currentSubscription)?.name;
-  return name ? name + " · " + outlet.current : outlet.current;
+  if (!outlet.current) return;
+  const source = "members" in outlet ? subscriptions.find(sub => sub.id === outlet.currentSubscription)?.name : undefined;
+  return { name: outlet.current, source };
 }
 
 export function nodeStatus(node: ProxyNode) {
@@ -19,13 +19,13 @@ export function memberKey(member: Member) {
 }
 
 export function inventory({ subscriptions, service }: ProxyState) {
-  const nodes = new Set<string>();
+  const nodes = new Map<string, ProxyNode>();
   const unknown = new Set<string>();
   const names = new Map<string, string>();
   for (const sub of subscriptions) {
     names.set(sub.id, sub.name);
     if (!service.running || (sub.error && !sub.nodes.length)) unknown.add(sub.id);
-    for (const node of sub.nodes) nodes.add(memberKey({ subscription: sub.id, node: node.name }));
+    for (const node of sub.nodes) nodes.set(memberKey({ subscription: sub.id, node: node.name }), node);
   }
   // 服务停用或订阅读取失败时保留原成员, 批量清理只操作明确移除的节点.
   function missing(m: Member) {
@@ -35,12 +35,4 @@ export function inventory({ subscriptions, service }: ProxyState) {
     return group.members.every(missing);
   }
   return { nodes, names, unknown, missing, empty };
-}
-
-export function date(seconds?: number) {
-  return seconds ? new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false }) : "暂无";
-}
-
-export function lines(value: string) {
-  return Array.from(new Set(value.split("\n").map(row => row.trim()).filter(Boolean)));
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
@@ -23,6 +24,9 @@ const (
 	recoverDeviceIP
 	recoverDeviceCleanup
 	recoverProxy
+	recoverTasks
+	recoverDoH
+	recoverSync
 	recoveryCount
 )
 
@@ -34,6 +38,9 @@ var recoveryNames = [recoveryCount]string{
 	recoverDeviceIP:      "device-ip",
 	recoverDeviceCleanup: "device-cleanup",
 	recoverProxy:         "proxy",
+	recoverTasks:         "tasks",
+	recoverDoH:           "doh",
+	recoverSync:          "rules-sync",
 }
 
 func (id recoveryKind) mode() activityMode {
@@ -70,8 +77,14 @@ func (a *api) retryRecovery(ctx context.Context, id recoveryKind) bool {
 		return a.recoverDeviceIP(ctx)
 	case recoverDeviceCleanup:
 		return a.recoverDeviceCleanups(ctx)
+	case recoverTasks:
+		return a.recoverTasks(ctx)
 	case recoverProxy:
 		return a.recoverProxy(ctx)
+	case recoverSync:
+		return a.recoverSync(ctx)
+	case recoverDoH:
+		return a.recoverDoH(ctx)
 	case recoverReboot:
 		return a.upgradeRebootGuard(ctx)
 	case recoverArchive:
@@ -137,15 +150,26 @@ func (a *api) migrateInstallation(ctx context.Context, retry bool) bool {
 		return false
 	}
 	err := a.runtime.MigrateInstallation(ctx)
-	blocked := errors.Is(err, openwrt.ErrMigrationConflict)
-	wasBlocked := a.migrationBlocked.Swap(blocked)
+	// 原因和路径作为同一份快照发布. 重查时仅记录新增或变化的冲突代码.
+	issue := openwrt.MigrationProblem(err)
+	previous := a.migrationIssue.Swap(issue)
 	switch {
-	case blocked && !wasBlocked:
-		diagnostics.Warn(ctx, "service.migration", "skipped", diagnostics.Reason("conflict"))
-	case err != nil && (!retry || wasBlocked) && !blocked:
+	case issue != nil && (previous == nil || *previous != *issue):
+		diagnostics.Warn(ctx, "service.migration", "skipped", diagnostics.Reason(cmp.Or(issue.Reason, "conflict")))
+	case issue == nil && err != nil && (!retry || previous != nil):
 		diagnostics.Warn(ctx, "service.migration", "retry", diagnostics.Reason("unavailable"))
 	case err == nil && retry:
 		diagnostics.Info(ctx, "service.migration", "recovered")
 	}
+	return err != nil && issue == nil
+}
+
+func (a *api) recoverTasks(ctx context.Context) bool {
+	if a.runtime.Tasks == nil {
+		return false
+	}
+	err := a.runtime.Tasks.Recover(ctx)
+	blocked := errors.Is(err, openwrt.ErrCronConflict)
+	a.tasksBlocked.Store(blocked)
 	return err != nil && !blocked
 }

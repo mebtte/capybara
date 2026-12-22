@@ -85,11 +85,13 @@ func TestPlatformNetfilter(t *testing.T) {
 	data := strings.ReplaceAll(networkProgram(), runDir, dir) + sampleProxySources
 	data += `
 let ports = ["br-lan"], wan = ["eth1"];
+sources.relay=true;
 applyBatch(ports,sources,true,true,wan);
 if (index(query("/usr/sbin/nft list chain inet capybara_proxy select_device"), "reject") >= 0) exit(5);
 applyBatch(ports,sources,false,true,wan);
 let chain = query("/usr/sbin/nft list chain inet capybara_proxy select_device");
-if (index(chain, "reject with icmpx") < index(chain, "meta mark set") || index(chain, "drop") < index(chain, "reject with icmpx")) exit(6);
+if (index(chain, "fib daddr type local") < 0 || index(chain,"fe80::12") < 0) exit(7);
+if (index(chain, "reject with icmpx") < index(chain, "meta mark set") || index(substr(chain,index(chain, "reject with icmpx")), "drop") < 0) exit(6);
 applyBatch(ports,sources,false,true,wan);
 if (index(query("/usr/sbin/nft list table inet capybara_proxy"), "chain cb_proxy_v1 ") < 0) exit(2);
 if (system("nft flush chain inet fw4 input") != 0) exit(1);

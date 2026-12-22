@@ -105,7 +105,23 @@ func TestMigrateRunningService(t *testing.T) {
 }
 
 func TestMigrateServiceGuards(t *testing.T) {
-	for _, name := range []string{"script", "image", "data", "update", "removed", "standalone", "custom", "busy"} {
+	for name, issue := range map[string]MigrationIssue{
+		"script":     {Reason: "migration_script_content", Path: layout.Init},
+		"mode":       {Reason: "migration_script", Path: layout.Init},
+		"image":      {Reason: "migration_program", Path: layout.Bin},
+		"occupied":   {Reason: "migration_occupied", Path: layout.Program},
+		"directory":  {Reason: "migration_directory", Path: "/opt"},
+		"boot":       {Reason: "migration_boot", Path: "/etc/rc.d/S95capybara"},
+		"hook":       {Reason: "migration_hooks", Path: AccessTablePath},
+		"data":       {Reason: "migration_occupied", Path: layout.Data},
+		"dataMode":   {Reason: "migration_data", Path: layout.DataLink},
+		"update":     {Reason: "migration_update", Path: layout.DataLink},
+		"uninstall":  {Reason: "migration_uninstall", Path: "/etc/init.d/.capybara-uninstall.pending"},
+		"custom":     {Reason: "migration_procd"},
+		"removed":    {},
+		"standalone": {},
+		"busy":       {},
+	} {
 		t.Run(name, func(t *testing.T) {
 			s, source := legacyService(t)
 			var err error
@@ -113,6 +129,21 @@ func TestMigrateServiceGuards(t *testing.T) {
 			switch name {
 			case "script":
 				err = os.WriteFile(s.init, []byte("custom"), 0755)
+			case "mode":
+				err = os.Chmod(s.init, 0700)
+			case "directory":
+				err = os.Symlink("/custom", filepath.Join(s.root, "/opt"))
+			case "boot":
+				err = os.Symlink("/custom", filepath.Join(s.root, "/etc/rc.d/S95capybara"))
+			case "occupied":
+				if err := s.directories(true); err != nil {
+					t.Fatal(err)
+				}
+				err = os.WriteFile(filepath.Join(s.root, layout.Program), []byte("other"), 0755)
+			case "hook":
+				err = os.WriteFile(filepath.Join(s.root, AccessTablePath), []byte("custom"), 0600)
+			case "uninstall":
+				err = os.WriteFile(s.script(testInit).pendingEntry(), []byte(testInit), 0755)
 			case "image":
 				if err := os.Rename(s.program, s.source); err != nil {
 					t.Fatal(err)
@@ -120,6 +151,8 @@ func TestMigrateServiceGuards(t *testing.T) {
 				err = os.WriteFile(s.program, []byte(testProgram), 0755)
 			case "data":
 				err = os.MkdirAll(filepath.Join(s.root, layout.Data), 0700)
+			case "dataMode":
+				err = os.Chmod(filepath.Join(s.root, layout.DataLink), 0755)
 			case "update":
 				err = os.WriteFile(filepath.Join(s.root, layout.DataLink, "capybara.db.capybara-update-v2-42.owner"), []byte("pending"), 0600)
 			case "removed":
@@ -147,8 +180,12 @@ func TestMigrateServiceGuards(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.migrate(t.Context(), source, testInit); !errors.Is(err, want) {
+			err = s.migrate(t.Context(), source, testInit)
+			if !errors.Is(err, want) {
 				t.Fatal("unexpected result", err)
+			}
+			if got := MigrationProblem(err); issue.Reason == "" && got != nil || issue.Reason != "" && (got == nil || *got != issue) {
+				t.Fatal("unexpected migration issue", got, err)
 			}
 			if info, err := os.Lstat(s.program); err != nil || !info.Mode().IsRegular() {
 				t.Fatal("moved program", err)

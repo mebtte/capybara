@@ -10,14 +10,15 @@ import (
 )
 
 const (
-	ready      = "ready"
-	loading    = "loading"
-	incomplete = "incomplete"
-	lifetime   = 4
+	ready       = "ready"
+	loading     = "loading"
+	incomplete  = "incomplete"
+	unavailable = "unavailable"
+	historyDays = 90
 )
 
 // 统计窗口的最大日龄, 当天为 0. 按归档的日期而非本地经过的小时数划分窗口.
-var lastAge = [...]int{0, 2, 6, 29, math.MaxInt}
+var lastAge = [...]int{0, 2, 6, 29, historyDays - 1}
 
 func cycleStart(now time.Time) time.Time {
 	return now.UTC().Truncate(24 * time.Hour).In(now.Location())
@@ -33,15 +34,20 @@ type total struct {
 	overflow bool
 }
 
+// 以相对日龄索引同一周期的快照, 所有设备共用一份逐日计数.
+type daySnapshot struct {
+	date, state string
+	rows        map[string]store.TrafficCounts
+}
+
 type archives struct {
 	cycle                        string
 	expires, nextTry             time.Time
 	listed, listFailed, retrying bool
 	archiveFailed                bool
-	archiveCount                 int
-	archived                     map[string]store.TrafficCounts
+	version                      string
 	resets                       map[string]store.TrafficReset
-	totals                       map[string]*[5]total
+	days                         [historyDays]daySnapshot
 	queue, failed                []archiveDay
 }
 
@@ -87,58 +93,88 @@ func (t *total) add(row openwrt.Traffic) {
 	t.bytes.Download += row.Download
 }
 
-// 归档可能含有其他设备重置前的计数. 只在对应设备的基准日减一次, 更早的日期直接跳过.
-func (a *archives) merge(start time.Time, age int, rows map[string]openwrt.Traffic) {
-	for mac, row := range rows {
-		reset := a.resets[mac]
-		limit := resetAge(start, reset)
-		if age > limit {
+// 同一天只使用一个来源. 已提交到 SQLite 的日期优先于待清理的原件.
+func (a *archives) loadDays(start time.Time, queue []archiveDay, saved store.TrafficArchive) {
+	a.version = saved.Version
+	for _, day := range queue {
+		_, done := saved.Days[day.name]
+		if day.age >= historyDays || done || (a.archiveFailed && day.age >= retainedDays) {
 			continue
 		}
-		if age == limit {
-			row = delta(row, reset)
+		a.queue = append(a.queue, day)
+		a.days[day.age] = daySnapshot{date: day.name, state: loading}
+	}
+	for name := range saved.Days {
+		date, _ := time.Parse(time.DateOnly, name)
+		age := ageOf(start, date)
+		if age <= 0 || age >= historyDays {
+			continue
 		}
-		sums := a.totals[mac]
-		if sums == nil {
-			sums = new([5]total)
-			a.totals[mac] = sums
+		// 旧版累计无法按日拆分. 有原件时由下一轮 cron 核验并补录.
+		state := ready
+		if saved.Daily[name] == nil {
+			state = unavailable
 		}
-		for i := 1; i < len(lastAge); i++ {
-			if age <= lastAge[i] {
-				sums[i].add(row)
-			}
-		}
+		a.days[age] = daySnapshot{name, state, saved.Daily[name]}
 	}
 }
 
-// 队列从近到远排列. 一旦读完某个窗口就可显示, 最早需要重试的日期决定哪些窗口受损.
+// 仅原始文件需要扣除基准. SQLite 日统计在提交时已经按设备完成扣减.
+func (a *archives) merge(day archiveDay, rows map[string]openwrt.Traffic) {
+	counts := make(map[string]store.TrafficCounts, len(rows))
+	for mac, row := range rows {
+		reset := a.resets[mac]
+		if day.name < reset.Day {
+			continue
+		}
+		if day.name == reset.Day {
+			row = delta(row, reset)
+		}
+		if row != (openwrt.Traffic{}) {
+			counts[mac] = store.TrafficCounts(row)
+		}
+	}
+	a.days[day.age] = daySnapshot{day.name, ready, counts}
+}
+
+// 顺序遍历最多 89 个历史日期, 在各档边界保存当前和. 损坏或未读的日期只影响覆盖它的窗口.
 func (a *archives) fill(r *Report, maxAge int) {
-	for i := 1; i < len(lastAge); i++ {
-		limit := min(lastAge[i], maxAge)
-		pending := len(a.queue) > 0 && a.queue[0].age <= limit
-		switch {
-		case i == lifetime && a.archiveFailed:
-			r.States[i] = incomplete
-		case a.listFailed || (len(a.failed) > 0 && a.failed[0].age <= limit) || (pending && a.retrying):
-			r.States[i] = incomplete
-		case !a.listed || pending:
-			r.States[i] = loading
-		default:
-			var sum total
-			if row := a.totals[r.MAC]; row != nil {
-				sum = row[i]
+	state := ready
+	if a.listFailed {
+		state = incomplete
+	} else if !a.listed {
+		state = loading
+	}
+	sum := total{bytes: r.Totals[0]}
+	age := 1
+	for period := 1; period < len(lastAge); period++ {
+		for ; age <= min(lastAge[period], maxAge); age++ {
+			if a.archiveFailed && age >= retainedDays {
+				state = incomplete
 			}
-			// SQLite 在重置时清除对应设备的累计. 即使时区变化缩短了本地日期差,
-			// 已归档的增量仍属于当前基准, 只合并到累计.
-			if i == lifetime {
-				sum.add(openwrt.Traffic(a.archived[r.MAC]))
-			}
-			sum.add(r.Totals[0])
-			if sum.overflow {
-				r.States[i] = incomplete
+			day := a.days[age]
+			if day.date == "" {
 				continue
 			}
-			r.Totals[i], r.States[i] = sum.bytes, ready
+			value := openwrt.Traffic(day.rows[r.MAC])
+			r.Daily = append(r.Daily, DailyTraffic{Date: day.date, State: day.state, Traffic: value})
+			switch day.state {
+			case ready:
+				sum.add(value)
+			case loading:
+				if state == ready {
+					state = loading
+				}
+			default:
+				state = incomplete
+			}
+		}
+		if sum.overflow {
+			state = incomplete
+		}
+		r.States[period] = state
+		if state == ready {
+			r.Totals[period] = sum.bytes
 		}
 	}
 }

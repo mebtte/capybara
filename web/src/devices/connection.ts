@@ -7,3 +7,15 @@ export function deviceBand({ connection, band }: Pick<Device, "connection" | "ba
   if (band === "6g") return "6 GHz";
   return "";
 }
+
+const connections = {
+  wifi: { title: "WiFi", icon: "wifi" },
+  wired: { title: "有线", icon: "wired" },
+  unknown: { title: "未知", icon: "lan" },
+} as const;
+
+export function deviceConnection(device: Device) {
+  const { title, icon } = connections[device.connection];
+  const band = deviceBand(device);
+  return { icon, label: band ? title + " " + band : title };
+}

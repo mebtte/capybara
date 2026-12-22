@@ -1,15 +1,18 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"os/user"
 	"strconv"
+	"time"
 
 	"capybara/internal/openwrt"
 	"capybara/internal/store"
+	"capybara/internal/traffic"
 )
 
 const (
@@ -36,13 +39,26 @@ func currentRuntimeUser(lookup func(string) (*user.User, error)) runtimeUser {
 	return current
 }
 
-func respond(w http.ResponseWriter, info openwrt.System) {
+func (a *api) respond(w http.ResponseWriter, req *http.Request, info openwrt.System) {
+	// 用本次状态的接口计数预览自然日增量, 刷新页面只读. 统计故障隔离在单张卡片内.
+	var wan *trafficResponse
+	if a.runtime.SampleTraffic != nil {
+		ctx, cancel := context.WithTimeout(req.Context(), time.Second)
+		defer cancel()
+		if now, err := a.router.LocalTime(ctx); err == nil {
+			if report, err := traffic.WANReport(ctx, a.db, now, info.WAN); err == nil {
+				wan = &trafficResponse{report, a.archiveIssue(req.Context())}
+			}
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
-		User        string         `json:"user"`
-		RuntimeUser runtimeUser    `json:"runtimeUser"`
-		System      openwrt.System `json:"system"`
-	}{"root", currentRuntimeUser(user.LookupId), info})
+		User        string           `json:"user"`
+		RuntimeUser runtimeUser      `json:"runtimeUser"`
+		System      openwrt.System   `json:"system"`
+		WAN         *trafficResponse `json:"wanTraffic,omitempty"`
+	}{"root", currentRuntimeUser(user.LookupId), info, wan})
 }
 
 func failure(w http.ResponseWriter, err error) {
@@ -140,5 +156,5 @@ func (a *api) status(w http.ResponseWriter, r *http.Request) {
 		failure(w, err)
 		return
 	}
-	respond(w, info)
+	a.respond(w, r, info)
 }

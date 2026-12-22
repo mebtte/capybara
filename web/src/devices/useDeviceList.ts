@@ -19,6 +19,10 @@ export function useDeviceList(active: boolean, onChange: SessionExpired) {
   const [blockNames, setBlockNames] = useState(new Map<string, string>());
   const blocks = useSetting(loadDeviceBlocks, onChange, active ? 0 : null);
 
+  function isBlocked(device: Device) {
+    return device.blocked ?? blocks.saved?.has(device.mac) ?? false;
+  }
+
   // 名单独立于在线设备. 每次打开弹窗都重新读取, 保存时只核对目标 MAC.
   function showBlocks(target: Device | "list") {
     blocks.clear();
@@ -114,6 +118,6 @@ export function useDeviceList(active: boolean, onChange: SessionExpired) {
     rows: snapshot?.devices, routerTime: snapshot?.routerTime, timeZone: snapshot?.timeZone, updated, error, busy, refresh,
     online: snapshot?.devices.filter(row => row.online), offline: snapshot?.devices.filter(row => !row.online),
     offlineOpen, setOfflineOpen, applyAlias,
-    blocks, blockTarget, blockNames, rememberBlocked, showBlocks, applyBlocks, closeBlocks: () => setBlockTarget(undefined),
+    blocks, isBlocked, blockTarget, blockNames, rememberBlocked, showBlocks, applyBlocks, closeBlocks: () => setBlockTarget(undefined),
   };
 }

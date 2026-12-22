@@ -26,6 +26,40 @@ async function settings(t: TestContext, width: number) {
 }
 
 for (const width of [320, 1280]) {
+  test(`${width}px 安装目录迁移展示冲突路径, 逐次确认后重新检查`, async t => {
+    const { page, panel, visit } = await settings(t, width);
+    const writes: unknown[] = [];
+    const script = "/etc/init.d/capybara";
+    const hook = "/etc/hotplug.d/iface/95-capybara-limits";
+    const blocked = { id: "installation", state: "blocked" };
+    await page.route(recover, route => {
+      if (route.request().method() === "POST") {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ status: 202, json: { revision: changed, tasks: [{ id: "installation", state: "running" }] } });
+      }
+      const json = [
+        { revision, tasks: [{ ...blocked, reason: "migration_script_content", path: script }] },
+        { revision: changed, tasks: [{ ...blocked, reason: "migration_hooks", path: hook }] },
+        empty,
+      ][writes.length];
+      return route.fulfill({ json });
+    });
+    await visit();
+    await panel.getByText(/已暂停迁移.*\/etc\/init.d\/capybara.*内置启动脚本/).waitFor();
+    const retry = panel.getByRole("button", { name: "重新检查" });
+    assert.deepEqual(writes, []);
+    await retry.tap();
+    await panel.getByText(hook).waitFor();
+    assert.equal(await panel.getByText(script).count(), 0);
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    const box = await retry.boundingBox();
+    assert.ok(box && box.height >= 32 && box.x >= 0 && box.x + box.width <= width);
+    assert.deepEqual(writes, [{ id: "installation", expected: revision }]);
+    await retry.tap();
+    await panel.waitFor({ state: "hidden" });
+    assert.deepEqual(writes, [{ id: "installation", expected: revision }, { id: "installation", expected: changed }]);
+  });
+
   test(`${width}px 多类恢复任务并存, 冲突后使用最新状态重试并自动收起恢复面板`, async t => {
     const { page, panel, button, visit } = await settings(t, width);
     const writes: unknown[] = [];
@@ -69,7 +103,7 @@ for (const width of [320, 1280]) {
     assert.ok(box && box.height >= 32 && box.x >= 0 && box.x + box.width <= width);
     await retry.tap();
     await panel.getByText(/恢复状态已变化/).waitFor();
-    await panel.getByText(/重启计划的保护措施/).waitFor();
+    await panel.getByText(/旧重启计划仍待迁移/).waitFor();
     await panel.getByText("安装目录迁移", { exact: true }).waitFor();
     await panel.getByText(/已暂停迁移.*\/opt\/capybara/).waitFor();
     assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));

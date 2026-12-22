@@ -27,8 +27,8 @@ type coreProvider struct {
 func (p coreProvider) fill(s *Subscription, now time.Time) {
 	if p.UpdatedAt.Unix() > 0 {
 		s.UpdatedAt = p.UpdatedAt.Unix()
-		if s.AutoUpdate {
-			s.NextAt = s.UpdatedAt + dailyInterval
+		if hours := s.hours(); hours > 0 {
+			s.NextAt = s.UpdatedAt + int64(hours)*3600
 			if now.Unix() > s.NextAt+300 {
 				s.Error = "订阅已超过更新周期, 正在使用上次保存的节点"
 			}

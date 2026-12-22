@@ -88,9 +88,13 @@ func (api controller) act(ctx context.Context, c Config, action, id string) erro
 			return errors.New("订阅更新失败, 请检查订阅地址, 节点内容和网络连接")
 		}
 	case "refresh-rules":
-		if !api.call(ctx, http.MethodPut, "/providers/rules/domain-cn", nil) ||
-			!api.call(ctx, http.MethodPut, "/providers/rules/ip-cn", nil) {
-			return errors.New("分流规则更新未完成, 请检查网络连接后重试")
+		for _, rule := range []struct{ name, label string }{{"domain-cn", "域名规则"}, {"ip-cn", "IP 规则"}} {
+			if !api.call(ctx, http.MethodPut, "/providers/rules/"+rule.name, nil) {
+				if c.Rules.UpdateTarget == "" {
+					return errors.New(rule.label + "上次直连更新失败, 可更换出口后重试")
+				}
+				return errors.New(rule.label + "上次通过代理更新失败, 请检查所选出口的节点和网络连接")
+			}
 		}
 	default:
 		return ErrInvalid

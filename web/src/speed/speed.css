@@ -1,51 +1,85 @@
-.speed-card { gap: 24px; padding: 26px; }
-.speed-card .card__header, .speed-metrics dt, .speed-card .card__footer {
-  display: flex;
-  align-items: center;
+@import "./trend.css";
+@import "./dial.css";
+
+.speed-page {
+  @apply grid grid-cols-1 gap-5;
+  container: speed / inline-size;
+  --speed-download: var(--success);
+  --speed-upload: color-mix(in oklab, var(--warning) 46%, var(--danger));
+  --speed-upload-text: color-mix(in oklab, var(--warning) 24%, var(--danger));
 }
-.speed-card .card__header { gap: 16px; flex-direction: column; }
-.speed-card .card__title { overflow-wrap: anywhere; }
-.speed-card .card__title svg { align-self: start; height: 1lh; }
-.speed-card svg { color: var(--accent); flex-shrink: 0; }
-.speed-card .exchange { @apply size-4 text-muted; }
-.speed-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding-block: 32px;
-  background: var(--background);
-  border-radius: 16px;
+.speed-card { @apply isolate gap-4 p-6; }
+.speed-card::before {
+  @apply pointer-events-none absolute inset-0 -z-10;
+  content: "";
+  border-radius: inherit;
+  background: linear-gradient(to right, var(--accent) 5%, transparent 39% 61%, var(--accent) 95%);
+  mask: url("/speed-hills.svg") center bottom / 100% auto no-repeat;
 }
-.speed-metrics > div { padding: 0 12px; text-align: center; }
-.speed-metrics > div + div { border-left: 1px solid var(--separator); }
-.speed-metrics dt { color: var(--muted); font-size: 14px; gap: 8px; justify-content: center; }
-.speed-metrics dt svg { @apply size-4; }
-.speed-metrics dd { display: flex; justify-content: center; align-items: baseline; margin-top: 12px; color: var(--muted); font-size: 14px; }
-.speed-metrics dd[data-empty="true"] { align-items: center; }
-.speed-metrics strong { color: var(--foreground); font-size: clamp(24px, 2.7vw, 40px); line-height: 1.2; margin-right: 8px; font-weight: 600; }
-.speed-metrics [data-active="true"] :is(dt, strong) { color: var(--accent); }
-.speed-card .card__footer { gap: 32px; }
-.speed-progress { flex: 1; display: grid; gap: 10px; font-size: 14px; }
-.speed-card .button { min-width: 134px; }
-.speed-card .button svg { color: currentColor; }
-@media (min-width: 791px) and (max-width: 1130px) {
-  .speed-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 30px; }
-  .speed-metrics > div:nth-child(3) { border-left: 0; }
+.speed-card .card__header { @apply flex-row items-center justify-between gap-2; }
+.speed-card [role="status"] { @apply flex; }
+.speed-card .chip { @apply gap-1; }
+.speed-card .chip svg { @apply size-3.5; }
+.speed-card .card__footer { @apply min-h-5 justify-center text-center text-sm text-muted; overflow-wrap: anywhere; }
+.speed-card .meter {
+  @apply max-w-80 items-center gap-3 text-accent;
+  grid-template-areas: "track output";
 }
-@media (max-width: 790px) {
-  .speed-card { padding: 18px 16px; gap: 18px; }
-  .speed-card .card__header { flex-direction: row; justify-content: center; gap: 12px; }
-  .speed-card .card__title { @apply text-sm; }
-  .speed-card .card__title:first-child { flex-shrink: 0; }
-  .speed-card .exchange { transform: rotate(90deg); }
-  .speed-metrics { grid-template-columns: minmax(0, 1fr); padding: 0 14px; }
-  .speed-metrics > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 16px 0; }
-  .speed-metrics > div + div { border: 0; border-top: 1px solid var(--separator); }
-  .speed-metrics dd { margin: 0 0 0 auto; font-size: 12px; }
-  .speed-metrics strong { @apply mr-1 text-xl; }
-  .speed-card .card__footer { gap: 16px; }
+.speed-card .meter__output { @apply min-w-10 text-right; }
+.speed-page[data-phase="upload"] .meter { --meter-fill: var(--speed-upload); }
+
+.speed-results { @apply gap-5 px-6 py-5; }
+.speed-metrics { @apply grid grid-cols-4; }
+.speed-metrics > div { @apply flex flex-col items-center gap-2; }
+.speed-metrics > div + div { @apply border-l border-separator; }
+.speed-metrics dt { @apply flex items-center gap-2 text-sm font-medium text-muted; }
+.speed-metrics svg { @apply size-7 shrink-0 rounded-lg bg-default p-1.5 text-accent; }
+.speed-metrics [data-metric="download"] svg { @apply bg-success-soft text-success-soft-foreground; }
+.speed-metrics [data-metric="upload"] svg {
+  background: color-mix(in oklab, var(--speed-upload) 12%, var(--surface));
+  color: var(--speed-upload-text);
 }
-@media (max-width: 565px) {
-  .speed-card .card__footer { flex-direction: column; align-items: stretch; }
-  .speed-card .button { width: 100%; height: 44px; }
-  .speed-progress, .speed-metrics dt { @apply text-sm; }
+.speed-metrics dd { @apply flex items-baseline gap-1.5 text-sm text-muted; }
+.speed-metrics dd[data-empty="true"] { @apply items-center; }
+.speed-metrics strong { @apply text-3xl font-semibold tracking-tight text-foreground; }
+.speed-page[data-phase="download"] [data-metric="download"] strong,
+.speed-page[data-phase="latency"] :is([data-metric="latency"], [data-metric="jitter"]) strong { @apply text-success-soft-foreground; }
+.speed-page[data-phase="upload"] [data-metric="upload"] strong { color: var(--speed-upload-text); }
+
+/* 在较矮的桌面上给测试曲线留出空间. */
+@media (max-height: 900px) {
+  .speed-page { @apply gap-4; }
+  .speed-card { @apply gap-2 py-5; }
+  .speed-results { @apply gap-4 py-4; }
+  .speed-trend { @apply pt-3; }
+  .speed-chart { grid-template-rows: clamp(4rem, 100svh - 44rem, 6.5rem) 1rem; }
+}
+
+@container speed (max-width: 820px) {
+  .speed-metrics strong { @apply text-2xl; }
+  .speed-metrics dd { @apply gap-1 text-xs; }
+}
+@container speed (max-width: 660px) {
+  .speed-card, .speed-results { @apply gap-4 p-4; }
+  .speed-card .card__footer { @apply text-xs; }
+  .speed-card .meter { @apply w-4/5; }
+  .speed-metrics { @apply grid-cols-1; }
+  .speed-metrics > div { @apply flex-row justify-between gap-1 py-3; }
+  .speed-metrics > div:first-child { @apply pt-0; }
+  .speed-metrics > div:last-child { @apply pb-0; }
+  .speed-metrics > div + div { @apply border-t border-l-0; }
+  .speed-metrics dt { @apply leading-7; }
+  .speed-metrics dd { @apply items-center gap-1.5; }
+  .speed-metrics strong { @apply text-xl; }
+}
+@media (max-width: 780px) {
+  .speed-page { @apply gap-3; }
+}
+@media (max-height: 480px) {
+  @container speed (min-width: 661px) {
+    .speed-card { @apply py-3; }
+    .speed-stage { @apply -mt-6; grid-template-columns: minmax(0, 1fr) 10% 16rem 10% minmax(0, 1fr); }
+    .speed-dial .button { @apply -mt-5 min-h-11; }
+    .speed-direction { @apply h-6 text-xs; top: 31%; }
+  }
 }

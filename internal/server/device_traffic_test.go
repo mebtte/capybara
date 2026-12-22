@@ -95,10 +95,45 @@ func TestDeviceTraffic(t *testing.T) {
 		}
 		data := readDeviceTraffic(t, h, c)
 		if data.States != [5]string{"ready", "ready", "ready", "ready", "ready"} ||
-			data.Totals[0].Upload != 12 || data.Totals[1].Download != 224 || data.Totals[4].Upload != 112 {
+			data.Totals[0].Upload != 12 || data.Totals[1].Download != 224 || data.Totals[4].Upload != 112 ||
+			len(data.Daily) != 2 || data.Daily[0].Traffic != data.Totals[0] || data.Daily[0].Date != "2026-12-18" ||
+			data.Daily[1].Date != "2026-12-16" || data.Daily[1].Upload != 100 || data.Daily[1].State != "ready" {
 			t.Fatalf("complete report: %+v", data)
 		}
 	})
+}
+
+func TestDeviceListThreeDayTotals(t *testing.T) {
+	const idle = "02:ab:cd:ef:12:35"
+	router := &fakeRouter{devices: []openwrt.Device{
+		{MAC: trafficMAC, Connection: "wired"}, {MAC: idle, Connection: "wired"},
+	}}
+	h := newHandler(t, router)
+	c := request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
+	read := func() map[string]uint64 {
+		t.Helper()
+		resp := settingRequest(h, c, devicesPath, "GET", "", nil)
+		var data struct {
+			Devices []openwrt.Device  `json:"devices"`
+			Totals  map[string]uint64 `json:"traffic3d"`
+		}
+		if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &data) != nil || len(data.Devices) != 2 {
+			t.Fatal(resp.Code, resp.Body.String())
+		}
+		return data.Totals
+	}
+	// 与详情中的近3天一致, 包含当天和前天的上下行流量. 离线后仍可查看同一份统计.
+	for range 2 {
+		got := read()
+		if zero, ok := got[idle]; !ok || zero != 0 || got[trafficMAC] != 112+224 || len(got) != 2 {
+			t.Fatal(got)
+		}
+		router.devices = router.devices[1:]
+	}
+	router.zone = "monthly"
+	if totals := read(); totals != nil {
+		t.Fatal(totals)
+	}
 }
 
 type blockedTrafficRouter struct {
@@ -118,7 +153,7 @@ func (r *blockedTrafficRouter) TrafficDay(ctx context.Context, day string) (map[
 		r.current++
 		return map[string]openwrt.Traffic{trafficMAC: {Upload: r.current, Download: 2 * r.current}}, nil
 	case "2026-11-08":
-		// 40 天前的记录只属于累计周期. 控制它先阻塞再报错, 覆盖两个阶段的连续轮询.
+		// 40 天前的记录只属于近 90 天. 控制它先阻塞再报错, 覆盖两个阶段的连续轮询.
 		r.reads++
 		select {
 		case <-r.release:
@@ -192,7 +227,7 @@ func (r *storageRouter) TrafficFiles(context.Context) (openwrt.TrafficFiles, err
 		available = 5 << 20
 		return openwrt.TrafficFiles{Managed: true, Available: &available}, nil
 	}
-	return openwrt.TrafficFiles{Days: []string{"2026-11-18", "2026-11-17"}, Managed: true, Available: &available}, nil
+	return openwrt.TrafficFiles{Days: []string{"2026-12-16", "2026-12-15"}, Managed: true, Available: &available}, nil
 }
 
 func (r *storageRouter) TrafficDevice(context.Context, string) (openwrt.Traffic, bool, error) {

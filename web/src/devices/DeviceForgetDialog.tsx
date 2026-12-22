@@ -11,9 +11,10 @@ interface Props {
   list: DeviceList;
   onChange: SessionExpired;
   onClose: () => void;
+  onReturn: () => void;
 }
 
-export function DeviceForgetDialog({ device, list, onChange, onClose }: Props) {
+export function DeviceForgetDialog({ device, list, onChange, onClose, onReturn }: Props) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<SessionError>();
   // 冲突后刷新列表, 由用户从最新设备行重新发起确认.
@@ -25,7 +26,7 @@ export function DeviceForgetDialog({ device, list, onChange, onClose }: Props) {
     setFailure(undefined);
     try {
       if (!await forgetDevice(device.mac, device.forgetRevision)) return onChange(null);
-      onClose();
+      onReturn();
     } catch (cause) {
       setFailure(cause instanceof SessionError ? cause : new SessionError(0, "deviceForget"));
       setBusy(false);
@@ -49,11 +50,11 @@ export function DeviceForgetDialog({ device, list, onChange, onClose }: Props) {
               </p>}
               {device.fixedIp && <p className="text-sm text-muted">固定 IP {device.fixedIp}</p>}
             </div>
-            <p>将清除这台设备的连接记录, {device.alias && "别名, "}设备名, 固定 IP{device.proxyConfigured ? ", 代理设置" : " "}和限速. 流量统计单独保留.</p>
+            <p>将清除这台设备的连接记录, {device.alias && "别名, "}设备名, 固定 IP{device.proxyConfigured ? ", 代理设置" : " "}和限速. 流量统计单独保留 90 天.</p>
             {failure && <p role="alert" className="text-danger">{message(failure)}</p>}
           </Modal.Body>
           <Modal.Footer>
-            {reload ? <Button onPress={onClose}>返回列表</Button> : (
+            {reload ? <Button onPress={onReturn}>返回列表</Button> : (
               <>
                 <Button variant="secondary" isDisabled={busy} onPress={onClose}>取消</Button>
                 <Button variant="danger" isPending={busy} onPress={confirm}>

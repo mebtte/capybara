@@ -208,7 +208,8 @@ func TestBuildBackupFailure(t *testing.T) {
 }
 
 func TestBuildBackupPending(t *testing.T) {
-	for _, pending := range []string{"wifi-pending/device.json", "capybara.db.capybara-update-v2-123.owner"} {
+	for _, pending := range []string{"wifi-pending/device.json", "capybara.db.capybara-update-v2-123.owner",
+		"task-pending.json", "task-cleanup.json"} {
 		root, db, data := backupFixture(t, false)
 		file := filepath.Join(root, data, pending)
 		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {

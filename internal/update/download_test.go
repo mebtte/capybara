@@ -33,7 +33,7 @@ func TestDownloadCheckedRelease(t *testing.T) {
 		switch r.URL.String() {
 		case "https://api.github.com/repos/mebtte/capybara/releases/latest":
 			return response(http.StatusOK, metadata(asset)), nil
-		case "https://github.com/mebtte/capybara/releases/download/1.12.3/capybara-linux-arm64.tar.gz":
+		case "https://github.com/mebtte/capybara/releases/download/1.12.3/capybara-1.12.3-linux-arm64.tar.gz":
 			return redirect(cdnURL), nil
 		case cdnURL:
 			return response(http.StatusOK, asset), nil

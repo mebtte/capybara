@@ -18,6 +18,8 @@ type Interface struct {
 	Device   string   `json:"device"`
 	Uptime   uint64   `json:"uptime"`
 	Rate     *WANRate `json:"rate,omitempty"`
+	// WAN 网络设备当前的内核累计字节数, 计数周期由接口本身决定.
+	Traffic *Traffic `json:"traffic,omitempty"`
 }
 
 // 独立解析可选字段, 某个值缺失或格式异常时仍展示其他有效指标.

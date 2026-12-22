@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { DeviceIP, DeviceIPUpdate } from "../../src/api/deviceIP.ts";
-import { deviceAction } from "./deviceActions.ts";
+import { deviceAction, deviceDetails } from "./deviceActions.ts";
 import { openRouter } from "./router.ts";
 
 let browser: Browser;
@@ -63,8 +63,12 @@ test("桌面和手机同时修改固定 IP, 冲突保留预填地址, 重新确�
   await phone.field.fill(reserved);
   await phone.button("保存").tap();
   await phone.dialog.waitFor({ state: "hidden" });
+  const details = deviceDetails(phone.page);
+  await details.getByText(reserved).waitFor();
+  await details.getByText("fd00::2").waitFor();
+  await details.getByRole("button", { name: "关闭" }).tap();
   await phone.row.getByText(live, { exact: true }).waitFor();
-  await phone.row.getByText("固定 IP " + reserved).waitFor();
+  assert.ok(!(await phone.row.innerText()).includes(reserved));
   const search = phone.page.getByLabel("搜索设备");
   await search.fill(reserved);
   await phone.row.getByText(device.hostname).waitFor();
@@ -76,8 +80,7 @@ test("桌面和手机同时修改固定 IP, 冲突保留预填地址, 重新确�
   assert.equal(state.writes.length, 2);
   await desktop.button("确认保存").click();
   await desktop.dialog.waitFor({ state: "hidden" });
-  await desktop.row.getByText("已固定").waitFor();
-  assert.equal(await desktop.page.locator(".device-details").count(), 0);
+  await deviceDetails(desktop.page).getByRole("button", { name: "编辑固定 IP" }).waitFor();
   const confirmed = state.current.revision;
   await deviceAction(desktop.page, "编辑固定 IP", "click");
   assert.equal(await desktop.field.inputValue(), live);
@@ -85,8 +88,7 @@ test("桌面和手机同时修改固定 IP, 冲突保留预填地址, 重新确�
   assert.equal(state.writes.length, 3);
   await desktop.button("确认取消固定").click();
   await desktop.dialog.waitFor({ state: "hidden" });
-  await desktop.button("更多").click();
-  await desktop.page.getByRole("menuitem", { name: "设置固定 IP", exact: true }).waitFor();
+  await deviceDetails(desktop.page).getByRole("button", { name: "设置固定 IP" }).waitFor();
   assert.deepEqual(state.writes, [
     { mac, ip: reserved, revision: initial.revision }, { mac, ip: live, revision: initial.revision },
     { mac, ip: live, revision: latest }, { mac, ip: "", revision: confirmed },
@@ -155,8 +157,9 @@ test("设备切换网络后按最新子网校验原草稿, 保留其他设备信
   await field.fill("10.0.0.50");
   await button("保存").tap();
   await dialog.waitFor({ state: "hidden" });
-  await row.getByText("固定 IP 10.0.0.50").waitFor();
+  await deviceDetails(page).getByText("10.0.0.50").waitFor();
+  await deviceDetails(page).getByText(device.ssid).waitFor();
   await row.getByText(device.hostname).waitFor();
-  await row.getByText(device.ssid).waitFor();
+  await row.getByText(live).waitFor();
   assert.deepEqual(state.writes, [{ mac, ip: "10.0.0.50", revision: initial.revision }]);
 });

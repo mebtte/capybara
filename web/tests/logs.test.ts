@@ -36,6 +36,20 @@ test("读取日志使用可取消的同源 GET, 保留最近 200 条, 同时刻�
   assert.deepEqual((await loadLogs())?.entries, []);
 });
 
+test("代理日志和其他模块一起加载, 支持按模块筛选并导出", async t => {
+  const proxy: LogEntry = {
+    time: entry.time, level: "ERROR", module: "proxy", action: "proxy.task",
+    result: "failed", message: "代理后台操作失败",
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ ...state, entries: [entry, proxy] }));
+  const logs = await loadLogs();
+  assert.ok(logs);
+  assert.deepEqual(logs.entries, [entry, proxy]);
+  const filtered = filterLogs(logs.entries, { ...allLogs, module: "proxy" });
+  assert.deepEqual(filtered, [proxy]);
+  assert.equal(logLines(filtered), JSON.stringify(proxy));
+});
+
 test("调试开关固定为同源 PUT, 倒计时取服务器差值并按秒向上取整", async t => {
   const api = t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
     assert.equal(path, endpoint);

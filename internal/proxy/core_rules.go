@@ -37,19 +37,19 @@ func seedRules(home string) error {
 	return nil
 }
 
-func cnRule(name, behavior, source string) coreMap {
+func cnRule(name, behavior, source, target string) coreMap {
 	return coreMap{
-		"type": "http", "proxy": "DIRECT", "behavior": behavior, "format": "mrs",
+		"type": "http", "proxy": target, "behavior": behavior, "format": "mrs",
 		"url":  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/" + source + "/cn.mrs",
 		"path": "./" + name + ".mrs", "interval": dailyInterval, "size-limit": 8 << 20,
 	}
 }
 
 // 规则只保存一次, 订阅或分组的智能分流子规则按优先级引用相同的规则集合.
-func coreRules(rules Rules) (coreMap, []string, []string) {
+func coreRules(rules Rules, target string) (coreMap, []string, []string) {
 	providers := coreMap{
-		"domain-cn": cnRule("domain-cn", "domain", "geosite"),
-		"ip-cn":     cnRule("ip-cn", "ipcidr", "geoip"),
+		"domain-cn": cnRule("domain-cn", "domain", "geosite", target),
+		"ip-cn":     cnRule("ip-cn", "ipcidr", "geoip", target),
 	}
 	direct := customRules(providers, "direct", rules.Direct)
 	proxy := customRules(providers, "proxy", rules.Proxy)

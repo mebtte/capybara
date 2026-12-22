@@ -15,19 +15,17 @@ func interruptedEdit(t *testing.T) (*Manager, transaction) {
 	if err := directory(m.root); err != nil {
 		t.Fatal(err)
 	}
-	const version = "test-v1"
-	code := []byte("isolated")
-	releases[version] = release{int64(len(code)), digestOf(code)}
-	t.Cleanup(func() { delete(releases, version) })
+	const version = "v1.20.1"
+	pkg, _, code := testKernelPackage(t)
 	if err := os.WriteFile(m.versionPath(version), code, 0700); err != nil {
 		t.Fatal(err)
 	}
-	c := Config{Version: version, Secret: randomHex(32)}
+	c := Config{Version: version, Kernel: &pkg, Secret: randomHex(32)}
 	before, err := render(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.activate(t.Context(), image{}, before); err != nil {
+	if err := m.activate(t.Context(), image{}, before, randomHex(32)); err != nil {
 		t.Fatal(err)
 	}
 	c.Groups = []Group{{ID: "g0123456789abcdef", Name: "group", Strategy: "fallback", Members: []Member{}}}
@@ -161,7 +159,7 @@ func TestProxyRollbackAndLock(t *testing.T) {
 		return nil
 	}
 	q := Command{Action: "subscription", Name: "test", URL: "https://example.org"}
-	if err := m.Execute(t.Context(), q, nil, func(string) {}); !errors.Is(err, errStartup) || m.Pending() || attempts != 2 {
+	if err := m.Execute(t.Context(), q, nil, nil); !errors.Is(err, errStartup) || m.Pending() || attempts != 2 {
 		t.Fatal(err, attempts)
 	}
 	if err := m.verifyFiles(tx.Before, tx.Before); err != nil {
@@ -183,13 +181,13 @@ func TestProxyVerifyActiveChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := m.path("mihomo")
-	if err := m.verifyActive(active, config.Version); err != nil {
+	if err := m.verifyActive(active, config.Kernel.Binary); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(active, []byte("changed!"), 0700); err != nil {
+	if err := os.WriteFile(active, bytes.Repeat([]byte("x"), int(config.Kernel.Binary.Size)), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.verifyActive(active, config.Version); !errors.Is(err, ErrConflict) {
+	if err := m.verifyActive(active, config.Kernel.Binary); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)
 	}
 }

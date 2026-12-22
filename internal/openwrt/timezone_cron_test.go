@@ -17,7 +17,8 @@ func TestSetTimezoneCron(t *testing.T) {
 	plan := store.DefaultRebootPlan()
 	plan.Enabled = true
 	reboot := cronBlock(plan)
-	archive := trafficCronPrefix + store.DefaultPath + trafficCronSuffix + "\n"
+	archive := archiveCommand.line(store.DefaultPath) + "\n"
+	sample := sampleCommand.line(store.DefaultPath) + "\n"
 	active := cronState{running: true, enabled: true}
 	manual := cronState{running: true}
 	for _, tc := range []struct {
@@ -28,12 +29,15 @@ func TestSetTimezoneCron(t *testing.T) {
 	}{
 		{"reboot plan", reboot, active, false, nil},
 		{"archive only", archive, active, false, nil},
+		{"hourly sample", sample, active, false, nil},
+		{"both traffic jobs", archive + sample, active, false, nil},
 		{"delayed restart", reboot, active, true, nil},
 		{"stopped manually", reboot, cronState{enabled: true}, false, nil},
 		{"disabled", archive, cronState{}, false, nil},
 		{"running manually", reboot, manual, false, nil},
 		{"rollback", reboot, active, false, ErrCronStopped},
 		{"rollback archive only", archive, active, false, ErrCronStopped},
+		{"rollback hourly sample", sample, active, false, ErrCronStopped},
 		{"rollback manual start", reboot, manual, true, ErrCronStopped},
 		{"retry recovery", reboot, active, false, ErrTimezonePending},
 	} {

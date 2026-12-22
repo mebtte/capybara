@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 134">
+  <defs>
+    <path id="pine" d="M-2 0v-6l-15 2 11-16-8 1 10-14-6 1 10-20 10 20-6-1 10 14-8-1L17-4 2-6v6Z"/>
+  </defs>
+  <path opacity=".055" d="M0 65Q70 96 120 70T215 74Q298 35 364 96L470 134H0ZM1000 76Q926 24 840 70T730 83Q643 58 553 134H1000Z"/>
+  <path opacity=".07" d="M0 15C140 31 166 137 268 96Q320 69 380 98L460 134H0ZM1000 39C928 42 856 127 745 98Q684 76 602 121L570 134H1000Z"/>
+  <path opacity=".08" d="M0 102Q115 42 194 90T406 134H0ZM1000 95Q930 128 822 81Q752 47 636 134H1000Z"/>
+  <g opacity=".17">
+    <use href="#pine" transform="translate(17 79) scale(.61)"/>
+    <use href="#pine" transform="translate(42 85) scale(1.12)"/>
+    <use href="#pine" transform="translate(71 94) scale(.72)"/>
+    <use href="#pine" transform="translate(153 124) scale(.57)"/>
+    <use href="#pine" transform="translate(169 125) scale(.41)"/>
+    <use href="#pine" transform="translate(856 125) scale(.49)"/>
+    <use href="#pine" transform="translate(875 115) scale(.69)"/>
+    <use href="#pine" transform="translate(947 82) scale(.78)"/>
+    <use href="#pine" transform="translate(976 69) scale(1.24)"/>
+  </g>
+  <path opacity=".09" d="M0 67C120 78 160 156 285 110Q338 96 440 134H0ZM1000 55Q941 64 892 100T692 113Q650 106 557 134H1000Z"/>
+</svg>

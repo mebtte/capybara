@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { runSpeedTest, type SpeedProgress } from "../src/api/speed.ts";
+import { runSpeedTest, type BandwidthSample, type SpeedProgress } from "../src/api/speed.ts";
 
 const binary = "application/octet-stream";
 const block = new Uint8Array(16 * 1024 * 1024);
@@ -66,7 +66,11 @@ test("同源测速排除预热, 取延迟中位数和相邻采样波动, 按实�
     return i ? empty() : stream(n);
   });
   const samples: SpeedProgress[] = [];
-  const result = await runSpeedTest(new AbortController().signal, sample => samples.push(sample));
+  const points: BandwidthSample[] = [];
+  const result = await runSpeedTest(new AbortController().signal, (sample, point) => {
+    samples.push(sample);
+    if (point) points.push(point);
+  });
   assert.equal(result?.phase, "done");
   assert.equal(result.progress, 1);
   assert.equal(result.latency, 7);
@@ -81,7 +85,13 @@ test("同源测速排除预热, 取延迟中位数和相邻采样波动, 按实�
   assert.equal(samples[0].progress, 0);
   assert.ok(samples.every((s, i) => s.progress >= (samples[i - 1]?.progress ?? 0) && s.progress <= 1));
   for (const phase of ["download", "upload"] as const) {
-    assert.ok(samples.filter(s => s.phase === phase && s[phase] !== null).length > 1);
+    // 两个方向从各自预热完成时开始计时, 曲线末点与结果使用同一批数据.
+    const line = points.filter(p => p.direction === phase);
+    assert.ok(line.length > 1);
+    assert.deepEqual(line.map(p => p.mbps), samples.filter(s => s.phase === phase && s[phase] !== null).map(s => s[phase]));
+    assert.ok(line.every((p, i) => p.elapsed >= (line[i - 1]?.elapsed ?? 0)));
+    assert.ok(Math.abs(line.at(-1)!.elapsed - measured[phase === "download" ? 0 : 1]) < 1e-9);
+    assert.equal(line.at(-1)?.mbps, result[phase]);
   }
   assert.equal(pings.length, 0);
   assert.ok(measured.every(ms => ms >= 3000 && ms < 3300));

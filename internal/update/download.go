@@ -16,14 +16,14 @@ import (
 // 只有经校验的 tar 头给出了实际程序大小, 此时再检查存储并创建目标文件.
 type openPayload func(size int64) (io.Writer, error)
 
-// Download 只用检查时选定的标签和固定包名构造地址. 下载进度和 SHA-256 均按压缩包计量.
+// Download 用检查时选定的标签构造地址. 下载进度和 SHA-256 均按压缩包计量.
 func (c *Client) Download(ctx context.Context, r Release, open openPayload, progress func(int64)) error {
 	if _, ok := parseVersion(r.Version); !ok || r.Size <= 0 || r.Size > maxBinary {
 		return ErrInvalidRelease
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	target := "https://github.com/mebtte/capybara/releases/download/" + r.Version + "/" + assetName
+	target := "https://github.com/mebtte/capybara/releases/download/" + r.Version + "/" + assetName(r.Version)
 	res, err := c.get(ctx, target)
 	if err != nil {
 		return err

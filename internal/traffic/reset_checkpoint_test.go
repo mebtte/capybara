@@ -115,7 +115,7 @@ func TestResetCheckpointFailurePreservesArchive(t *testing.T) {
 	if reset, err := db.TrafficReset(ctx, macA); err != nil || reset != old {
 		t.Fatal(reset, err)
 	}
-	if saved, err := db.TrafficArchive(ctx); err != nil || saved.Totals[macA] != counts || saved.Days["2024-01-02"] != "saved" {
+	if saved, err := db.TrafficArchive(ctx); err != nil || saved.Daily["2024-01-02"][macA] != counts || saved.Days["2024-01-02"] != "saved" {
 		t.Fatal(saved, err)
 	}
 }
@@ -146,8 +146,8 @@ func TestResetCheckpointPendingRetry(t *testing.T) {
 	if got, err := db.TrafficReset(ctx, macA); err != nil || got != old {
 		t.Fatal(got, err)
 	}
-	if a, err := db.TrafficArchive(ctx); err != nil || a.Totals[macA] != counts || a.Totals[macB] != counts {
-		t.Fatal("lost totals before confirmation", a, err)
+	if a, err := db.TrafficArchive(ctx); err != nil || a.Daily["2024-01-01"][macA] != counts || a.Daily["2024-01-01"][macB] != counts {
+		t.Fatal("lost archive before confirmation", a, err)
 	}
 	// 跨周期恢复后, 以第一份落盘成功的样本所在的文件日期为准.
 	s.now = s.now.Add(time.Second)
@@ -158,8 +158,8 @@ func TestResetCheckpointPendingRetry(t *testing.T) {
 	if got, err := db.TrafficReset(ctx, macA); err != nil || got.Pending || got.Day != "2024-03-02" || got.Upload != 10 || got.Download != 20 {
 		t.Fatal(got, err)
 	}
-	if a, err := db.TrafficArchive(ctx); err != nil || len(a.Totals) != 1 || a.Totals[macB] != counts {
-		t.Fatal("unexpected totals after confirmation", a, err)
+	if a, err := db.TrafficArchive(ctx); err != nil || len(a.Daily["2024-01-01"]) != 1 || a.Daily["2024-01-01"][macB] != counts {
+		t.Fatal("unexpected archive after confirmation", a, err)
 	}
 	s.rows[""][macA] = openwrt.Traffic{Upload: 13, Download: 29}
 	if r, err := h.Report(ctx, s, macA); err != nil || r.Totals[0] != (openwrt.Traffic{Upload: 3, Download: 9}) || s.commits != 2 {

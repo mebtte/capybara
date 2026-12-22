@@ -60,7 +60,7 @@ func (a *api) hostname(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
-	respond(w, info)
+	a.respond(w, r, info)
 }
 
 func hostnameFailure(w http.ResponseWriter, err error) {

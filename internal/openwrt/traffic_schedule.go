@@ -18,13 +18,16 @@ printf("%J", {
 });
 `
 
-// ArchiveSchedule 只对外提供故障码和版本. 正常及采用自定义保留策略时返回零值.
+// ArchiveSchedule 只对外提供故障码和版本. 采样和适用的归档计划均正常时返回零值.
 type ArchiveSchedule struct {
 	Reason   string `json:"reason"`
 	Revision string `json:"revision"`
 }
 
-type archiveTarget struct{ Dir, Generations, Interval, Path string }
+type archiveTarget struct {
+	Dir, Generations, Interval, Path string
+	PreserveArchive                  bool
+}
 
 // TrafficSchedule 与 nlbwmon 配置写入串行. 启动和安装时确认受管计划,
 // 页面修复和延迟重试时携带原版本, 只读检查仅返回实际状态.
@@ -35,18 +38,33 @@ func (c *Client) TrafficSchedule(ctx context.Context, dbPath string, apply bool,
 	case <-ctx.Done():
 		return archiveReadFailure(ctx, ctx.Err())
 	}
-	target, err := c.trafficSource(ctx)
-	if err != nil {
-		return archiveReadFailure(ctx, err)
+	path, err := filepath.Abs(dbPath)
+	if err != nil || dbPath == "" || !persistentTrafficTarget(path) {
+		return archiveIssue("config", expected, dbPath)
 	}
-	if target.Dir == "" {
-		return ArchiveSchedule{}, nil
+	return (cronManager{c, RootCrontabPath}).scheduleTraffic(ctx, path, apply, expected)
+}
+
+func (m cronManager) scheduleTraffic(ctx context.Context, path string, apply bool, expected string) (ArchiveSchedule, error) {
+	target, sourceErr := m.client.trafficSource(ctx)
+	if sourceErr != nil && expected != "" {
+		// 确认过的修复必须核对原始目标. 暂时读不到配置时沿用上次的版本重试.
+		return archiveReadFailure(ctx, sourceErr)
 	}
-	target.Path, err = filepath.Abs(dbPath)
-	if err != nil || dbPath == "" || target.Generations != "0" || !persistentTrafficTarget(target.Path) {
+	target.Path = path
+	// WAN 独立于 nlbwmon. 配置读取失败时先维护采样任务, 待恢复后再核对归档.
+	target.PreserveArchive = sourceErr != nil || target.Dir != "" && target.Generations != "0"
+	issue, err := m.ensureTraffic(ctx, target, apply, expected)
+	if err != nil || issue.Reason != "" {
+		return issue, err
+	}
+	if sourceErr != nil {
+		return archiveReadFailure(ctx, sourceErr)
+	}
+	if target.PreserveArchive {
 		return archiveIssue("config", expected, target)
 	}
-	return (cronManager{c, RootCrontabPath}).ensureTraffic(ctx, target, apply, expected)
+	return ArchiveSchedule{}, nil
 }
 
 func (c *Client) trafficSource(ctx context.Context) (archiveTarget, error) {
@@ -97,15 +115,23 @@ func persistentTrafficFS(path string) bool {
 
 // 手工执行和 cron 使用相同的目标库. 过期命令或临时数据库保留原始文件.
 func CheckTrafficTarget(path string) error {
+	return archiveCommand.checkTarget(path, RootCrontabPath)
+}
+
+// CheckSampleTarget 仅核对采样任务, 允许在没有 nlbwmon 的路由器上记录 WAN.
+func CheckSampleTarget(path string) error {
+	return sampleCommand.checkTarget(path, RootCrontabPath)
+}
+
+func (cmd trafficCommand) checkTarget(path, cronPath string) error {
 	if !persistentTrafficTarget(path) {
 		return ErrTrafficConfig
 	}
-	file, err := readCronFile(RootCrontabPath)
+	file, err := readCronFile(cronPath)
 	if err != nil {
 		return err
 	}
-	entry, err := trafficCronEntry(file.body)
-	if err != nil || entry != trafficCronPrefix+path+trafficCronSuffix {
+	if lines := cmd.lines(file.body); len(lines) != 1 || lines[0] != cmd.line(path) {
 		return ErrTrafficConfig
 	}
 	return nil

@@ -1,0 +1,64 @@
+@import "./code.css";
+@import "./table.css";
+
+.task-page {
+  container: tasks / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.task-page .card { padding: 24px 26px; gap: 18px; min-width: 0; }
+.task-row { @apply flex flex-row flex-wrap items-center justify-between gap-2; }
+.task-empty { @apply grid justify-items-center gap-2 border-t border-separator py-9 text-center text-muted; }
+.task-editor { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; gap: 20px; }
+.task-actions { @apply flex items-center justify-end gap-1; }
+.task-footer { @apply col-span-full flex-wrap gap-2; }
+.task-warning { @apply rounded-xl bg-warning-soft p-3 text-sm text-warning-soft-foreground text-balance; }
+.task-editor .card__title { min-height: 40px; }
+.task-params { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; }
+.task-params :is(.input,.select,.textfield,.select__trigger,.select__value) { min-width: 0; width: 100%; }
+.task-params .select__value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-params .select__trigger { justify-content: space-between; }
+.task-plans { container-type: inline-size; }
+.task-rule, .task-preview { @apply grid gap-2 border-t border-separator pt-3; }
+.task-rule .weekdays { display: grid; gap: 4px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.task-rule .toggle-button {
+  --toggle-button-bg-selected: var(--accent);
+  --toggle-button-bg-selected-hover: var(--accent-hover);
+  --toggle-button-bg-selected-pressed: var(--accent-hover);
+  --toggle-button-fg-selected: var(--accent-foreground);
+  min-width: 0;
+  width: 100%;
+  padding-inline: 0;
+}
+.task-times { @apply grid grid-cols-3 gap-2; }
+.task-times time { @apply flex flex-col rounded-xl bg-background p-2 text-center text-xs text-muted; }
+.task-times strong { @apply text-lg font-semibold text-accent; }
+.task-review, .task-conflict pre { @apply mt-2 max-h-48 overflow-auto rounded-xl bg-background p-3 text-sm whitespace-pre-wrap wrap-anywhere; }
+.task-conflict summary { @apply py-2; }
+.task-output { @apply grid min-w-0 gap-2 rounded-xl bg-background p-3 text-left; }
+.task-output pre { @apply max-h-64 overflow-auto text-sm whitespace-pre-wrap wrap-anywhere; }
+@container (max-width: 330px) {
+  .task-times { grid-template-columns: minmax(0, 1fr); }
+  .task-times time { flex-direction: row; align-items: center; justify-content: space-between; padding-inline: 12px; }
+  .task-rule .weekdays { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container tasks (max-width: 780px) {
+  .task-editor { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}
+@container tasks (max-width: 600px) {
+  .task-page .card { padding: 18px 16px; gap: 14px; }
+  .task-params { gap: 6px; }
+}
+@container tasks (max-width: 360px) {
+  .task-script .task-params { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .task-rule .select__trigger, .task-rule .input { padding-inline: 8px; }
+  .task-footer .button { padding-inline: 10px; }
+}
+@media (max-width: 980px), (pointer: coarse) {
+  .task-page { gap: 14px; }
+  .task-actions .button--icon-only { min-width: 40px; }
+  .task-rule .button--icon-only { min-width: 40px; }
+}

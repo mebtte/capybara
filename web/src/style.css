@@ -3,10 +3,12 @@
 @import "./components/overview.css";
 @import "./components/controls.css";
 @import "./status/status.css";
-@import "./reboot/reboot.css";
+@import "./reboot/power.css";
+@import "./tasks/tasks.css";
 @import "./system/system.css";
 @import "./speed/speed.css";
 @import "./hosts/hosts.css";
+@import "./doh/doh.css";
 @import "./devices/devices.css";
 @import "./wifi/wifi.css";
 @import "./logs/logs.css";

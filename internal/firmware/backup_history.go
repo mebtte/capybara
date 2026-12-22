@@ -19,7 +19,7 @@ type historyFiles map[string]os.FileInfo
 
 var schemaBackup = regexp.MustCompile(`^before-schema[0-9]+\.[a-zA-Z0-9]+$`)
 
-// 仅追加已知的旧版程序备份和按日期保存的流量文件. 其他文件沿用原生备份清单.
+// 追加任务和同步配置, 旧版程序备份和按日期保存的流量文件. 其他文件沿用原生备份清单.
 func backupHistory(root string) (historyFiles, error) {
 	data, err := layout.DataDir(root)
 	if err != nil {
@@ -43,6 +43,12 @@ func backupHistory(root string) (historyFiles, error) {
 		}
 	}
 	files := historyFiles{}
+	if err := files.includeSync(root, base); err != nil {
+		return nil, err
+	}
+	if err := files.includeTasks(root, base); err != nil {
+		return nil, err
+	}
 	for _, name := range dirs {
 		dir := filepath.Join(root, name)
 		info, err := os.Lstat(dir)
@@ -81,6 +87,9 @@ func backupHistory(root string) (historyFiles, error) {
 
 // 管理员的备份清单可能写的是数据目录的链接, 归档时统一使用实际位置.
 func (files historyFiles) contains(name string) bool {
+	if name == proxyDir && files[proxyConfig] != nil {
+		return true
+	}
 	if strings.HasPrefix(name, layout.DataLink+"/") && files[layout.Data+name[len(layout.DataLink):]] != nil {
 		return true
 	}

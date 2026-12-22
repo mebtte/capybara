@@ -88,7 +88,8 @@ func TestManualRebootRetry(t *testing.T) {
 			return nil
 		}})
 		c := request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
-		before := planRequest(h, c, "GET", "", nil).Body.String()
+		manager := &fakeTasks{}
+		h.(*api).runtime.Tasks = manager
 		check := func(code int, retry string) {
 			t.Helper()
 			got := rebootRequest(h, c, nil)
@@ -111,7 +112,7 @@ func TestManualRebootRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(202, "")
-		if calls != 3 || before != planRequest(h, c, "GET", "", nil).Body.String() {
+		if calls != 3 || manager.writes != 0 || manager.starts != 0 {
 			t.Fatalf("expected 3 attempts and unchanged plan, got %d attempts", calls)
 		}
 	})

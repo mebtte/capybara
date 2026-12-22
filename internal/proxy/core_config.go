@@ -24,13 +24,9 @@ func providerConfig(s Subscription) (coreMap, error) {
 	if err != nil {
 		return nil, err
 	}
-	interval := 0
-	if s.AutoUpdate {
-		interval = dailyInterval
-	}
 	provider := coreMap{
 		"type": "http", "proxy": "DIRECT", "url": s.URL, "path": "./" + providerPath(s),
-		"interval": interval, "size-limit": 4 << 20,
+		"interval": s.hours() * 3600, "size-limit": 4 << 20,
 		// 只引入节点, 每个节点带来源 ID 以区分不同订阅内的同名节点.
 		"override":     coreMap{"additional-prefix": s.ID + ":", "interface-name": "", "routing-mark": 0, "dialer-proxy": ""},
 		"exclude-type": "direct|reject|reject-drop|pass|dns|rematch",
@@ -56,7 +52,7 @@ func nodeFilter(member Member) string {
 	return "^" + member.Subscription + ":" + strings.ReplaceAll(regexp.QuoteMeta(member.Node), "`", `\x60`) + `\z`
 }
 
-func localGroup(g Group, providers coreMap) coreMap {
+func localGroup(g Group, providers coreMap, emptyFallback string) coreMap {
 	var use, filters []string
 	seen := map[string]bool{}
 	for _, m := range g.Members {
@@ -70,22 +66,30 @@ func localGroup(g Group, providers coreMap) coreMap {
 		}
 		filters = append(filters, nodeFilter(m))
 	}
-	// Mihomo 校验配置时要求至少一个出口. 手动清空和订阅移除全部成员都按直连处理.
+	// Mihomo 要求至少一个出口. 显式清空分组和订阅移除全部成员时使用相同的回退策略.
 	if len(use) == 0 {
-		return coreMap{"name": g.ID, "type": "select", "proxies": []string{"DIRECT"}}
+		return coreMap{"name": g.ID, "type": "select", "proxies": []string{emptyFallback}}
 	}
 	return coreMap{
 		"name": g.ID, "type": g.Strategy, "use": use,
-		"filter": strings.Join(filters, "`"), "empty-fallback": "DIRECT",
+		"filter": strings.Join(filters, "`"), "empty-fallback": emptyFallback,
 	}
 }
 
 // 运行时由 OpenWrt 在 rules 前追加已核实来源地址的分派规则.
 // 失去地址映射的报文拒绝处理, 避免意外套用另一台设备的出口.
 func buildConfig(c Config) ([]byte, error) {
-	rules, direct, proxy := coreRules(c.Rules)
+	target := c.Rules.UpdateTarget
+	if target == "" {
+		target = "DIRECT"
+	} else if c.group(target) >= 0 {
+		target = "rule-update"
+	} else if c.subscription(target) < 0 {
+		return nil, ErrInvalid
+	}
+	rules, direct, proxy := coreRules(c.Rules, target)
 	providers, subs := coreMap{}, coreMap{}
-	groups := make([]coreMap, 0, len(c.Groups)+len(c.Subscriptions))
+	groups := make([]coreMap, 0, len(c.Groups)+len(c.Subscriptions)+1)
 	for _, s := range c.Subscriptions {
 		id := "src-" + s.ID
 		provider, err := providerConfig(s)
@@ -97,18 +101,21 @@ func buildConfig(c Config) ([]byte, error) {
 		addCoreTarget(subs, s.ID, direct, proxy)
 	}
 	for _, g := range c.Groups {
-		groups = append(groups, localGroup(g, providers))
+		groups = append(groups, localGroup(g, providers, "DIRECT"))
 		addCoreTarget(subs, g.ID, direct, proxy)
+		if g.ID == c.Rules.UpdateTarget {
+			// 规则下载单独使用相同成员和策略. 分组变空时保留规则缓存, 设备仍按原策略直连.
+			g.ID = target
+			groups = append(groups, localGroup(g, providers, "REJECT"))
+		}
 	}
-	return json.Marshal(coreMap{
+	main := coreMap{
 		"mode": "rule", "ipv6": true, "log-level": "silent", "find-process-mode": "off",
 		"external-controller": Controller, "secret": c.Secret,
 		"tproxy-port": 19092, "allow-lan": true, "bind-address": "*",
 		"proxy-providers": providers, "proxy-groups": groups, "rule-providers": rules,
 		"sub-rules": subs, "rules": []string{"MATCH,REJECT"},
-		// 保留本地 dnsmasq 和原目标地址. 嗅探只补全分流匹配所需的域名.
-		"dns": coreMap{"enable": true, "listen": "[::]:19053", "ipv6": true,
-			"enhanced-mode": "redir-host", "nameserver": []string{"127.0.0.1:53"}, "default-nameserver": []string{"127.0.0.1:53"}},
+		// 保留按设备出口解析出的真实地址. 嗅探只补全分流匹配所需的域名.
 		"sniffer": coreMap{
 			"enable": true, "force-dns-mapping": true, "parse-pure-ip": true,
 			"override-destination": false,
@@ -118,5 +125,7 @@ func buildConfig(c Config) ([]byte, error) {
 				"QUIC": coreMap{"ports": []string{"443", "8443"}},
 			},
 		},
-	})
+	}
+	configureCoreDNS(main, c)
+	return json.Marshal(main)
 }

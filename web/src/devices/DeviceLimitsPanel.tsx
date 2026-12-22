@@ -6,14 +6,13 @@ import { message, SessionError } from "../api/session";
 import { useSetting } from "../hooks/useSetting";
 import { LimitDialog } from "./LimitDialog";
 import type { SessionExpired } from "./useDeviceList";
-import "./limits.css";
 
 function speed(value = 0) {
   return value ? formatMbps(value) + " Mbps" : "不限";
 }
 
 export function DeviceLimitsPanel({ device, onChange }: { device: Device; onChange: SessionExpired }) {
-  // 展开设备时单独读取限速配置, 流量统计服务的可用性由统计区域处理.
+  // 打开设备详情时单独读取限速配置, 流量统计服务的可用性由统计区域处理.
   const { saved, apply, invalidate, error, retry } = useSetting(loadLimits, onChange);
   const [editing, setEditing] = useState<{ limit?: DeviceLimit }>();
   const [busy, setBusy] = useState(false);

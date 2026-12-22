@@ -1,4 +1,6 @@
 @import "./traffic.css";
+@import "./limits.css";
+@import "./deviceMetrics.css";
 
 .device-tools { @apply flex items-center gap-2; }
 .device-tools .button { @apply w-auto px-3 text-accent; }
@@ -29,73 +31,71 @@
 .device-search .input-group__prefix { color: var(--muted); }
 .device-search .input-group__input { padding-inline-start: 12px; }
 .device-line {
-  display: grid;
-  grid-template-columns: minmax(156px, 1.2fr) minmax(112px, .8fr) minmax(140px, 1fr) 48px;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  overflow-wrap: anywhere;
+  @apply grid items-start gap-x-3 gap-y-1 rounded-xl p-3 text-left;
+  grid-template-columns: minmax(0, 1.2fr) minmax(120px, .8fr) minmax(0, 1fr) minmax(100px, .65fr) 16px;
 }
-.device-columns { background: var(--background); color: var(--muted); border-radius: 10px; font-size: 13px; }
-.device-columns span:first-child { @apply pl-6; }
-.device-columns span:last-child { text-align: center; }
-.device-entry + .device-entry { border-top: 1px solid var(--separator); }
-.device-summary { @apply content-center items-start text-sm; cursor: pointer; min-height: 80px; border-radius: 10px; transition: background-color .15s; }
-@media (hover: hover) {
-  .device-summary:hover { background: color-mix(in srgb, var(--default) 50%, transparent); }
+.device-columns { @apply items-center bg-background py-1 text-xs text-muted; }
+.device-sort { @apply gap-1 px-2 text-xs; }
+.device-sort svg { @apply m-0 size-4; }
+.device-filters .device-sort { display: none; }
+.device-summary { @apply relative h-auto min-h-14 content-center text-sm font-normal; }
+.device-summary ~ .device-summary::before {
+  @apply absolute inset-x-0 top-0 h-px bg-separator;
+  content: "";
 }
-.device-summary small { @apply mt-1 block text-xs text-muted; }
-/* 展开箭头对齐设备名首行, 按钮保留完整的触控高度. */
-.device-identity, .device-link span { @apply flex gap-2; }
-.device-identity { @apply -my-2.5 max-w-full cursor-pointer items-start py-2.5 text-left; }
-.device-identity strong { display: block; font-weight: 600; }
-.device-identity .chevron { width: 16px; height: 1lh; flex-shrink: 0; color: var(--muted); transition: transform .16s; }
-.device-identity[aria-expanded="true"] .chevron { transform: rotate(90deg); color: var(--accent); }
-.device-link span { align-items: center; white-space: nowrap; }
-.device-link svg { @apply size-4 shrink-0 text-accent; }
-.device-link.text-muted svg { color: currentColor; }
-.device-actions { justify-self: center; }
-.device-actions .button { @apply size-10 text-accent; }
-.device-actions .more { @apply size-5; }
+.device-heading, .device-link { @apply flex min-w-0 items-center gap-2; }
+.device-identity { @apply min-w-0; }
+.device-identity strong { @apply block truncate text-left font-semibold; }
+.device-link svg { @apply m-0 size-4 text-accent; }
+.device-summary .chevron { @apply col-start-5 row-start-1 m-0 w-4 self-start text-muted; height: 1lh; }
+.device-address { @apply truncate tabular-nums; }
+.device-traffic { @apply justify-self-end text-right tabular-nums; }
+.device-traffic span { display: none; }
+.device-seen { @apply col-start-1 row-start-2 text-xs text-muted; }
 .device-empty { display: grid; justify-items: center; color: var(--muted); gap: 12px; padding-block: 52px; }
 .device-empty svg { width: 34px; height: 34px; }
-.device-details {
-  padding: 20px;
-  background: var(--background);
-  border-radius: 14px;
-  margin-bottom: 16px;
-  overflow-wrap: anywhere;
-  container-type: inline-size;
-}
-.device-facts { display: flex; flex-wrap: wrap; gap: 10px 24px; border-bottom: 1px solid var(--separator); padding-bottom: 16px; margin-bottom: 16px; }
-.device-facts div { display: flex; gap: 8px; font-size: 13px; }
-.device-facts dt { color: var(--muted); flex-shrink: 0; }
-@container (max-width: 420px) {
-  .device-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .device-facts div { flex-direction: column; gap: 2px; }
-  .device-addresses { grid-column: 1 / -1; }
-}
-@container (max-width: 550px) {
-  .device-filters { gap: 8px; grid-template-columns: minmax(0, 1fr); }
-  .device-search { width: 100%; }
+.device-dialog { @apply max-w-4xl; }
+.device-details { @apply wrap-anywhere tabular-nums; container-type: inline-size; }
+.device-facts { @apply grid grid-cols-3 gap-x-6 gap-y-3; }
+.device-facts dt { @apply mb-0.5 text-xs text-muted; }
+.device-actions { @apply my-4 flex flex-wrap gap-2 border-b border-separator pb-4; }
+@container (max-width: 540px) {
+  .device-facts { @apply grid-cols-2 gap-x-3; }
+  .device-actions { @apply grid grid-cols-2; }
+  .device-actions .button { @apply w-full px-2; }
 }
 @media (max-width: 980px), (pointer: coarse) {
   .device-networks .button { min-height: 40px; }
 }
-@container (max-width: 640px) {
+@container (max-width: 740px) {
+  /* 表头收起时将排序放在搜索框旁, 为网络分类留出整行空间. */
+  .device-filters { gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }
+  .device-networks { @apply col-span-full; }
+  .device-search { width: 100%; }
+  .device-filters .device-sort { @apply inline-flex min-h-10; }
   .device-columns { display: none; }
-  /* 上次地址可使用菜单按钮左侧的完整空间. */
-  .device-line.device-summary { grid-template-columns: minmax(0, 1fr) auto 40px; gap: 8px; padding: 14px 0; }
-  .device-link { grid-area: 1 / 2 / 2 / -1; text-align: right; justify-self: end; max-width: 120px; }
-  .device-link span { justify-content: flex-end; }
-  .device-address { @apply col-span-2 self-center pl-6; }
-  .device-details { padding: 14px; }
+  /* 手机端第二行并排展示地址与流量, 离线设备另起一行显示最后在线时间. */
+  .device-line.device-summary { @apply grid-cols-[minmax(0,1fr)_auto_1rem] gap-x-2 px-0; }
+  .device-summary .chevron { @apply col-start-3; }
+  .device-link { @apply justify-self-end text-muted; }
+  .device-address, .device-traffic { @apply row-start-2 text-xs text-muted; }
+  .device-traffic { @apply col-start-2; }
+  .device-traffic span { display: inline; }
+  .device-seen { @apply col-span-2 row-start-3; }
 }
 @media (max-width: 640px) {
   .device-list { padding: 16px 16px 4px; gap: 12px; }
 }
 @media (max-width: 480px) {
   .device-list { padding-inline: 12px; }
-  .device-filters .button { padding-inline: 8px; gap: 6px; font-size: 13px; }
   .offline-devices { padding-inline: 12px; }
+}
+/* 缩小分类间距, 保留 40px 触控高度和长 WiFi 名称的换行空间. */
+@container (max-width: 480px) {
+  .device-networks, .device-network-name { @apply gap-1; }
+  .device-networks .button { @apply gap-1 px-2; font-size: 13px; }
+  .device-network-name svg { @apply w-3.5; }
+}
+@container (max-width: 300px) {
+  .device-networks .button { @apply px-1.5 text-xs; }
 }

@@ -118,14 +118,14 @@ func TestPlatformDependencyFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Version, c.Enabled = recommended, true
-	prepare := func(tmp string) error {
+	prepare := func(tmp string, _ *Config) (bool, error) {
 		if err := atomicWrite(tmp, []byte("partial"), true); err != nil {
 			t.Fatal(err)
 		}
-		return errPackages
+		return false, errPackages
 	}
 	for range 2 {
-		err = m.commit(t.Context(), before, c, prepare, func(string) {})
+		err = m.commit(t.Context(), before, c, prepare, func(Progress) {})
 		if !errors.Is(err, errPackages) || m.Pending() {
 			t.Fatalf("unexpected failure or residue: %v", err)
 		}

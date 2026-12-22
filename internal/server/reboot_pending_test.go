@@ -16,7 +16,8 @@ func TestRebootPendingAcrossSessions(t *testing.T) {
 			return nil
 		},
 	}
-	h := newHandler(t, r)
+	h := newHandler(t, r).(*api)
+	h.runtime.Tasks = &fakeTasks{}
 	t.Cleanup(h.WaitForSetup)
 	login := func(h http.Handler) *http.Cookie {
 		return request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
@@ -29,8 +30,8 @@ func TestRebootPendingAcrossSessions(t *testing.T) {
 	if got := request(h, "GET", "", second, ""); got.Code != 200 {
 		t.Fatalf("status: HTTP %d", got.Code)
 	}
-	if got := planRequest(h, second, "GET", "", nil); got.Code != 200 {
-		t.Fatalf("reboot plan: HTTP %d", got.Code)
+	if got := settingRequest(h, second, tasksPath, "GET", "", nil); got.Code != 200 {
+		t.Fatalf("tasks: HTTP %d", got.Code)
 	}
 	if got := putHostname(h, second, newName, nil); got.Code != 503 || got.Header().Get("X-Capybara-Reboot-Pending") != "1" || r.writes != 0 {
 		t.Fatalf("update: HTTP %d, writes=%d", got.Code, r.writes)

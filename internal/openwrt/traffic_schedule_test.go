@@ -4,41 +4,60 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"capybara/internal/store"
 )
 
 func TestTrafficManaged(t *testing.T) {
-	c := &Client{stat: nlbwStat(fstest.MapFS{})}
-	if issue, err := c.TrafficSchedule(t.Context(), "", true, ""); issue != (ArchiveSchedule{}) || err != nil {
-		t.Fatal("optional package", issue, err)
+	c := New()
+	for _, path := range []string{"", filepath.Join(t.TempDir(), "missing.db")} {
+		if issue, err := c.TrafficSchedule(t.Context(), path, true, ""); issue.Reason != "config" || err != nil {
+			t.Fatal("missing database", issue, err)
+		}
 	}
 	for _, tc := range []struct {
 		config  string
 		managed bool
 		reason  string
 	}{
-		{`{"dir":"/etc/nlbwmon-data","interval":"2020-01-01/1","generations":"0"}`, true, "config"},
-		{`{"dir":"/etc/nlbwmon-daily","interval":"2020-01-01/1","generations":"0"}`, true, "config"},
+		{"", false, ""},
+		{`{"dir":"/etc/nlbwmon-data","interval":"2020-01-01/1","generations":"0"}`, true, ""},
+		{`{"dir":"/etc/nlbwmon-daily","interval":"2020-01-01/1","generations":"0"}`, true, ""},
 		{`{"dir":"/etc/nlbwmon-data","interval":"2020-01-01/1","generations":"10"}`, false, "config"},
 		{`{"dir":"/etc/nlbwmon-data","interval":"1","generations":"0"}`, false, ""},
 		{`{"dir":"/mnt/custom","interval":"2020-01-01/1","generations":"0"}`, false, ""},
 		{"invalid", false, "unavailable"},
 	} {
-		c := nlbwClient(t, tc.config, "/usr/bin/ucode", "-e", trafficScheduleCode)
-		source, _ := c.trafficSource(t.Context())
-		if (source.Dir != "" && source.Generations == "0") != tc.managed {
-			t.Fatal(tc.config, source)
+		s := newTestCron(t)
+		nlbw := nlbwClient(t, tc.config, "/usr/bin/ucode", "-e", trafficScheduleCode)
+		stat, run := s.client.stat, s.client.run
+		s.client.stat = func(path string) (os.FileInfo, error) {
+			if path == nlbwPath {
+				if tc.config == "" {
+					return nil, os.ErrNotExist
+				}
+				return nlbw.stat(path)
+			}
+			return stat(path)
 		}
-		// 缺少持久化目标时只有受管目录报告错误. 自定义目录沿用管理员的归档策略.
-		issue, err := c.TrafficSchedule(t.Context(), filepath.Join(t.TempDir(), "absent.db"), true, "")
+		s.client.run = func(cmd *exec.Cmd) error {
+			if cmd.Path == "/usr/bin/ucode" {
+				return nlbw.run(cmd)
+			}
+			return run(cmd)
+		}
+		issue, err := s.scheduleTraffic(t.Context(), store.DefaultPath, true, "")
 		if issue.Reason != tc.reason || (err != nil) != (tc.reason == "unavailable") || ValidRevision(issue.Revision) != (tc.reason != "") {
 			t.Fatal(tc.config, issue, err)
+		}
+		file, err := readCronFile(s.path)
+		if err != nil || !sampleCommand.present(file.body) || archiveCommand.present(file.body) != tc.managed {
+			t.Fatal(tc.config, file, err)
 		}
 	}
 }
@@ -46,7 +65,7 @@ func TestTrafficManaged(t *testing.T) {
 func TestTrafficScheduleCheckAndRepair(t *testing.T) {
 	s := newTestCron(t)
 	ctx := t.Context()
-	target := archiveTarget{Path: store.DefaultPath}
+	target := archiveTarget{Path: store.DefaultPath, Dir: testDirectory}
 	check := func(reason string) ArchiveSchedule {
 		t.Helper()
 		before := len(s.changes)
@@ -60,7 +79,7 @@ func TestTrafficScheduleCheckAndRepair(t *testing.T) {
 	if _, err := os.Stat(s.path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("read changed crontab", err)
 	}
-	if err := os.WriteFile(s.path, []byte(trafficCronPrefix+store.DefaultPath+trafficCronSuffix+"\n"), 0600); err != nil {
+	if err := os.WriteFile(s.path, []byte(managedTrafficJobs(store.DefaultPath)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	stopped := check("stopped")
@@ -99,7 +118,7 @@ func TestTrafficScheduleRetry(t *testing.T) {
 		}
 	}
 	const other = "0 11 * * * /usr/bin/other\n"
-	for _, line := range []string{"# " + trafficCronPrefix + target.Path + trafficCronSuffix, trafficCronPrefix + "/etc/other.db" + trafficCronSuffix} {
+	for _, line := range []string{"# " + archiveCommand.line(target.Path), archiveCommand.line("/etc/other.db")} {
 		body := other + line + "\n"
 		if err := os.WriteFile(s.path, []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -121,14 +140,14 @@ func TestTrafficScheduleRetry(t *testing.T) {
 	if issue, err := s.ensureTraffic(ctx, target, true, failed.Revision); err != nil || issue.Reason != "" {
 		t.Fatal("retry", issue, err)
 	}
-	if got, err := os.ReadFile(s.path); err != nil || string(got) != other+trafficCronPrefix+target.Path+trafficCronSuffix+"\n" {
+	if got, err := os.ReadFile(s.path); err != nil || string(got) != other+managedTrafficJobs(target.Path) {
 		t.Fatal("lost unrelated task", err)
 	}
 }
 
 func TestTrafficScheduleConcurrentUnrelatedEdit(t *testing.T) {
 	s := newTestCron(t)
-	target := archiveTarget{Path: store.DefaultPath}
+	target := archiveTarget{Path: store.DefaultPath, Dir: testDirectory}
 	const other = "0 11 * * * /usr/bin/other\n"
 	// 读取原任务表之后, 在检查 cron 状态时模拟管理员提交了其他任务.
 	stat := s.client.stat
@@ -146,7 +165,7 @@ func TestTrafficScheduleConcurrentUnrelatedEdit(t *testing.T) {
 	if issue, err := s.ensureTraffic(t.Context(), target, true, failed.Revision); err != nil || issue.Reason != "" {
 		t.Fatal("retry", issue, err)
 	}
-	if got, err := os.ReadFile(s.path); err != nil || string(got) != other+trafficCronPrefix+target.Path+trafficCronSuffix+"\n" {
+	if got, err := os.ReadFile(s.path); err != nil || string(got) != other+managedTrafficJobs(target.Path) {
 		t.Fatal("concurrent edit lost", err)
 	}
 }
@@ -155,7 +174,7 @@ func TestTrafficScheduleTimeout(t *testing.T) {
 	s := newTestCron(t)
 	ctx, cancel := context.WithTimeout(t.Context(), -time.Second)
 	defer cancel()
-	target := archiveTarget{Path: store.DefaultPath}
+	target := archiveTarget{Path: store.DefaultPath, Dir: testDirectory}
 	issue, err := s.ensureTraffic(ctx, target, true, "")
 	if issue.Reason != "timeout" || !ValidRevision(issue.Revision) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(issue, err)
@@ -169,7 +188,7 @@ func TestTrafficScheduleRollbackFailure(t *testing.T) {
 	s := newTestCron(t)
 	s.running, s.enabled = true, true
 	s.fail = func(action string) bool { return action == "reload" }
-	target := archiveTarget{Path: store.DefaultPath}
+	target := archiveTarget{Path: store.DefaultPath, Dir: testDirectory}
 	issue, err := s.ensureTraffic(t.Context(), target, true, "")
 	if err != ErrCronRollback || issue.Reason != "rollback" || !ValidRevision(issue.Revision) {
 		t.Fatal("rollback", issue, err)

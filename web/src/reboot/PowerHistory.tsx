@@ -1,11 +1,11 @@
-import { Button, Card, Chip, Spinner } from "@heroui/react";
+import { Button, Chip, Modal, Spinner } from "@heroui/react";
 import { loadPowerHistory, runningSeconds, type PowerCycle } from "../api/power";
+import { Icon } from "../components/Icon";
 import { clockDuration } from "../format";
-import { useRouterClock } from "../hooks/useRouterClock";
 import { useSetting } from "../hooks/useSetting";
 
 interface Props {
-  routerTime?: string;
+  now?: number;
   onChange: (session: null) => void;
 }
 
@@ -14,15 +14,9 @@ function Timestamp({ value }: { value: string }) {
   return <time dateTime={value}>{value.slice(0, 10)} {value.slice(11, 19)}</time>;
 }
 
-function LiveDuration({ cycle, routerTime }: { cycle: PowerCycle; routerTime: string }) {
-  const { now } = useRouterClock(routerTime);
-  const seconds = runningSeconds(cycle, now);
-  return seconds === null ? "-" : clockDuration(seconds);
-}
-
-function CycleRow({ cycle, routerTime }: { cycle: PowerCycle; routerTime?: string }) {
-  // 计划读取失败时保留独立的历史记录. 当前运行时长只用路由器报告的时间计算.
-  const seconds = cycle.stopped ? runningSeconds(cycle, 0) : null;
+function CycleRow({ cycle, now }: { cycle: PowerCycle; now?: number }) {
+  // 时区读取失败时仍展示历史记录. 当前运行时长只用路由器报告的时间计算.
+  const seconds = cycle.current && now === undefined ? null : runningSeconds(cycle, now ?? 0);
   return (
     <tr>
       <td data-label="开机时间">
@@ -35,34 +29,49 @@ function CycleRow({ cycle, routerTime }: { cycle: PowerCycle; routerTime?: strin
         {cycle.stopped ? <Timestamp value={cycle.stopped} />
           : <span className="text-muted">{cycle.current ? "-" : "未记录"}</span>}
       </td>
-      <td data-label="运行时长">
-        {cycle.current && routerTime ? <LiveDuration cycle={cycle} routerTime={routerTime} />
-          : seconds === null ? "-" : clockDuration(seconds)}
-      </td>
+      <td data-label="运行时长">{seconds === null ? "-" : clockDuration(seconds)}</td>
     </tr>
   );
 }
 
-export function PowerHistory({ routerTime, onChange }: Props) {
+// 在弹窗内挂载, 每次打开时读取最新记录, 关闭时取消在途请求.
+function HistoryTable({ now, onChange }: Props) {
   const { saved, error, retry } = useSetting(loadPowerHistory, onChange);
+  if (error) return (
+    <div className="flex flex-wrap items-center gap-3">
+      <span role="alert" className="text-danger wrap-anywhere">{error}</span>
+      <Button variant="secondary" onPress={retry}>重新加载</Button>
+    </div>
+  );
+  if (!saved) return <Spinner className="mx-auto my-4" aria-label="正在加载开关机记录" />;
+  if (!saved.length) return <p className="text-muted">暂无开关机记录</p>;
   return (
-    <Card className="power-history">
-      <Card.Header><Card.Title>最近开关机记录</Card.Title></Card.Header>
-      {error ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-danger">{error}</span>
-          <Button variant="secondary" onPress={retry}>重新加载</Button>
-        </div>
-      ) : !saved ? <Spinner className="mx-auto my-4" /> : saved.length === 0 ? (
-        <p className="text-muted">暂无开关机记录</p>
-      ) : (
-        <table>
-          <thead><tr><th>开机时间</th><th>关机时间</th><th>运行时长</th></tr></thead>
-          <tbody>
-            {saved.map((cycle, i) => <CycleRow key={i} cycle={cycle} routerTime={routerTime} />)}
-          </tbody>
-        </table>
-      )}
-    </Card>
+    <table>
+      <thead><tr><th>开机时间</th><th>关机时间</th><th>运行时长</th></tr></thead>
+      <tbody>
+        {saved.map((cycle, i) => <CycleRow key={i} cycle={cycle} now={now} />)}
+      </tbody>
+    </table>
+  );
+}
+
+export function PowerHistory(props: Props) {
+  return (
+    <Modal>
+      <Button variant="secondary" size="sm"><Icon name="logs" />开关机记录</Button>
+      <Modal.Backdrop>
+        <Modal.Container placement="center" size="lg" scroll="inside">
+          <Modal.Dialog className="power-history">
+            <Modal.Header className="flex-row items-center justify-between">
+              <Modal.Heading>开关机记录</Modal.Heading>
+              <Button isIconOnly slot="close" variant="ghost" aria-label="关闭"><Icon name="close" /></Button>
+            </Modal.Header>
+            <Modal.Body className="text-foreground">
+              <HistoryTable {...props} />
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
   );
 }

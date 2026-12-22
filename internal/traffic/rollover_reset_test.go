@@ -60,8 +60,8 @@ func TestReportRolloverKeepsReset(t *testing.T) {
 	boot := &History{Resets: openArchive(t, path)}
 	defer boot.Stop()
 	r, err = sampled(t, boot, s, macA)
-	if err != nil || r.States[lifetime] != ready || r.Totals[lifetime].Download != 12*mb {
-		t.Fatalf("lifetime after restart: %+v, %v", r, err)
+	if err != nil || r.States[ninetyDays] != ready || r.Totals[ninetyDays].Download != 12*mb {
+		t.Fatalf("ninetyDays after restart: %+v, %v", r, err)
 	}
 }
 

@@ -36,9 +36,9 @@ func TestPlatformLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	const target = "g0123456789abcdef"
-	conf := Config{Enabled: true, Version: recommended, Secret: "secret", Devices: []Device{
+	conf := Config{Relay: strings.Repeat("1", 64), Enabled: true, Version: recommended, Secret: "secret", Devices: []Device{
 		{MAC: "02:00:00:00:00:01", Mode: "smart", Target: target},
-	}, Groups: []Group{{ID: target, Name: "group", Strategy: "fallback"}}}
+	}, Groups: []Group{{ID: target, Name: "group", Strategy: "fallback"}}, Rules: Rules{UpdateTarget: target}}
 	cfg, err := json.Marshal(conf)
 	if err != nil {
 		t.Fatal(err)
@@ -61,11 +61,12 @@ config forwarding 'lan_wan'
     option src 'lan'
     option dest 'wan'
 `))
+	write("dhcp", []byte("config dnsmasq\n option domain 'test.lan'\n"))
 	write("leases", []byte("0 02:00:00:00:00:01 192.168.1.101 dev *\n"))
 	data := string(platformAssets()[0].content)
 	edit := strings.NewReplacer(
 		Root, dir, runDir, dir+"/run", "/sbin/ip", ip,
-		"/tmp/dhcp.leases", dir+"/leases", "/etc/config/firewall", dir+"/firewall",
+		"/tmp/dhcp.leases", dir+"/leases", "/etc/config/firewall", dir+"/firewall", "/etc/config/dhcp", dir+"/dhcp", "/etc/hosts", dir+"/hosts",
 		"uci.cursor()", `uci.cursor("`+dir+`","`+dir+`/changes")`,
 		`require("ubus").connect(null, 2)`, `{call:function() {return {interface:[
      {interface:"lan",device:"br-lan",proto:"static",up:true},
@@ -77,6 +78,10 @@ config forwarding 'lan_wan'
 	write("network.uc", []byte(edit.Replace(data)))
 	write("register.uc", []byte(edit.Replace(script("register.uc"))))
 	platformNetTest(t, dir, `
+check_rule_proxy() {
+    ucode -e 'let rules = json(require("fs").readfile("run/config.json"))["rule-providers"];
+    for (let name in ["domain-cn", "ip-cn"]) if (rules[name].proxy != "rule-update") exit(1);'
+}
 ip link set lo up
 nft add table inet fw4
 nft add chain inet fw4 input
@@ -84,6 +89,10 @@ ucode - probe <register.uc
 ucode - on <register.uc
 ucode - check <register.uc
 ucode network.uc start
+check_rule_proxy
+grep -q 'test.lan' run/dns.json
+grep -q '192.168.1.101' run/dns.json
+nft list chain inet capybara_proxy select_device | grep -q 'fib daddr type local'
 grep -q '192.168.1.101' run/config.json
 ./mihomo -d "$PWD/data" -f "$PWD/run/config.json" &
 pid=$!
@@ -92,11 +101,19 @@ sleep 1
 echo "0 02:00:00:00:00:01 192.168.1.108 dev *" >leases
 ucode network.uc watch
 grep -q '192.168.1.108' run/config.json
+grep -q '192.168.1.108' run/dns.json
+if grep -q '192.168.1.101' run/dns.json; then exit 3; fi
+echo '192.168.1.9 nas.example.org' >hosts
+ucode network.uc watch
+grep -q nas.example.org run/dns.json
 nft flush chain inet fw4 input
 ucode network.uc event
 nft list chain inet fw4 input | grep -q cb-proxy-input-v1
 ucode network.uc reload
+check_rule_proxy
 ucode network.uc stop
+test ! -e run/dns.json
+test ! -e run/relay
 ucode network.uc stop
 ucode - off <register.uc
 ucode - off <register.uc

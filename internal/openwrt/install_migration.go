@@ -39,7 +39,10 @@ func (i serviceInstaller) migrate(ctx context.Context, source *os.File, script s
 	data := filepath.Join(i.root, layout.DataLink)
 	if program.linked() && init.linked() && layout.TrustedLink(data, filepath.Join(i.root, layout.Data)) {
 		// 最后一次交换可能已生效但目录同步失败, 重试时补齐两侧的持久化.
-		return migrationError(errors.Join(syncConfigDir(filepath.Dir(init.entry)), syncConfigDir(filepath.Dir(init.path))))
+		return migrationError(errors.Join(
+			installCheck("migration_directory", filepath.Dir(layout.Init), syncConfigDir(filepath.Dir(init.entry))),
+			installCheck("migration_directory", filepath.Dir(layout.Script), syncConfigDir(filepath.Dir(init.path))),
+		))
 	}
 	unlock, err := i.lock()
 	if err != nil {
@@ -66,17 +69,23 @@ func (i serviceInstaller) migrate(ctx context.Context, source *os.File, script s
 	}
 	// 重试时文件可能已被另一个版本替换. 只移动仍指向本进程映像的既有入口.
 	current, err := os.Stat(program.entry)
-	if err != nil || !os.SameFile(current, info) {
-		return fmt.Errorf("%w: %s", ErrMigrationConflict, program.entry)
+	if err != nil {
+		return migrationError(program.entryError(err))
+	}
+	if !os.SameFile(current, info) {
+		return program.entryError(fmt.Errorf("%w: %s", ErrMigrationConflict, program.entry))
 	}
 	if init.legacy == nil && (init.installed == nil || !init.linked()) {
-		return fmt.Errorf("%w: %s", ErrMigrationConflict, init.entry)
+		return init.entryError(fmt.Errorf("%w: %s", ErrMigrationConflict, init.entry))
 	}
 	if _, err := os.Stat(data); err != nil {
-		return migrationError(err)
+		return migrationError(installCheck("migration_data", layout.DataLink, err))
 	}
 	if _, err := os.Lstat(init.pendingEntry()); !os.IsNotExist(err) {
-		return fmt.Errorf("%w: %s", ErrMigrationConflict, init.pendingEntry())
+		if err == nil {
+			err = fmt.Errorf("请核对卸载记录 %s", init.pendingEntry())
+		}
+		return migrationError(installCheck("migration_uninstall", "/etc/init.d/.capybara-uninstall.pending", err))
 	}
 	if err := ctx.Err(); err != nil {
 		return err

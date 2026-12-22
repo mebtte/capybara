@@ -26,10 +26,10 @@
 .resource-value .status-trend { flex: 1; }
 .traffic-card { container-type: inline-size; }
 .traffic-card .status-trend { @apply my-1 h-16; }
-.status-card [data-series="cpu"], .status-card [data-series="upload"] {
+.status-trend [data-series="cpu"], .status-trend [data-series="upload"] {
   color: color-mix(in oklab, var(--warning) 46%, var(--danger));
 }
-.status-card [data-series="memory"], .status-card [data-series="download"] { color: var(--success); }
+.status-trend [data-series="memory"], .status-trend [data-series="download"] { color: var(--success); }
 
 .network-metrics { @apply grid grid-cols-2 gap-x-4; }
 .network-metrics > div { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
@@ -40,6 +40,18 @@
 .wan-rates dd { @apply text-base; }
 .wan-rates dt[data-series="download"] { color: var(--success-soft-foreground); }
 .wan-rates dt[data-series="upload"] { color: color-mix(in oklab, var(--warning) 24%, var(--danger)); }
+
+.wan-traffic { @apply col-span-full tabular-nums; container-type: inline-size; }
+.wan-traffic .traffic-caption .chip { @apply ml-0; }
+.wan-counter { @apply flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-separator pt-3 text-xs text-muted; }
+.wan-counter span { @apply flex items-center gap-1 whitespace-nowrap; }
+.wan-counter strong { @apply font-medium text-foreground; }
+.wan-counter .arrow { @apply size-4 rotate-90 text-accent; }
+.wan-counter span:last-child .arrow { @apply -rotate-90; color: color-mix(in oklab, var(--warning) 24%, var(--danger)); }
+@container (max-width: 440px) {
+  .wan-counter { @apply justify-between gap-x-1; }
+  .wan-counter span:first-child { @apply w-full; }
+}
 
 /* 两列同步换行, 避免速率跨单位变化时图表上下跳动. */
 @container (max-width: 26rem) {

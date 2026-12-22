@@ -1,11 +1,11 @@
+@import "./trafficDaily.css";
+
 .traffic { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; }
 .traffic-section + .traffic-section { border-left: 1px solid var(--separator); padding-left: 24px; }
 .traffic-totals:first-child { grid-column: 1 / -1; }
 .traffic-heading { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .traffic-section h3 { font-weight: 600; font-size: 15px; line-height: 32px; }
-.traffic-range .button { padding-inline: 11px; font-size: 13px; }
-.traffic-range .button--secondary { background-color: var(--surface); }
-.traffic-range .button--secondary:hover { background-color: var(--default-hover); }
+.traffic-range .button { padding-inline: 10px; font-size: 13px; }
 .traffic-values { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
 .traffic-values div { flex: 1; }
 .traffic-values dt { font-size: 13px; color: var(--muted); display: flex; gap: 4px; align-items: center; }
@@ -23,14 +23,19 @@
   .traffic-values { margin-top: 10px; }
   .traffic-values dd { font-size: 16px; }
 }
-@container (max-width: 345px) {
+@container (max-width: 440px) {
   .traffic-totals { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
   .traffic-heading, .traffic-footer { display: contents; }
   .traffic-reset.button { grid-area: 1 / 2; font-size: 13px; }
   .traffic-caption { grid-column: 1 / -1; min-height: 22px; margin-top: 10px; }
-  .traffic-range { width: 100%; grid-column: 1 / -1; margin-top: 10px; }
-  .traffic-range .button { padding-inline: 0; flex: 1 0 auto; font-size: 12px; min-width: 0; }
-  .traffic-values { display: grid; grid-column: 1 / -1; gap: 8px; }
+  /* 五档分成两行, 较长的两个范围独占第二行. 旧版四档均分两行. */
+  .traffic-range { @apply col-span-full mt-2.5 w-full flex-wrap gap-1.5; }
+  .traffic-range .button { @apply rounded-full px-1; flex: 1 0 28%; }
+  .traffic-range:has(> :last-child:nth-child(4)) .button { flex-basis: 40%; }
+  .traffic-values { grid-column: 1 / -1; }
+}
+@container (max-width: 345px) {
+  .traffic-values { display: grid; gap: 8px; }
   .traffic-values div { display: flex; justify-content: space-between; align-items: center; }
   .traffic-values dd { margin: 0; font-size: 15px; }
 }

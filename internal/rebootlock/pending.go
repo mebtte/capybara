@@ -63,6 +63,12 @@ func Request(path string, reboot func() error) error {
 		return err
 	}
 	defer lock.Close()
+	return RequestLocked(lock, reboot)
+}
+
+// RequestLocked 用于持有 Reboot 独占锁且已核对任务版本的调用方.
+// 保护期从真正提交重启请求时开始计算.
+func RequestLocked(lock *os.File, reboot func() error) error {
 	now, err := uptime()
 	if err != nil {
 		return err

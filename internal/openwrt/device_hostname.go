@@ -88,7 +88,7 @@ func (c *Client) DeviceHostname(ctx context.Context, mac string) (DeviceHostname
 	}
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
-	unlock, err := lockDeviceDHCP(ctx)
+	unlock, err := c.lockDeviceDHCP(ctx)
 	if err != nil {
 		return DeviceHostnameState{}, err
 	}
@@ -107,7 +107,7 @@ func (c *Client) SetDeviceHostname(ctx context.Context, mac, revision, hostname 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
-	unlock, err := lockDeviceDHCP(ctx)
+	unlock, err := c.lockDeviceDHCP(ctx)
 	if err != nil {
 		return DeviceHostnameState{}, err
 	}

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
-import { deviceAction } from "./deviceActions.ts";
+import { deviceAction, deviceDetails } from "./deviceActions.ts";
 import { openRouter } from "./router.ts";
 
 let browser: Browser;
@@ -43,7 +43,7 @@ async function open(t: TestContext, width: number, blocked: Map<string, string>,
   await page.evaluate(() => { location.hash = "devices"; });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog", { name: /^(拉黑设备|黑名单)$/ });
-  for (const name of ["黑名单", "更多"]) {
+  for (const name of ["黑名单", device.hostname]) {
     const box = (await button(name).boundingBox())!;
     assert.ok(box.width >= 40 && box.height >= 40);
   }
@@ -90,23 +90,21 @@ test("桌面和手机拉黑同一设备, 名单保留离线设备, 取消时核�
   await phone.dialog.getByText("暂无拉黑设备").waitFor();
   await phone.button("关闭").tap();
   await phone.page.locator(".device-summary").getByText(device.hostname).waitFor();
-  await phone.button("更多").tap();
-  await phone.page.getByRole("menuitem", { name: "拉黑", exact: true }).waitFor();
+  await phone.button(device.hostname).tap();
+  await deviceDetails(phone.page).getByRole("button", { name: "拉黑", exact: true }).waitFor();
   assert.deepEqual(writes, [block, { ...block, note: "" }, unblock, unblock,
     { ...unblock, mac: other, expectedNote: "x".repeat(64) }]);
   assert.equal(blocked.size, 0);
 });
 
-test("仍在线的拉黑设备在名称下展示状态, 通过更多菜单查看黑名单", async t => {
+test("仍在线的拉黑设备展示状态, 点击状态进入详情查看黑名单", async t => {
   const writes: unknown[] = [];
   const { page, button } = await open(t, 320, new Map([[mac, block.note]]), writes, true);
   const status = page.locator(".device-heading").getByText("已拉黑", { exact: true });
-  await status.waitFor();
-  assert.ok(await status.evaluate(node => !node.closest("button, [role=button]")));
-  await button("更多").tap();
-  const viewList = page.getByRole("menuitem").last();
-  assert.equal(await viewList.innerText(), "查看黑名单");
-  await viewList.tap();
+  await status.tap();
+  await deviceDetails(page).getByRole("button", { name: "查看黑名单" }).waitFor();
+  assert.equal(await button("拉黑").count(), 0);
+  await button("查看黑名单").tap();
   const list = page.getByRole("dialog", { name: "黑名单", exact: true });
   await list.getByText(mac.toUpperCase()).waitFor();
   await list.getByText(block.note).waitFor();

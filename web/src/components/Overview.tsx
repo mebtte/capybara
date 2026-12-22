@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Spinner } from "@heroui/react";
 import { useDeviceList } from "../devices/useDeviceList";
 import { DevicesPage, DeviceActions } from "../devices/DevicesPage";
@@ -9,7 +9,6 @@ import { useLogs } from "../logs/useLogs";
 import { SystemPage } from "../system/SystemPage";
 import { SettingsPage } from "../settings/SettingsPage";
 import { RebootNow } from "../reboot/RebootNow";
-import { RebootPage } from "../reboot/RebootPage";
 import { SpeedPage } from "../speed/SpeedPage";
 import { StatusActions } from "../status/StatusActions";
 import { StatusPage } from "../status/StatusPage";
@@ -20,6 +19,8 @@ import { PageHeader } from "./PageHeader";
 import { Sidebar } from "./Sidebar";
 
 const ProxyPage = lazy(() => import("../proxy/ProxyPage").then(m => ({ default: m.ProxyPage })));
+const TasksPage = lazy(() => import("../tasks/TasksPage"));
+const DohCard = lazy(() => import("../doh/DohCard"));
 
 interface Props {
   session: Session;
@@ -28,6 +29,7 @@ interface Props {
 
 export default function Overview({ session, onChange }: Props) {
   const navigation = useNavigation();
+  const [taskActions, setTaskActions] = useState<HTMLDivElement | null>(null);
   const showingStatus = navigation.page === "status";
   const status = useStatus(session.system, onChange, showingStatus);
   const logs = useLogs(navigation.page === "logs", onChange);
@@ -41,13 +43,19 @@ export default function Overview({ session, onChange }: Props) {
           {showingStatus && <StatusActions status={status} />}
           {navigation.page === "devices" && <DeviceActions list={devices} />}
           {navigation.page === "logs" && <LogActions logs={logs} />}
-          {navigation.page === "reboot-plan" && <RebootNow onChange={onChange} />}
+          {navigation.page === "tasks" && <div ref={setTaskActions} />}
+          {navigation.page === "system" && <RebootNow onChange={onChange} />}
         </PageHeader>
         <div className="page-width page-content">
           {status.error && <p role="alert" className="page-error">{status.error}</p>}
-          {showingStatus && <StatusPage system={session.system} history={status.history} />}
+          {showingStatus && <StatusPage session={session} history={status.history} refresh={status.refresh} onChange={onChange} />}
           {navigation.page === "devices" && <DevicesPage list={devices} onChange={onChange} />}
           {navigation.page === "wifi" && <WiFiPage onChange={onChange} />}
+          {navigation.page === "tasks" && (
+            <Suspense fallback={<Spinner className="mx-auto my-10" />}>
+              <TasksPage actions={taskActions} onChange={onChange} />
+            </Suspense>
+          )}
           {isProxyPage(navigation.page) && (
             <Suspense fallback={<Spinner className="mx-auto my-10" />}>
               <ProxyPage page={navigation.page} key={navigation.page} onChange={onChange} />
@@ -59,8 +67,14 @@ export default function Overview({ session, onChange }: Props) {
             <SystemPage session={session} onRename={status.rename} onChange={onChange} />
           )}
           {navigation.page === "settings" && <SettingsPage runtimeUser={session.runtimeUser} onChange={onChange} />}
-          {navigation.page === "reboot-plan" && <RebootPage onChange={onChange} />}
-          {navigation.page === "hosts" && <HostsPage onChange={onChange} />}
+          {navigation.page === "hosts" && (
+            <div className="flex flex-col gap-4">
+              <Suspense fallback={<Spinner className="mx-auto my-10" />}>
+                <DohCard onChange={onChange} />
+              </Suspense>
+              <HostsPage onChange={onChange} />
+            </div>
+          )}
         </div>
       </main>
     </div>

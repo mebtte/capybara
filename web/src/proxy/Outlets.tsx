@@ -1,4 +1,4 @@
-import { Button, Card, Chip } from "@heroui/react";
+import { Button, Card, Chip, Label, ListBox, Select } from "@heroui/react";
 import type { ReactNode } from "react";
 import { loadDevices } from "../api/devices";
 import { Icon } from "../components/Icon";
@@ -6,6 +6,38 @@ import { DeviceLabel } from "../devices/DeviceLabel";
 import { useSetting } from "../hooks/useSetting";
 import { Editor, type DialogProps } from "./Editor";
 import type { Outlet } from "./model";
+
+export function outletName(outlet: Outlet) {
+  return ("members" in outlet ? "分组" : "订阅") + " · " + outlet.name;
+}
+
+interface SelectProps {
+  outlets: Outlet[];
+  value: string | null;
+  onChange: (value: string) => void;
+  busy: boolean;
+  allowDirect?: boolean;
+}
+
+// 设备通过代理模式选择直连. 规则库的出口列表单独提供直连, 提交时使用空字符串.
+export function OutletSelect({ outlets, value, onChange, busy, allowDirect }: SelectProps) {
+  return (
+    <Select fullWidth isDisabled={busy} value={allowDirect && value === "" ? "direct" : value}
+      placeholder="选择分组或订阅" onChange={id => {
+        if (typeof id === "string") onChange(id === "direct" ? "" : id);
+      }}>
+      <Label>{allowDirect ? "更新出口" : "代理出口"}</Label>
+      <Select.Trigger><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+      <Select.Popover className="zone-popover"><ListBox>
+        {allowDirect && <ListBox.Item id="direct" textValue="直连">直连</ListBox.Item>}
+        {outlets.map(o => {
+          const label = outletName(o);
+          return <ListBox.Item key={o.id} id={o.id} textValue={label}><bdi className="wrap-anywhere">{label}</bdi></ListBox.Item>;
+        })}
+      </ListBox></Select.Popover>
+    </Select>
+  );
+}
 
 interface HeaderProps {
   name: "订阅" | "分组";
@@ -30,7 +62,8 @@ export function OutletHeader({ name, count, busy, add, children }: HeaderProps) 
 }
 
 export function DeleteOutlet({ original, ...props }: DialogProps & { original: Outlet }) {
-  const { groups, devices } = props.panel.state;
+  const { groups, devices, rules } = props.panel.state;
+  const updatesRules = rules.updateTarget === original.id;
   const subscription = "nodes" in original;
   const affected = devices.filter(d => d.target === original.id);
   // 只在有设备引用该出口时补充显示名. 列表加载期间和读取失败时仍可按 MAC 定位.
@@ -38,9 +71,11 @@ export function DeleteOutlet({ original, ...props }: DialogProps & { original: O
   const byMAC = new Map(saved?.devices.map(d => [d.mac, d]));
   const refs = subscription ? groups.filter(group => group.members.some(m => m.subscription === original.id)) : [];
   return (
-    <Editor {...props} action="删除" danger disabled={!!(affected.length || refs.length)} title={subscription ? "删除订阅" : "删除分组"}
+    <Editor {...props} action="删除" danger disabled={updatesRules || !!(affected.length || refs.length)}
+      title={subscription ? "删除订阅" : "删除分组"}
       command={{ action: "delete", id: original.id, revision: original.revision }}>
       <p>确认删除 <strong>{original.name}</strong>?</p>
+      {updatesRules && <p className="text-danger">规则库正在使用此出口, 请先在分流规则中更换更新出口.</p>}
       {!!affected.length && <div>使用此出口的设备有 {affected.length} 台, 请先在设备管理中更换出口.
         <ul className="mt-2 space-y-1">{affected.map(({ mac }) => {
           const device = byMAC.get(mac.toLowerCase());

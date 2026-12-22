@@ -1,0 +1,29 @@
+.speed-trend { @apply border-t border-separator pt-4 text-xs text-muted; }
+.speed-trend figcaption { @apply flex flex-wrap items-center gap-2; }
+.speed-trend h3 { @apply text-sm font-semibold text-foreground; }
+.speed-legend { @apply ml-auto flex gap-4; }
+.speed-legend > span { @apply flex items-center gap-1.5; }
+.speed-legend > span::before {
+  @apply w-4 border-t-2;
+  content: "";
+  border-color: var(--speed-download);
+}
+.speed-legend [data-direction="upload"]::before { border-color: var(--speed-upload); border-style: dashed; }
+
+.speed-chart {
+  @apply mt-5 grid gap-x-3 gap-y-2 pr-4;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 104px 1rem;
+}
+.speed-trend-scale { @apply flex flex-col items-end justify-between; }
+.speed-trend-scale span { line-height: 0; }
+.speed-chart svg { @apply h-full w-full overflow-visible; }
+.speed-chart > svg {
+  background: linear-gradient(var(--separator) 1px, transparent 1px) 0 0 / 100% 25%;
+  box-shadow: 0 1px var(--separator);
+}
+.speed-chart [data-direction="download"] { color: var(--speed-download); }
+.speed-chart [data-direction="upload"] { color: var(--speed-upload); }
+.speed-chart [data-speed-line="upload"] { stroke-dasharray: 6 3; }
+.speed-times { @apply relative col-start-2 whitespace-nowrap; }
+.speed-times span { @apply absolute -translate-x-1/2; }

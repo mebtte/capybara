@@ -18,7 +18,7 @@ func checkMigrationVersion(t *testing.T, q queryer, want int) {
 
 func TestNewDatabaseTables(t *testing.T) {
 	db := openStore(t, filepath.Join(t.TempDir(), "data", "test.db"))
-	const want = "device_aliases,device_cleanups,device_history,power_cycles,sessions,settings,traffic_archive_days,traffic_resets,traffic_totals"
+	const want = "device_aliases,device_cleanups,device_history,power_cycles,sessions,settings,traffic_archive_days,traffic_calendar_counts,traffic_calendar_days,traffic_daily,traffic_resets,traffic_totals,wan_baseline,wan_daily"
 	var tables string
 	if err := db.db.QueryRowContext(t.Context(), `SELECT group_concat(name ORDER BY name)
 		FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'`).Scan(&tables); err != nil {
@@ -31,7 +31,7 @@ func TestNewDatabaseTables(t *testing.T) {
 
 func TestReopenVersion10(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data", "test.db")
-	raw, err := connect(path)
+	raw, err := OpenPrivate(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestReopenVersion10(t *testing.T) {
 
 func TestDeviceHistoryMigrationRollback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data", "test.db")
-	raw, err := connect(path)
+	raw, err := OpenPrivate(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestInitializationAbortAndRetry(t *testing.T) {
 
 func TestRejectIncompatibleSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data", "test.db")
-	raw, err := connect(path)
+	raw, err := OpenPrivate(path)
 	if err != nil {
 		t.Fatal(err)
 	}

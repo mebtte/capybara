@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 sh -n install.sh
 sh -n capybara.init
+python3 release_test.py
 
 # 用替身函数验证 procd 注册的参数.
 procd_open_instance() { echo open; }
@@ -60,14 +61,16 @@ cat > "$HOME/stdin"
     ssh.chmod(0o755)
     env = dict(os.environ, HOME=str(root), PATH=f"{root}:{os.environ['PATH']}")
 
-    # 用脚本记录 Make 命令, 核对前后端构建收到的版本标签.
+    # 用脚本记录 Make 命令, 核对前后端构建收到的版本标签和压缩包名.
     recorder = root / "record-version"
     recorder.write_text('#!/bin/sh\necho "<${VITE_CAPYBARA_VERSION-missing}> $2"\n')
     recorder.chmod(0o755)
     for goals, version in [(["build"], "1.2.3"), (["deploy-dev"], ""), (["build", "deploy-dev"], "")]:
         result = subprocess.run(["make", "-s", f"SHELL={recorder}", "VITE_CAPYBARA_VERSION=1.2.3", *goals],
                                 cwd="..", env=env, capture_output=True, text=True, check=True)
-        for command in ("npm --prefix web run build", "go build"):
+        archive = "capybara-1.2.3-linux-arm64.tar.gz" if version else "capybara-linux-arm64.tar.gz"
+        assert ("--mode utm" in result.stdout) == ("deploy-dev" in goals)
+        for command in ("npm --prefix web run build", "go build", f"build/{archive}"):
             assert any(line.startswith(f"<{version}> ") and command in line for line in result.stdout.splitlines())
 
     install = ["sh", "install.sh", str(binary)]
@@ -117,6 +120,13 @@ ucode() { python3 -c 'from pathlib import Path; import sys; Path(sys.argv[1]).un
     first = Path("capybara.init").read_text().replace("读取已保存的运行端口", "监听 8080")
     service.write_text(first)
     assert run() == 0 and service.read_text() == first
+    compact = "".join(line for line in first.splitlines(keepends=True) if not line.lstrip().startswith("# "))
+    assert len(compact.encode()) == 477
+    service.write_text(compact.replace("/usr/bin/capybara", "/usr/bin/replaced", 1))
+    program.write_bytes(b"old")
+    assert run() and program.read_bytes() == b"old"
+    service.write_text(compact)
+    assert run() == 0 and service.read_text() == compact
 
     # 模拟迁移后的目录. 开发部署只替换实际程序, 两个入口保留原链接.
     target = program.rename(root / "opt/capybara/capybara")

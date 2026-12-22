@@ -17,7 +17,11 @@ func TestBuildPackage(t *testing.T) {
 	if root == "" {
 		t.Skip("requires make build")
 	}
-	compressed, err := os.Open(filepath.Join(root, assetName))
+	name := "capybara-linux-arm64.tar.gz"
+	if version := os.Getenv("VITE_CAPYBARA_VERSION"); version != "" {
+		name = assetName(version)
+	}
+	compressed, err := os.Open(filepath.Join(root, name))
 	if err != nil {
 		t.Fatal(err)
 	}

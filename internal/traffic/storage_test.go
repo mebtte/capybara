@@ -17,11 +17,12 @@ type storageSource struct {
 	*retentionSource
 	available uint64
 	managed   bool
+	missing   bool
 }
 
 func (s *storageSource) TrafficFiles(context.Context) (openwrt.TrafficFiles, error) {
 	available := s.available
-	return openwrt.TrafficFiles{Days: s.days, Managed: s.managed, Available: &available}, nil
+	return openwrt.TrafficFiles{Days: s.days, Managed: s.managed, Missing: s.missing, Available: &available}, nil
 }
 
 func TestStorageWarningAndRecovery(t *testing.T) {
@@ -29,7 +30,7 @@ func TestStorageWarningAndRecovery(t *testing.T) {
 	ctx := diagnostics.New(&log, &log).Context(t.Context())
 	h := new(History)
 	defer h.Stop()
-	s := &storageSource{retentionSource: retentionFixture(0, 29, 30, 31, 31, 45), managed: true}
+	s := &storageSource{retentionSource: retentionFixture(0, 1, 2, 3, 3, 45), managed: true}
 	poll := func() Report {
 		t.Helper()
 		r, err := h.Report(ctx, s, macA)
@@ -49,11 +50,11 @@ func TestStorageWarningAndRecovery(t *testing.T) {
 		poll()
 		return poll()
 	}
-	// 每个日期计一次. 给第 30 天保留完整的调度窗口, 零字节也能触发低空间提示.
+	// 每个日期计一次. 给日龄为 2 的文件保留完整的调度窗口, 零字节也能触发低空间提示.
 	for range 2 {
 		r := refresh()
 		if r.Storage == nil || r.Storage.OverdueDays != 2 || r.Storage.LowSpaceBytes == nil || *r.Storage.LowSpaceBytes != 0 ||
-			r.States[lifetime] != ready || r.Totals[lifetime].Upload != 136 {
+			r.States[ninetyDays] != ready || r.Totals[ninetyDays].Upload != 52 {
 			t.Fatal(r, r.Storage)
 		}
 	}
@@ -103,7 +104,7 @@ func TestStorageAfterReset(t *testing.T) {
 	waitScan(t, h)
 	r, err := h.Report(ctx, s, macA)
 	if err != nil || r.Storage == nil || r.Storage.OverdueDays != 1 || r.Storage.LowSpaceBytes == nil ||
-		r.States[lifetime] != ready || s.calls[s.days[0]] != 0 || h.cache != nil {
+		r.States[ninetyDays] != ready || s.calls[s.days[0]] != 0 || h.cache != nil {
 		t.Fatal(r, err, s.calls)
 	}
 }
@@ -113,7 +114,7 @@ func TestCompactLowSpace(t *testing.T) {
 	ctx := diagnostics.New(&log, &log).Context(t.Context())
 	db := openArchive(t, filepath.Join(t.TempDir(), "data", "traffic.db"))
 	s := &storageSource{retentionSource: retentionFixture(31), managed: true, available: 1024}
-	// 提交后同步失败, 过期文件仍计入积压. 下次归档应直接清理, 累计值保持一份.
+	// 提交后同步失败, 过期文件仍计入积压. 下次归档应直接清理, 日统计保持一份.
 	if n, err := Compact(ctx, s, db, func() error { return errors.New("failed sync") }); err != ErrArchiveWrite || n != 0 || len(s.removed) > 0 {
 		t.Fatal(n, err, s.removed)
 	}
@@ -126,7 +127,7 @@ func TestCompactLowSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitScan(t, h)
-	if r, err := h.Report(ctx, s, macA); err != nil || r.Storage == nil || r.Storage.OverdueDays != 1 || r.Totals[lifetime].Upload != 32 {
+	if r, err := h.Report(ctx, s, macA); err != nil || r.Storage == nil || r.Storage.OverdueDays != 1 || r.Totals[ninetyDays].Upload != 32 {
 		t.Fatal(r, err)
 	}
 	if n, err := Compact(ctx, s, db, synced); n != 1 || err != nil || len(s.removed) != 1 {

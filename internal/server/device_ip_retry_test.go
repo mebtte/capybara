@@ -40,8 +40,8 @@ func TestDeviceIPRecoveryQueue(t *testing.T) {
 		h.AdoptSystemConfig(t.Context())
 		time.Sleep(time.Minute)
 		status := readRecovery(t, h, c)
-		hostname := recoveryTask{"device-hostname", "blocked"}
-		if len(status.Tasks) != 2 || status.Tasks[0] != hostname || status.Tasks[1] != (recoveryTask{"device-ip", "blocked"}) || r.calls.Load() != 1 {
+		hostname := recoveryTask{ID: "device-hostname", State: "blocked"}
+		if len(status.Tasks) != 2 || status.Tasks[0] != hostname || status.Tasks[1] != (recoveryTask{ID: "device-ip", State: "blocked"}) || r.calls.Load() != 1 {
 			t.Fatal(status, r.calls.Load())
 		}
 		body := `{"id":"device-ip","expected":"` + status.Revision + `"}`
@@ -54,7 +54,7 @@ func TestDeviceIPRecoveryQueue(t *testing.T) {
 		send(202)
 		synctest.Wait()
 		send(412)
-		if tasks := readRecovery(t, h, c).Tasks; len(tasks) != 2 || tasks[0] != hostname || tasks[1] != (recoveryTask{"device-ip", "waiting"}) {
+		if tasks := readRecovery(t, h, c).Tasks; len(tasks) != 2 || tasks[0] != hostname || tasks[1] != (recoveryTask{ID: "device-ip", State: "waiting"}) {
 			t.Fatal(tasks)
 		}
 
@@ -70,7 +70,7 @@ func TestDeviceIPRecoveryQueue(t *testing.T) {
 		h.scheduleWiFiRecovery()
 		time.Sleep(initialRetry)
 		synctest.Wait()
-		if tasks := readRecovery(t, h, c).Tasks; len(tasks) != 2 || tasks[0] != (recoveryTask{"wifi", "running"}) ||
+		if tasks := readRecovery(t, h, c).Tasks; len(tasks) != 2 || tasks[0] != (recoveryTask{ID: "wifi", State: "running"}) ||
 			tasks[1] != hostname || r.calls.Load() != 3 {
 			t.Fatal(tasks, r.calls.Load())
 		}

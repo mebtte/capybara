@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -38,7 +39,12 @@ func TestTrafficArchiveResetAndPending(t *testing.T) {
 		}
 	}
 	a, err := db.TrafficArchive(ctx)
-	if err != nil || len(a.Days) != 3 || !maps.Equal(a.Totals, map[string]TrafficCounts{archiveMAC: {Upload: 12, Download: 50}}) {
+	want := map[string]map[string]TrafficCounts{
+		start.AddDate(0, 0, -1).Format(time.DateOnly): {},
+		reset.Day: {archiveMAC: {Upload: 2}},
+		start.AddDate(0, 0, 1).Format(time.DateOnly): {archiveMAC: data[archiveMAC]},
+	}
+	if err != nil || len(a.Days) != 3 || !reflect.DeepEqual(a.Daily, want) {
 		t.Fatalf("unexpected archive: %+v, %v", a, err)
 	}
 }
@@ -73,7 +79,7 @@ func TestTrafficArchiveIdempotent(t *testing.T) {
 	if err := db.ArchiveTrafficDay(ctx, day, "original", data); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := db.TrafficArchive(ctx); err != nil || !maps.Equal(a.Totals, data) ||
+	if a, err := db.TrafficArchive(ctx); err != nil || !maps.Equal(a.Daily[day], data) ||
 		!maps.Equal(a.Days, map[string]string{day: "original"}) {
 		t.Fatalf("archive after reopening: %+v, %v", a, err)
 	}
@@ -90,8 +96,9 @@ func TestTrafficArchiveIdempotent(t *testing.T) {
 	if err := db.ArchiveTrafficDay(ctx, before.Format(time.DateOnly), "earlier", data); err != nil {
 		t.Fatal(err)
 	}
+	remaining := map[string]TrafficCounts{otherMAC: data[otherMAC]}
 	if a, err := db.TrafficArchive(ctx); err != nil || len(a.Days) != 2 ||
-		!maps.Equal(a.Totals, map[string]TrafficCounts{otherMAC: {Upload: 16, Download: 18}}) {
+		!maps.Equal(a.Daily[day], remaining) || !maps.Equal(a.Daily[before.Format(time.DateOnly)], remaining) {
 		t.Fatalf("archive after reset: %+v, %v", a, err)
 	}
 }
@@ -106,13 +113,11 @@ func TestTrafficArchiveRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := start.AddDate(0, 0, 1)
-	for _, row := range []TrafficCounts{{Upload: 1}, {Download: 1}} {
-		if err := db.ArchiveTrafficDay(ctx, next.Format(time.DateOnly), "next",
-			map[string]TrafficCounts{archiveMAC: row, otherMAC: {Upload: 1, Download: 1}}); err == nil {
-			t.Fatalf("accepted overflow: %+v", row)
-		}
+	// 相邻日期的计数可以分别达到 uint64 上限.
+	if err := db.ArchiveTrafficDay(ctx, next.Format(time.DateOnly), "next", data); err != nil {
+		t.Fatal(err)
 	}
-	// 在累计删除之后模拟重置基准写入失败. 检查两个操作共同回滚.
+	// 在历史删除之后模拟重置基准写入失败. 检查两个操作共同回滚.
 	if _, err := db.db.Exec(`CREATE TRIGGER fail_reset BEFORE INSERT ON traffic_resets
 		BEGIN SELECT RAISE(ABORT, 'test'); END`); err != nil {
 		t.Fatal(err)
@@ -120,8 +125,9 @@ func TestTrafficArchiveRollback(t *testing.T) {
 	if err := db.SetTrafficReset(ctx, archiveMAC, TrafficReset{At: next.Unix(), Day: next.Format(time.DateOnly)}); err == nil {
 		t.Fatal("reset succeeded despite SQL error")
 	}
-	if a, err := db.TrafficArchive(ctx); err != nil || !maps.Equal(a.Totals, data) ||
-		!maps.Equal(a.Days, map[string]string{day: "file"}) {
+	if a, err := db.TrafficArchive(ctx); err != nil || !maps.Equal(a.Daily[day], data) ||
+		!maps.Equal(a.Daily[next.Format(time.DateOnly)], data) ||
+		!maps.Equal(a.Days, map[string]string{day: "file", next.Format(time.DateOnly): "next"}) {
 		t.Fatalf("partial write: %+v, %v", a, err)
 	}
 }
@@ -147,7 +153,7 @@ func TestTrafficArchiveConcurrentReset(t *testing.T) {
 		}
 	}
 	if got, err := service.TrafficArchive(ctx); err != nil || len(got.Days) != 1 ||
-		!maps.Equal(got.Totals, map[string]TrafficCounts{otherMAC: data[otherMAC]}) {
+		!maps.Equal(got.Daily[start.Format(time.DateOnly)], map[string]TrafficCounts{otherMAC: data[otherMAC]}) {
 		t.Fatalf("archive during reset: %+v, %v", got, err)
 	}
 }
@@ -158,10 +164,9 @@ func TestTrafficArchiveResetDayAfterTimezoneChange(t *testing.T) {
 		name      string
 		resetDay  string
 		newOffset int
-		want      TrafficCounts
 	}{
-		{name: "west to east", resetDay: "2026-08-09", newOffset: 8, want: TrafficCounts{Upload: 28, Download: 80}},
-		{name: "east to west", resetDay: "2026-08-10", newOffset: -5, want: TrafficCounts{Upload: 18, Download: 50}},
+		{name: "west to east", resetDay: "2026-08-09", newOffset: 8},
+		{name: "east to west", resetDay: "2026-08-10", newOffset: -5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -185,8 +190,19 @@ func TestTrafficArchiveResetDayAfterTimezoneChange(t *testing.T) {
 				cycle = cycle.AddDate(0, 0, 1)
 			}
 			got, err := db.TrafficArchive(ctx)
-			if err != nil || got.Totals[archiveMAC] != tc.want {
+			if err != nil || len(got.Daily) != 4 {
 				t.Fatalf("archive after timezone change: %+v, %v", got, err)
+			}
+			for day, daily := range got.Daily {
+				want := rows[archiveMAC]
+				if day < tc.resetDay {
+					want = TrafficCounts{}
+				} else if day == tc.resetDay {
+					want = TrafficCounts{Upload: 8, Download: 20}
+				}
+				if daily[archiveMAC] != want {
+					t.Fatalf("%s: %+v, want %+v", day, daily, want)
+				}
 			}
 		})
 	}

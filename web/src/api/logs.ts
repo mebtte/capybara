@@ -4,8 +4,8 @@ import { validRouterTime } from "./time.ts";
 const endpoint = "/api/session/logs";
 export const levels = ["ERROR", "WARN", "INFO", "DEBUG"] as const;
 export const modules = {
-  service: "服务", auth: "登录", system: "系统", devices: "设备管理", wifi: "WiFi",
-  hosts: "自定义 host", traffic: "流量统计", reboot: "重启计划", speed: "测速", http: "HTTP",
+  service: "服务", auth: "登录", system: "系统", devices: "设备管理", wifi: "WiFi", proxy: "代理",
+  hosts: "自定义 host", dns: "加密 DNS", traffic: "流量统计", tasks: "定时任务", reboot: "系统重启", speed: "测速", http: "HTTP",
 };
 
 export interface LogEntry {

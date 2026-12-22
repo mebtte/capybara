@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { message } from "../api/session";
 
 // 设置页共享读取和会话过期处理. 切换菜单时取消该页面的读取.
@@ -42,5 +42,6 @@ export function useSetting<T>(load: (signal: AbortSignal) => Promise<T | null>, 
     setError(message(cause));
   }
 
-  return { saved, apply, invalidate, error, clear: () => setSaved(undefined), retry: () => setAttempt(n => n + 1) };
+  const retry = useCallback(() => setAttempt(n => n + 1), []);
+  return { saved, apply, invalidate, error, clear: () => setSaved(undefined), retry };
 }

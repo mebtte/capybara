@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"capybara/internal/diagnostics"
+	"capybara/internal/openwrt"
 	"capybara/internal/rebootlock"
 )
 
@@ -36,7 +37,11 @@ func (a *api) reboot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 同一服务的所有会话共享手动重启保护. 并发请求立即返回, 避免排队重复执行.
+	a.confirmReboot(w, r, "", "")
+}
+
+// 系统页和重启预设共用手动重启保护. 并发请求立即返回, 避免排队重复执行.
+func (a *api) confirmReboot(w http.ResponseWriter, r *http.Request, id, revision string) {
 	if !a.manual.mu.TryLock() {
 		retryReboot(w, rebootCooldown)
 		return
@@ -52,11 +57,7 @@ func (a *api) reboot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.activity.Unlock()
-	err := rebootlock.Request(activityPath, func() error {
-		diagnostics.Info(r.Context(), "reboot.manual", "started")
-		// 用户已确认, 浏览器断开时仍由 OpenWrt 客户端的命令超时判定结果.
-		return a.router.Reboot(context.WithoutCancel(r.Context()))
-	})
+	lock, err := rebootlock.Reboot(activityPath)
 	if errors.Is(err, rebootlock.ErrBusy) {
 		w.WriteHeader(http.StatusLocked)
 		return
@@ -64,6 +65,34 @@ func (a *api) reboot(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		failure(w, err)
 		return
+	}
+	defer lock.Close()
+
+	accepted := false
+	request := func() error {
+		return rebootlock.RequestLocked(lock, func() error {
+			diagnostics.Info(r.Context(), "reboot.manual", "started")
+			// 用户已确认, 浏览器断开时仍由 OpenWrt 客户端的命令超时判定结果.
+			err := a.router.Reboot(context.WithoutCancel(r.Context()))
+			accepted = err == nil
+			return err
+		})
+	}
+	if id == "" {
+		err = request()
+	} else {
+		err = a.runtime.Tasks.RebootTask(r.Context(), id, revision, request)
+		if errors.Is(err, openwrt.ErrTaskPending) || a.tasksBlocked.Load() {
+			a.scheduleRecovery(recoverTasks)
+		}
+	}
+	if !accepted {
+		taskError(w, err)
+		return
+	}
+	// 受理后保留保护标记, 运行记录写回失败由日志提示.
+	if err != nil {
+		diagnostics.Warn(r.Context(), "tasks.history", "failed", diagnostics.Reason("database"))
 	}
 	a.manual.next = time.Now().Add(rebootCooldown)
 	w.WriteHeader(http.StatusAccepted)

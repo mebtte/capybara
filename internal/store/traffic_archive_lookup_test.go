@@ -16,15 +16,19 @@ func TestTrafficArchiveLookup(t *testing.T) {
 	day := start.Format(time.DateOnly)
 	check := func(want string, count int) {
 		t.Helper()
-		if got, err := reader.TrafficArchiveFingerprint(ctx, day); err != nil || got != want {
-			t.Fatalf("fingerprint: %q, %v", got, err)
+		if got, daily, err := reader.TrafficArchiveFingerprint(ctx, day); err != nil || got != want || daily != (want != "") {
+			t.Fatalf("fingerprint: %q, %v, %v", got, daily, err)
 		}
-		if got, err := reader.TrafficArchiveCount(ctx); err != nil || got != count {
-			t.Fatalf("count: %d, %v", got, err)
+		snapshot, err := reader.TrafficArchive(ctx)
+		if err != nil || len(snapshot.Days) != count {
+			t.Fatalf("snapshot: %+v, %v", snapshot, err)
+		}
+		if got, err := reader.TrafficArchiveVersion(ctx); err != nil || got != snapshot.Version {
+			t.Fatalf("version: %q, %v", got, err)
 		}
 	}
 	check("", 0)
-	// 累计写入失败时, 另一个进程看到的指纹和计数都应保持原样.
+	// 每日明细写入失败时, 另一个进程看到的指纹和计数都应保持原样.
 	if err := writer.ArchiveTrafficDay(ctx, day, "first", map[string]TrafficCounts{"bad": {Upload: 1}}); err == nil {
 		t.Fatal("accepted invalid MAC")
 	}
@@ -40,18 +44,42 @@ func TestTrafficArchiveLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("first", 2)
-	if _, err := reader.TrafficArchiveFingerprint(ctx, "2026-09-31"); !errors.Is(err, errTrafficArchive) {
+	if _, _, err := reader.TrafficArchiveFingerprint(ctx, "2026-09-31"); !errors.Is(err, errTrafficArchive) {
 		t.Fatal("invalid day", err)
 	}
-	// 损坏的空指纹应阻止清理, 也应阻止把同一天再次计入累计.
+	// 空指纹代表归档损坏, 清理和重复提交都应保留原件.
 	if _, err := writer.db.Exec("PRAGMA ignore_check_constraints=1; UPDATE traffic_archive_days SET fingerprint=''"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.TrafficArchiveFingerprint(ctx, day); !errors.Is(err, errTrafficArchive) {
+	if _, _, err := reader.TrafficArchiveFingerprint(ctx, day); !errors.Is(err, errTrafficArchive) {
 		t.Fatal("empty fingerprint", err)
 	}
 	if err := writer.ArchiveTrafficDay(ctx, day, "first", nil); !errors.Is(err, errTrafficArchive) {
 		t.Fatal("damaged archive", err)
+	}
+}
+
+func TestTrafficArchiveRange(t *testing.T) {
+	ctx := t.Context()
+	db := openStore(t, filepath.Join(t.TempDir(), "data", "traffic.db"))
+	for _, day := range []string{"2024-02-27", "2024-02-28", "2024-02-29", "2024-03-01"} {
+		if err := db.ArchiveTrafficDay(ctx, day, "file-"+day, map[string]TrafficCounts{archiveMAC: {Upload: 2}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version, err := db.TrafficArchiveVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 设备列表仅查询前两天, 窗口外的旧记录损坏时仍能取得每日读数和归档版本.
+	if _, err := db.db.Exec(`PRAGMA ignore_check_constraints=1;
+		UPDATE traffic_daily SET upload=zeroblob(0) WHERE day='2024-02-27'`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.TrafficArchiveRange(ctx, "2024-02-28", "2024-03-01")
+	if err != nil || got.Version != version || len(got.Days) != 2 || len(got.Daily) != 2 ||
+		got.Daily["2024-02-28"][archiveMAC].Upload != 2 || got.Daily["2024-02-29"][archiveMAC].Upload != 2 {
+		t.Fatal(got, err)
 	}
 }
 
@@ -79,14 +107,14 @@ func BenchmarkTrafficArchiveLookup(b *testing.B) {
 	})
 	b.Run("fingerprint", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := db.TrafficArchiveFingerprint(b.Context(), day); err != nil {
+			if _, _, err := db.TrafficArchiveFingerprint(b.Context(), day); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
-	b.Run("count", func(b *testing.B) {
+	b.Run("version", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := db.TrafficArchiveCount(b.Context()); err != nil {
+			if _, err := db.TrafficArchiveVersion(b.Context()); err != nil {
 				b.Fatal(err)
 			}
 		}

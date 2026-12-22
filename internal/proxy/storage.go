@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"capybara/internal/atomicfile"
 )
@@ -67,6 +68,10 @@ func syncDir(path string) error {
 
 // 文件在同一目录内落盘后替换. 新建文件时防止覆盖另一个进程刚写入的同名文件.
 func atomicWrite(path string, data []byte, create bool) error {
+	return writeMode(path, data, create, 0600)
+}
+
+func writeMode(path string, data []byte, create bool, mode fs.FileMode) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".proxy-")
 	if err != nil {
@@ -74,6 +79,9 @@ func atomicWrite(path string, data []byte, create bool) error {
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -128,18 +136,44 @@ func loadConfig(data []byte) (Config, error) {
 	if len(data) > maxConfig || decode(data, &c) != nil || !keyPattern.MatchString(c.Secret) || c.Enabled && c.Version == "" {
 		return c, ErrConflict
 	}
-	for _, v := range []string{c.Version, c.Previous} {
-		if v != "" && !knownVersion(v) {
+	if c.Relay != "" && (c.Version == "" || !keyPattern.MatchString(c.Relay)) {
+		return c, ErrConflict
+	}
+	if !loadKernel(c.Version, &c.Kernel) || !loadKernel(c.Previous, &c.PreviousKernel) ||
+		c.Previous != "" && (c.Version == "" || c.Previous == c.Version) {
+		return c, ErrConflict
+	}
+	for i := range c.Subscriptions {
+		s := &c.Subscriptions[i]
+		s.UpdateHours = s.hours()
+		if !validUpdateHours(s.UpdateHours) || s.AutoUpdate != (s.UpdateHours > 0) {
 			return c, ErrConflict
 		}
-	}
-	for _, s := range c.Subscriptions {
 		if _, err := parseSubscriptionURL(s.URL); err != nil || !idPattern.MatchString(s.ID) {
 			return c, ErrConflict
 		}
 	}
 	for _, g := range c.Groups {
 		if !idPattern.MatchString(g.ID) {
+			return c, ErrConflict
+		}
+	}
+	if id := c.Rules.UpdateTarget; id != "" && !c.hasOutlet(id) {
+		return c, ErrConflict
+	}
+	if len(c.RuleIDs) > 0 {
+		if len(c.RuleIDs) != len(c.Rules.Direct)+len(c.Rules.Proxy) || ValidateSyncRules(c.syncRules()) != nil {
+			return c, ErrConflict
+		}
+		for _, row := range c.syncRules() {
+			if c.RuleIDs[row.Value] != row.ID {
+				return c, ErrConflict
+			}
+		}
+	}
+	for value, remark := range c.Rules.Remarks {
+		if remark == "" || !validRuleRemark(remark) || value == "" || normalizeRule(value) != value ||
+			!slices.Contains(c.Rules.Direct, value) && !slices.Contains(c.Rules.Proxy, value) {
 			return c, ErrConflict
 		}
 	}
@@ -158,4 +192,23 @@ func (m *Manager) load() (Config, []byte, error) {
 	}
 	c, err := loadConfig(data)
 	return c, data, err
+}
+
+// 仅修改备注时, 持锁核对现场并原子替换设置文件, 保持 Mihomo 配置和服务状态.
+func (m *Manager) saveRuleRemark(before image, c Config) error {
+	data, err := json.Marshal(c)
+	if err != nil || len(data) > maxConfig {
+		return ErrInvalid
+	}
+	if err := m.verifyFiles(before, before); err != nil {
+		return err
+	}
+	if bytes.Equal(data, before.Settings) {
+		return nil
+	}
+	if err := atomicWrite(m.path(configFile), data, false); err != nil {
+		return err
+	}
+	after := image{Settings: data, Template: before.Template}
+	return m.verifyFiles(after, after)
 }

@@ -71,7 +71,7 @@ func (a *api) record(ctx context.Context, r *http.Request, event *auditResponse,
 	if ctx.Err() == context.Canceled && r.Method == http.MethodGet {
 		return
 	}
-	poll := r.Method == http.MethodGet || action == "speed.test"
+	poll := r.Method == http.MethodGet || action == "speed.test" || action == "tasks.history" || action == "tasks.read" || action == "tasks.preview"
 	attrs := []slog.Attr{slog.Int("status", status), diagnostics.Elapsed(start)}
 	if status >= 400 {
 		reason := failureReason(action, status)
@@ -102,7 +102,7 @@ func (a *api) record(ctx context.Context, r *http.Request, event *auditResponse,
 	if _, n := a.repeats.record(action, 0, time.Now(), ""); n > 0 {
 		diagnostics.Info(ctx, action, "recovered", slog.Int("count", n))
 	}
-	if status == http.StatusAccepted && (action == "traffic.setup" || action == "traffic.repair" ||
+	if status == http.StatusAccepted && (action == "traffic.setup" || action == "traffic.repair" || action == "dns.setup" ||
 		r.URL.Path == sessionPath+"/update" || r.URL.Path == sessionPath+"/firmware") {
 		return
 	}

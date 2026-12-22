@@ -15,17 +15,18 @@ const (
 	inspectAsset managedRead = iota
 	recoverAsset
 	recoverPrivateRecord
+	inspectPrivateRecord
 )
 
 // 仅在受管文件内容完整且仍有一个正式链接时交给调用方. 状态查询保持只读.
 func readManagedFile(path string, mode managedRead, limit int64, valid func([]byte) bool) ([]byte, error) {
-	f, info, err := openOwnedConfig(path, mode == recoverPrivateRecord)
+	f, info, err := openOwnedConfig(path, mode == recoverPrivateRecord || mode == inspectPrivateRecord)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	links := info.Sys().(*syscall.Stat_t).Nlink
-	if links != 1 && (mode == inspectAsset || links != 2 || info.Mode() != 0600) {
+	if links != 1 && (mode == inspectAsset || mode == inspectPrivateRecord || links != 2 || info.Mode() != 0600) {
 		return nil, os.ErrPermission
 	}
 	if info.Size() > limit {

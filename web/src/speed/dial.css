@@ -1,0 +1,61 @@
+.speed-stage {
+  @apply grid items-center gap-y-2;
+  grid-template-columns: minmax(0, 1fr) 10% clamp(19rem, min(43cqw, 41svh), 25rem) 10% minmax(0, 1fr);
+  grid-template-rows: 1fr auto 1fr;
+}
+.speed-route { display: contents; }
+/* 两端共用图标行, 名称换行时连线仍对齐图标中心. */
+.speed-peer { @apply row-start-2 row-end-4 grid min-w-0 grid-rows-subgrid justify-items-center self-stretch text-center font-semibold; }
+.speed-peer bdi { @apply max-w-full; overflow-wrap: anywhere; }
+.speed-peer svg { @apply w-full max-w-24 text-accent; }
+.speed-link {
+  @apply row-start-2 h-1;
+  color: color-mix(in oklab, var(--success) 55%, var(--separator));
+  background: radial-gradient(circle, currentColor 1.5px, transparent 2px) center / 10px 4px repeat-x;
+}
+.speed-link + .speed-link { grid-column: 4; }
+.speed-page[data-phase="download"] .speed-link { color: var(--speed-download); }
+.speed-page[data-phase="upload"] .speed-link { color: var(--speed-upload); }
+
+.speed-dial {
+  @apply relative col-start-3 row-span-full flex flex-col items-center;
+  color: var(--speed-download);
+}
+.speed-dial[data-direction="upload"] { color: var(--speed-upload); }
+.speed-dial > svg { @apply w-full; }
+.speed-ticks path { @apply stroke-muted; stroke-linecap: round; stroke-width: 1.5; opacity: .5; }
+.speed-ticks path:nth-child(10n+1) { @apply stroke-foreground; stroke-width: 2; opacity: .76; }
+.speed-ticks text { @apply fill-muted text-sm font-medium; }
+.speed-reading { @apply fill-foreground font-semibold tracking-tight; }
+.speed-unit { @apply fill-muted text-base font-medium; }
+.speed-direction { @apply absolute flex h-8 items-center gap-1.5 text-sm font-medium text-accent; top: 33%; }
+.speed-direction svg { @apply size-4; }
+.speed-direction img { @apply h-full w-auto; }
+.speed-dial[data-direction="upload"] .speed-direction { color: var(--speed-upload-text); }
+.speed-dial .button { @apply -mt-7 min-h-12 w-2/5 min-w-36 max-w-44; }
+.speed-dial .play { fill: currentColor; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .speed-arc { transition: stroke-dashoffset 180ms ease-out; }
+  .speed-pointer { transition: transform 180ms ease-out; }
+  .speed-page:is([data-phase="download"], [data-phase="upload"]) .speed-link {
+    animation: speed-flow .5s linear infinite;
+  }
+  .speed-page[data-phase="upload"] .speed-link { animation-direction: reverse; }
+}
+@keyframes speed-flow { to { background-position: calc(50% - 10px) center; } }
+
+/* 小屏把两端合并到表盘上方, 保留清晰的设备名称和操作空间. */
+@container speed (max-width: 660px) {
+  .speed-stage { @apply flex flex-col gap-4; }
+  .speed-route { @apply flex w-full items-start justify-center gap-3; }
+  .speed-peer { @apply flex items-start gap-1.5 text-sm leading-7 font-medium; }
+  .speed-peer:first-child { @apply shrink-0; }
+  .speed-peer svg { @apply h-7 w-10 shrink-0; }
+  .speed-peer bdi { @apply pt-1 text-left leading-5; }
+  .speed-link { @apply mt-3 max-w-20 min-w-5 flex-1; }
+  .speed-link + .speed-link { display: none; }
+  .speed-dial { @apply w-full max-w-80; }
+  .speed-dial .button { @apply -mt-6 min-h-11 w-36; }
+  .speed-direction { @apply h-6 text-xs; top: 31%; }
+}

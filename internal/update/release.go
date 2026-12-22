@@ -17,7 +17,6 @@ import (
 
 const (
 	latestURL   = "https://api.github.com/repos/mebtte/capybara/releases/latest"
-	assetName   = "capybara-linux-arm64.tar.gz"
 	maxMetadata = 1 << 20
 	maxBinary   = 64 << 20
 )
@@ -88,6 +87,11 @@ func (c *Client) get(ctx context.Context, target string) (*http.Response, error)
 	return nil, ErrNetwork
 }
 
+// 检查发布和下载时都用已校验的版本标签生成包名.
+func assetName(version string) string {
+	return "capybara-" + version + "-linux-arm64.tar.gz"
+}
+
 func (c *Client) Latest(ctx context.Context) (Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -116,8 +120,9 @@ func (c *Client) Latest(ctx context.Context) (Release, error) {
 		return Release{}, ErrInvalidRelease
 	}
 	var release Release
+	name := assetName(meta.Tag)
 	for _, asset := range meta.Assets {
-		if asset.Name != assetName {
+		if asset.Name != name {
 			continue
 		}
 		if release.Version != "" || asset.State != "uploaded" || asset.Size <= 0 || asset.Size > maxBinary {

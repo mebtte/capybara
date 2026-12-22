@@ -5,6 +5,7 @@ import "capybara/internal/openwrt"
 type recoveryTask struct {
 	ID    string `json:"id"`
 	State string `json:"state"`
+	openwrt.MigrationIssue
 }
 
 type recoveryReport struct {
@@ -18,6 +19,7 @@ func (a *api) recoveryStatus() recoveryReport {
 	q := &a.recovery
 	q.mu.Lock()
 	report := recoveryReport{version: q.version, Tasks: []recoveryTask{}}
+	migration := a.migrationIssue.Load()
 	var states [recoveryCount]string
 	for i := range q.jobs {
 		switch {
@@ -31,17 +33,26 @@ func (a *api) recoveryStatus() recoveryReport {
 	if a.updateBlocked.Load() && states[recoverUpdate] == "" {
 		states[recoverUpdate] = "blocked"
 	}
-	if a.migrationBlocked.Load() && states[recoverInstallation] == "" {
-		states[recoverInstallation] = "blocked"
-	}
 	if a.deviceNameBlocked.Load() && states[recoverDeviceName] == "" {
 		states[recoverDeviceName] = "blocked"
 	}
 	if a.deviceIPBlocked.Load() && states[recoverDeviceIP] == "" {
 		states[recoverDeviceIP] = "blocked"
 	}
+	if a.rebootBlocked.Load() && states[recoverReboot] == "" {
+		states[recoverReboot] = "blocked"
+	}
+	if a.tasksBlocked.Load() && states[recoverTasks] == "" {
+		states[recoverTasks] = "blocked"
+	}
 	if a.proxyBlocked.Load() && states[recoverProxy] == "" {
 		states[recoverProxy] = "blocked"
+	}
+	if a.davBlocked.Load() && states[recoverSync] == "" {
+		states[recoverSync] = "blocked"
+	}
+	if a.dohBlocked.Load() && states[recoverDoH] == "" {
+		states[recoverDoH] = "blocked"
 	}
 	if a.cleanupBlocked.Load() && states[recoverDeviceCleanup] == "" {
 		states[recoverDeviceCleanup] = "blocked"
@@ -55,7 +66,12 @@ func (a *api) recoveryStatus() recoveryReport {
 		}
 	}
 	for id, state := range states {
-		if state == "" {
+		task := recoveryTask{ID: recoveryNames[id], State: state}
+		// 只在暂停时展示上一次检查的结果, 并将它纳入手动重试的版本.
+		if recoveryKind(id) == recoverInstallation && state == "" && migration != nil {
+			task.State, task.MigrationIssue = "blocked", *migration
+		}
+		if task.State == "" {
 			continue
 		}
 		if recoveryKind(id) == recoverArchive {
@@ -63,11 +79,11 @@ func (a *api) recoveryStatus() recoveryReport {
 			a.setup.mu.Lock()
 			issue := a.setup.archive.issue
 			a.setup.mu.Unlock()
-			if state != "running" && (issue == nil || !issue.Retrying) {
+			if task.State != "running" && (issue == nil || !issue.Retrying) {
 				continue
 			}
 		}
-		report.Tasks = append(report.Tasks, recoveryTask{ID: recoveryNames[id], State: state})
+		report.Tasks = append(report.Tasks, task)
 	}
 	report.Revision = openwrt.Revision([]any{report.version, report.Tasks})
 	return report

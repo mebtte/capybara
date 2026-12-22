@@ -51,9 +51,9 @@ func (s *Store) SetTrafficReset(ctx context.Context, mac string, reset TrafficRe
 		return err
 	}
 	defer tx.Rollback()
-	// 采样损坏时仅登记请求. 保留已归档累计, 等首份通过落盘检查的样本到达后一起提交.
+	// 采样损坏时仅登记请求. 保留已归档的每日统计, 等首份通过落盘检查的样本到达后一起提交.
 	if !reset.Pending {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM traffic_totals WHERE mac=?", mac); err != nil {
+		if err := clearTrafficHistory(ctx, tx, mac); err != nil {
 			return err
 		}
 	}
@@ -88,9 +88,9 @@ func (s *Store) CompareAndSwapTrafficReset(ctx context.Context, mac string, befo
 	if err != nil || n != 1 {
 		return false, err
 	}
-	// 仅完成等待中的重置时清除该设备累计. 迟到的请求和普通计数回退都保留历史.
+	// 仅完成等待中的重置时清除该设备的每日统计. 迟到的请求和普通计数回退都保留历史.
 	if before.Pending && !after.Pending {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM traffic_totals WHERE mac=?", mac); err != nil {
+		if err := clearTrafficHistory(ctx, tx, mac); err != nil {
 			return false, err
 		}
 	}
@@ -134,7 +134,13 @@ func trafficReset(ctx context.Context, q queryer, mac string) (TrafficReset, err
 
 // 一次读取全部基准, 供后台汇总历史时按设备筛选有效日期.
 func (s *Store) TrafficResets(ctx context.Context) (map[string]TrafficReset, error) {
-	rows, err := s.db.QueryContext(ctx, selectTrafficResets)
+	return readTrafficResets(ctx, s.db)
+}
+
+func readTrafficResets(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (map[string]TrafficReset, error) {
+	rows, err := q.QueryContext(ctx, selectTrafficResets)
 	if err != nil {
 		return nil, err
 	}
@@ -148,4 +154,12 @@ func (s *Store) TrafficResets(ctx context.Context) (map[string]TrafficReset, err
 		resets[mac] = reset
 	}
 	return resets, rows.Err()
+}
+
+func clearTrafficHistory(ctx context.Context, tx *sql.Tx, mac string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM traffic_daily WHERE mac=?", mac); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM traffic_calendar_counts WHERE mac=?", mac)
+	return err
 }

@@ -25,7 +25,7 @@ func prepareServiceHooks(root string, apply bool) error {
 				err = h.migrate(apply)
 			}
 			if err != nil {
-				return fmt.Errorf("请核对系统文件 %s 及其安装目标 %s: %w", h.entry, h.target, err)
+				return installCheck("migration_hooks", name, fmt.Errorf("请核对系统文件 %s 及其安装目标 %s: %w", h.entry, h.target, err))
 			}
 		}
 	}

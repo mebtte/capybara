@@ -21,6 +21,24 @@ func TestCronBusyLog(t *testing.T) {
 	}
 }
 
+func TestMigrationLogReasons(t *testing.T) {
+	var out bytes.Buffer
+	ctx := New(&out, &out).Context(t.Context())
+	for _, kind := range []string{
+		"procd", "boot", "directory", "program", "script", "script_content",
+		"data", "occupied", "hooks", "update", "uninstall", "filesystem", "exchange",
+	} {
+		out.Reset()
+		code := "migration_" + kind
+		Warn(ctx, "service.migration", "skipped", Reason(code), slog.String("path", "/private/file"))
+		entry, ok := parseLine(append([]byte(procd), out.Bytes()...))
+		if !ok || entry.Reason != code || !strings.HasPrefix(entry.Message, "迁移安装目录已跳过, ") ||
+			strings.Contains(out.String(), "/private/file") {
+			t.Fatal(code, entry, out.String())
+		}
+	}
+}
+
 func TestDebugLifetime(t *testing.T) {
 	var out, errs bytes.Buffer
 	s := New(&out, &errs)

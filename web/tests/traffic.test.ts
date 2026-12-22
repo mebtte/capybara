@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { message, SessionError } from "../src/api/session.ts";
-import { formatBytes, loadTraffic, trafficRetryDelay, transferRate, type DeviceTraffic } from "../src/api/traffic.ts";
+import { formatBytes, loadTraffic, readTrafficHistory, trafficRetryDelay, transferRate, type DeviceTraffic } from "../src/api/traffic.ts";
+import { trafficCaption, trafficPeriod } from "../src/devices/trafficPeriods.ts";
 
 const mac = "02:ab:cd:ef:00:01";
 const other = "02:ab:cd:ef:00:02";
@@ -38,13 +39,55 @@ test("流量查询校验单播 MAC, 响应设备, 带偏移的时间和当天字
   for (const patch of [
     { mac: other }, { start: "2026-12-18T08:00:00" }, { start: "2026-02-30T08:00:00+08:00" },
     { totals: null }, { totals: [] }, { totals: [...sample.totals, sample.totals[0]] },
-    { states: null }, { states: ["incomplete", ...sample.states.slice(1)] },
+    { states: null }, { states: ["unknown", ...sample.states.slice(1)] },
     ...[null, {}, { upload: -1, download: 0 }, { upload: 0, download: 1.2 },
       { upload: 1, download: "1" }, { upload: 2 ** 53, download: 0 }].map(row => ({ totals: [row, ...rest] })),
   ]) {
     api.mock.mockImplementation(() => Response.json({ ...sample, ...patch }));
     await assert.rejects(loadTraffic(mac), err => err instanceof SessionError && err.status === 0);
   }
+});
+
+test("当日缺少零点快照时保留计数器差分, 日明细按状态留空, 找回快照后重新采样", async t => {
+  const data = {
+    ...sample, start: "2026-12-18T00:00:00+08:00", states: Array(5).fill("incomplete"),
+    daily: [{ date: "2026-12-18", state: "ready", ...sample.totals[0] }],
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json(data));
+  const first = await loadTraffic(mac);
+  assert.ok(first);
+  assert.deepEqual(first.daily, [{ date: "2026-12-18", state: "incomplete" }]);
+  assert.deepEqual(first.totals, [sample.totals[0], null, null, null, null]);
+  data.totals = [{ upload: 20, download: 60 }, ...sample.totals.slice(1)];
+  const second = await loadTraffic(mac);
+  assert.ok(second);
+  assert.deepEqual(transferRate(first, second, 2000), { upload: 5, download: 20 });
+  data.states[0] = "ready";
+  const complete = await loadTraffic(mac);
+  assert.ok(complete);
+  assert.deepEqual(complete.daily, [{ date: "2026-12-18", state: "ready", upload: 20, download: 60 }]);
+  assert.equal(transferRate(second, complete, 2000), null);
+});
+
+test("WAN 历史独立于 MAC, 按当地日历跨夏令时起算, 旧周期提示仅限包含旧记录的范围", () => {
+  const start = "2026-11-02T00:00:00-08:00";
+  const legacyUntil = "2026-10-30";
+  const data = {
+    start, legacyUntil, resetAt: "2026-10-31T00:00:00-07:00", totals: sample.totals, states: sample.states,
+    daily: [{ date: legacyUntil, state: "ready" as const, upload: 111, download: 222 }],
+  };
+  const history = readTrafficHistory(data);
+  assert.ok(history);
+  assert.equal(trafficCaption(history, 0), "按路由器时间每天 00:00 起算");
+  assert.equal(trafficCaption(history, 1), "2026-10-31 00:00:00 起算");
+  assert.equal(trafficPeriod(history, 1).legacyUntil, undefined);
+  assert.equal(trafficPeriod(history, 2).legacyUntil, legacyUntil);
+  assert.deepEqual(trafficPeriod(history, 2).daily[1], data.daily[0]);
+  for (const legacyUntil of ["bad", "2026-02-30", "2026-11-03"]) {
+    assert.equal(readTrafficHistory({ ...data, legacyUntil })?.legacyUntil, undefined);
+  }
+  assert.equal(readTrafficHistory({ ...data, start: "" }), undefined);
+  assert.equal(readTrafficHistory(undefined), undefined);
 });
 
 test("当天速率持续采样, 历史各档独立加载和恢复, 旧版响应默认就绪", async t => {
@@ -66,6 +109,59 @@ test("当天速率持续采样, 历史各档独立加载和恢复, 旧版响应�
   assert.deepEqual(partial?.totals, [...totals.slice(0, 4), null]);
   states[4] = "ready";
   assert.deepEqual((await loadTraffic(mac))?.totals, totals);
+});
+
+test("每日明细按路由器日期选取窗口, 跨年和缺档时仍以当天为第一天", async t => {
+  const daily = ["2026-01-02", "2025-12-31", "2025-12-30", "2025-12-27", "2025-12-04", "2025-10-05"]
+    .map(date => ({ date, state: "ready", ...sample.totals[0] }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    ...sample, start: "2026-01-02T16:00:00-08:00", daily,
+  }));
+  const data = await loadTraffic(mac);
+  assert.ok(data);
+  assert.deepEqual(trafficPeriod(data, 0).options.map(option => option.name),
+    ["当天", "近3天", "近7天", "近30天", "近90天"]);
+  for (const [index, count] of [1, 2, 4, 5, 6].entries()) {
+    assert.deepEqual(trafficPeriod(data, index).daily, daily.slice(0, count));
+  }
+});
+
+test("明细独立校验日期和字节数, 区分零流量, 读取中, 读取失败和缺少旧版明细", async t => {
+  const ready = { state: "ready", upload: 0, download: 0 };
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json({
+    ...sample,
+    daily: [
+      null, { ...ready, date: "2026-12-19" }, { ...ready, date: "2026-12-18" },
+      { ...ready, date: "2026-12-17" }, { ...ready, date: "2026-12-17", upload: 200 },
+      { ...ready, date: "2026-12-16", state: "loading" }, { date: "2026-12-15", state: "incomplete" },
+      { ...ready, date: "2026-12-14", download: -1 }, { ...ready, date: "2026-12-13", upload: 2 ** 53 },
+      { date: "2026-12-12", state: "unknown" }, { ...ready, date: "2026-11-31" },
+      { date: "2026-09-20", state: "unavailable" }, { ...ready, date: "2026-09-19" },
+    ],
+  }));
+  const today = { date: "2026-12-18", state: "ready", ...sample.totals[0] };
+  assert.deepEqual((await loadTraffic(mac))?.daily, [
+    today, { date: "2026-12-17", ...ready }, { date: "2026-12-16", state: "loading" },
+    ...[15, 14, 13, 12].map(day => ({ date: "2026-12-" + day, state: "incomplete" })),
+    { date: "2026-09-20", state: "unavailable" },
+  ]);
+  api.mock.mockImplementation(() => Response.json({ ...sample, daily: [], states: ["ready", ...Array(4).fill("loading")] }));
+  const loading = await loadTraffic(mac);
+  assert.deepEqual(loading?.daily, [today]);
+  assert.equal(loading?.totals[4], null);
+});
+
+test("兼容旧版流量响应时只提供前四档, 从近90天切回当天", async t => {
+  const api = t.mock.method(globalThis, "fetch");
+  for (const daily of [undefined, null, "invalid"]) {
+    api.mock.mockImplementation(() => Response.json({ ...sample, daily }));
+    const legacy = await loadTraffic(mac);
+    assert.ok(legacy);
+    assert.equal(trafficPeriod(legacy, 3).index, 3);
+    const { options, index } = trafficPeriod(legacy, 4);
+    assert.equal(options.length, 4);
+    assert.equal(index, 0);
+  }
 });
 
 test("流量存储告警独立校验, 零可用空间也提示, 保留统计和速率", async t => {

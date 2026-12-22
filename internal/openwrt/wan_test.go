@@ -43,9 +43,12 @@ func TestWANRate(t *testing.T) {
 		check := func(download float64, wait time.Duration) {
 			t.Helper()
 			start := time.Now()
-			got := s.rate(t.Context(), wan)
+			got, traffic := s.sample(t.Context(), wan)
 			if got == nil || got.Download != download || got.Upload != download*2 || time.Since(start) != wait {
 				t.Fatalf("rate %+v after %v, want %g down and %g up after %v", got, time.Since(start), download, download*2, wait)
+			}
+			if traffic == nil || traffic.Download != current.rx || traffic.Upload != current.tx {
+				t.Fatalf("traffic %+v, want current counters %+v", traffic, current)
 			}
 		}
 		const warmup = 250 * time.Millisecond
@@ -65,12 +68,13 @@ func TestWANRate(t *testing.T) {
 		current.tx = 0
 		check(40, warmup)
 		wan.Device = "pppoe-wan"
+		current = wanBytes{rx: 1 << 35, tx: 1 << 33}
 		check(40, warmup)
 		wan.Uptime = 1
 		check(40, warmup)
 		wan.Up = false
-		if s.rate(t.Context(), wan) != nil {
-			t.Fatal("offline WAN returned a rate")
+		if rate, traffic := s.sample(t.Context(), wan); rate != nil || traffic != nil {
+			t.Fatal("offline WAN returned readings")
 		}
 		wan.Up = true
 		check(40, warmup)
@@ -88,14 +92,19 @@ func TestWANConcurrentSampling(t *testing.T) {
 			}
 			return wanBytes{rx: reads * 300}, true
 		}}
-		results := make(chan *WANRate, 2)
+		results := make(chan Interface, 2)
 		for range cap(results) {
-			go func() { results <- s.rate(t.Context(), wan) }()
+			go func() {
+				rate, traffic := s.sample(t.Context(), wan)
+				results <- Interface{Rate: rate, Traffic: traffic}
+			}()
 		}
 		// 两个页面共用两次读取.
 		for range cap(results) {
-			if got := <-results; got == nil || got.Download != 1200 || got.Upload != 0 {
-				t.Fatalf("shared rate: %+v", got)
+			got := <-results
+			if got.Rate == nil || got.Rate.Download != 1200 || got.Rate.Upload != 0 ||
+				got.Traffic == nil || *got.Traffic != (Traffic{Download: 600}) {
+				t.Fatalf("shared rate and traffic: %+v, %+v", got.Rate, got.Traffic)
 			}
 		}
 		if reads != 2 {
@@ -103,8 +112,8 @@ func TestWANConcurrentSampling(t *testing.T) {
 		}
 		// 下一轮的采样间隔包含读取花费的 50ms.
 		time.Sleep(250 * time.Millisecond)
-		if got := s.rate(t.Context(), wan); got == nil || got.Download != 1000 {
-			t.Fatalf("delayed rate: %+v", got)
+		if rate, traffic := s.sample(t.Context(), wan); rate == nil || rate.Download != 1000 || traffic == nil || traffic.Download != 900 {
+			t.Fatalf("delayed rate and traffic: %+v, %+v", rate, traffic)
 		}
 	})
 }
@@ -114,17 +123,22 @@ func TestWANRateUnavailable(t *testing.T) {
 		wan := Interface{Up: true, Device: "eth1"}
 		available := false
 		s := wanSampler{read: func(string) (wanBytes, bool) { return wanBytes{}, available }}
-		if s.rate(t.Context(), wan) != nil {
-			t.Fatal("missing counters returned a rate")
+		if rate, traffic := s.sample(t.Context(), wan); rate != nil || traffic != nil {
+			t.Fatal("missing counters returned readings")
 		}
 		available = true
-		if s.rate(t.Context(), Interface{Up: true}) != nil {
-			t.Fatal("missing device returned a rate")
+		if rate, traffic := s.sample(t.Context(), Interface{Up: true}); rate != nil || traffic != nil {
+			t.Fatal("missing device returned readings")
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
-		if s.rate(ctx, wan) != nil || ctx.Err() == nil {
-			t.Fatal("sampling should stop at the request deadline")
+		if rate, traffic := s.sample(ctx, wan); rate != nil || ctx.Err() == nil || traffic == nil || *traffic != (Traffic{}) {
+			t.Fatalf("expected zero counters at deadline, got %+v, %+v, %v", rate, traffic, ctx.Err())
+		}
+		time.Sleep(time.Second)
+		available = false
+		if rate, traffic := s.sample(t.Context(), wan); rate != nil || traffic != nil {
+			t.Fatal("failed WAN read returned stale readings")
 		}
 	})
 }

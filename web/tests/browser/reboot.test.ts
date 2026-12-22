@@ -1,183 +1,135 @@
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
-import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser } from "playwright";
-import type { RebootPlan } from "../../src/api/reboot.ts";
+import type { Task, TaskUpdate, Target } from "../../src/api/tasks.ts";
 import { openRouter } from "./router.ts";
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-const endpoint = "**/api/session/reboot-plan";
-const initial = { enabled: true, time: "04:00", days: [1, 3, 5] };
-const routerTime = "2026-12-20T09:10:11+08:00";
-type PlanUpdate = RebootPlan & { expected: RebootPlan };
+const clock = { time: 1800000000, timezone: "Asia/Shanghai" };
+const next = [1, 2, 3].map(day => clock.time + day * 86400);
+const preset: Task = {
+  action: "reboot", name: "重启路由器", id: "a".repeat(32), revision: "b".repeat(64), timezone: clock.timezone,
+  plans: [{ kind: "week", cron: "0 4 * * 1,3,0", enabled: true }], next, last: null,
+};
 
-async function openPlan(t: TestContext, width = 1280) {
+async function openTasks(t: TestContext, width: number, task?: Task) {
   const page = await browser.newPage({
-    viewport: { width, height: 640 }, hasTouch: true, isMobile: width < 980, reducedMotion: "reduce", locale: "zh-CN",
+    viewport: { width, height: 710 }, hasTouch: true, isMobile: width < 980, reducedMotion: "reduce", locale: "zh-CN",
   });
   t.after(() => page.close());
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(6000);
   await openRouter(page);
-  await page.evaluate(() => { location.hash = "reboot-plan"; });
-  const time = page.getByLabel("重启时间", { exact: true });
-  assert.equal(await time.inputValue(), initial.time);
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const saved = page.getByText("已保存", { exact: true });
-  return { page, time, button, saved };
-}
-
-for (const manual of [false, true]) {
-  test(manual ? "重启计划核对断连后保留编辑时间, 重新核对只读取计划" : "重启计划保存断连后自动核对已保存的计划", async t => {
-    const { page, time, button, saved } = await openPlan(t);
-
-    // 路由器已写入计划, 但浏览器在收到成功响应前断连.
-    const methods: string[] = [];
-    const writes: PlanUpdate[] = [];
-    await page.route(endpoint, route => {
-      const req = route.request();
-      methods.push(req.method());
-      if (req.method() === "PUT") {
-        writes.push(req.postDataJSON());
-        return route.abort("connectionreset");
-      }
-      if (manual && methods.length === 2) return route.abort("connectionreset");
-      const { enabled, time, days } = writes[0];
-      return route.fulfill({ json: { enabled, time, days, routerTime } });
-    });
-
-    await time.fill("06:35");
-    await button("保存").click();
-    if (manual) {
-      const retry = button("重新核对");
-      await retry.waitFor();
-      assert.deepEqual(methods, ["PUT", "GET"]);
-      assert.equal(await time.inputValue(), "06:35");
-      assert.equal(await page.locator(".plan-summary").count(), 0);
-      assert.ok(await time.isDisabled());
-      await retry.click();
-    }
-    await saved.waitFor();
-    assert.equal(await page.locator(".next-time").innerText(), "06:35");
-    assert.deepEqual(writes, [{ ...initial, time: "06:35", expected: initial }]);
-    assert.deepEqual(methods, manual ? ["PUT", "GET", "GET"] : ["PUT", "GET"]);
-  });
-}
-
-test("计划保存失败后保留停用草稿, 用户再次保存后更新计划", async t => {
-  const { page, button, saved } = await openPlan(t, 320);
-  const writes: PlanUpdate[] = [];
-  const paused = { ...initial, enabled: false };
-  await page.route(endpoint, route => {
+  const state = { task, saves: [] as TaskUpdate[], reboots: [] as Target[], scripts: 0, disconnect: false };
+  await page.route("**/api/session/tasks**", route => {
     const req = route.request();
-    assert.equal(req.method(), "PUT");
-    writes.push(req.postDataJSON());
-    if (writes.length === 1) return route.fulfill({
-      status: 503, headers: { "X-Request-ID": "0123456789abcdef" },
-    });
-    return route.fulfill({ json: { ...paused, routerTime } });
+    const action = new URL(req.url()).pathname.split("/").at(-1);
+    const { task } = state;
+    if (action === "tasks") return route.fulfill({ json: { ...clock, interpreters: [], tasks: task ? [task] : [] } });
+    const body = req.postDataJSON();
+    if (action === "history") return route.fulfill({ json: [] });
+    if (action === "preview") return route.fulfill({ json: { ...clock, next: body.plans[0]?.enabled ? next : [] } });
+    if (action === "detail") return route.fulfill({ json: task });
+    if (action === "run") state.scripts++;
+    if (action === "save") state.saves.push(body);
+    if (action === "reboot") state.reboots.push(body);
+    if (body.revision !== (task?.revision ?? "")) return route.fulfill({ status: 412 });
+    if (action === "save") {
+      state.task = { ...preset, ...body, id: preset.id, revision: "d".repeat(64) };
+      return state.disconnect ? route.abort("connectionreset") : route.fulfill({ json: { id: preset.id } });
+    }
+    if (action === "reboot") return route.abort("connectionreset");
+    if (action === "delete") {
+      state.task = undefined;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ status: 400 });
   });
-  await page.locator(".plan-form .switch__control").tap();
-  await button("保存").tap();
-  await page.getByText(/重启计划操作失败, 请稍后重试.*0123456789abcdef/).waitFor();
-  assert.equal(await page.locator(".plan-form .switch input").isChecked(), false);
-  assert.equal(await page.locator(".next-time").innerText(), initial.time);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  assert.deepEqual(writes, [{ ...paused, expected: initial }]);
-  await button("保存").tap();
-  await saved.waitFor();
-  await page.locator(".plan-summary").getByText("已关闭").waitFor();
-  assert.deepEqual(writes, Array(2).fill({ ...paused, expected: initial }));
-});
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.evaluate(() => { location.hash = "tasks"; });
+  await button("新建任务").waitFor();
+  const time = page.getByLabel("计划 1 运行时间");
+  const save = async () => {
+    await button("保存任务").click();
+    await button("确认保存").click();
+  };
+  return { page, time, button, state, save };
+}
 
-test("断连后计划不一致时更新路由器预览并保留用户编辑", async t => {
-  const { page, time, button, saved } = await openPlan(t, 320);
-  await time.fill("06:35");
-  const methods: string[] = [];
-  await page.route(endpoint, route => {
-    methods.push(route.request().method());
-    if (route.request().method() === "PUT") return route.abort("connectionreset");
-    return route.fulfill({ json: { ...initial, time: "05:30", routerTime } });
-  });
-  await button("保存").click();
-  await page.getByText(/计划与提交内容不同/).waitFor();
-  assert.equal(await time.inputValue(), "06:35");
-  assert.equal(await page.locator(".next-time").innerText(), "05:30");
-  assert.equal(await saved.count(), 0);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await button("还原").click();
-  assert.equal(await time.inputValue(), "05:30");
-  assert.deepEqual(methods, ["PUT", "GET"]);
-});
-
-for (const mobile of [false, true]) {
-  test(mobile ? "手机保存旧计划遇到冲突, 重试核对后可还原最新计划" : "手机停用计划后, 电脑保留时间草稿并在用户确认后保存", async t => {
-    const editor = await openPlan(t, mobile ? 320 : 1280);
-    const other = await openPlan(t, mobile ? 1280 : 320);
-    const { page, button, time, saved } = editor;
-    const writes: PlanUpdate[] = [];
-    let current = initial;
-    let reads = 0;
-    // 两端已读到同一份计划. 模拟路由器按原计划检查写入, 冲突时返回 412.
-    for (const view of [editor, other]) {
-      await view.page.route(endpoint, route => {
-        const req = route.request();
-        if (req.method() === "PUT") {
-          const body: PlanUpdate = req.postDataJSON();
-          writes.push(body);
-          if (!isDeepStrictEqual(body.expected, current)) return route.fulfill({ status: 412 });
-          current = { enabled: body.enabled, time: body.time, days: body.days };
-        } else {
-          reads++;
-          if (mobile && reads === 1) return route.fulfill({ status: 503 });
-        }
-        return route.fulfill({ json: { ...current, routerTime } });
-      });
-    }
-
-    await time.fill("03:00");
-    await other.page.locator(".plan-form .switch__control").tap();
-    await other.time.fill("05:30");
-    await other.button("周日").tap();
-    await other.button("保存").tap();
-    await other.saved.waitFor();
-    const paused = { enabled: false, time: "05:30", days: [1, 3, 5, 7] };
-    const draft = { ...initial, time: "03:00" };
-    await button("保存").tap();
-    if (mobile) {
-      await button("重新核对").waitFor();
-      assert.ok(await time.isDisabled());
-      assert.equal(reads, 1);
-      await button("重新核对").tap();
-    }
-
-    const conflict = page.locator(".plan-conflict");
-    const enabled = page.locator(".plan-form .switch input");
-    await conflict.waitFor();
-    if (!mobile) assert.match(await conflict.innerText(), /重启计划已变更/);
-    assert.match(await conflict.innerText(), /已关闭.*05:30.*周一.*周三.*周五.*周日/s);
-    assert.ok(await conflict.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    assert.equal(await time.inputValue(), draft.time);
-    assert.ok(await enabled.isChecked());
-    assert.equal(await saved.count(), 0);
-    assert.equal(reads, mobile ? 2 : 1);
-    assert.deepEqual(writes, [{ ...paused, expected: initial }, { ...draft, expected: initial }]);
-    assert.deepEqual(current, paused);
-    if (mobile) {
-      await button("还原").tap();
-      assert.equal(await time.inputValue(), paused.time);
-      assert.equal(await enabled.isChecked(), false);
-      assert.ok(await button("保存").isDisabled());
-      assert.equal(writes.length, 2);
-    } else {
-      await button("确认保存").click();
-      await saved.waitFor();
-      assert.deepEqual(writes.slice(2), [{ ...draft, expected: paused }]);
-      assert.deepEqual(current, draft);
-    }
-    await conflict.waitFor({ state: "hidden" });
+for (const width of [320, 1280]) {
+  test(width + "px 从预设新建重启任务, 保留停用计划, 仅提交内置动作", async t => {
+    const { page, button, time, state } = await openTasks(t, width);
+    await button("新建任务").tap();
+    await page.getByRole("menuitem", { name: "重启路由器", exact: true }).tap();
+    assert.equal(await time.inputValue(), "04:00");
+    assert.equal(await page.locator(".task-rule .switch input").isChecked(), false);
+    assert.equal(await page.getByLabel("脚本内容").count(), 0);
+    assert.equal(await page.getByText("解释器", { exact: true }).count(), 0);
+    await page.getByLabel("任务名称", { exact: true }).fill("凌晨重启");
+    await time.fill("03:25");
+    await page.locator(".task-rule .switch__control").tap();
+    await button("添加计划").tap();
+    await page.locator(".task-rule .switch__control").last().tap();
+    await page.locator(".task-times time").last().waitFor();
+    await button("保存任务").tap();
+    const dialog = page.getByRole("dialog");
+    assert.match(await dialog.innerText(), /每天 03:25.*重启期间网络会短暂中断/s);
+    assert.ok(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".task-editor,.task-rule,.card,.modal__dialog")]
+      .every(el => el.scrollWidth <= el.clientWidth + 1)));
+    assert.equal(state.saves.length, 0);
+    await button("确认保存").tap();
+    await page.getByText("已保存", { exact: true }).waitFor();
+    assert.deepEqual(state.saves, [{
+      id: "", revision: "", timezone: clock.timezone, name: "凌晨重启", action: "reboot",
+      plans: [{ kind: "daily", cron: "25 3 * * *", enabled: true }, { kind: "daily", cron: "0 3 * * *", enabled: false }],
+    }]);
+    await button("任务列表").tap();
+    await page.getByText("预设 · 重启路由器", { exact: true }).waitFor();
+    await button("立即重启 凌晨重启").tap();
+    await dialog.getByText("取消", { exact: true }).tap();
+    await button("删除 凌晨重启").tap();
+    assert.doesNotMatch(await dialog.innerText(), /脚本/);
+    await button("确认删除").tap();
+    await page.getByText("暂无定时任务").waitFor();
+    assert.equal(state.scripts + state.reboots.length, 0);
   });
 }
+
+test("旧重启任务的周日计划, 多端冲突核对及保存断连回读", async t => {
+  const { page, time, button, state, save } = await openTasks(t, 390, preset);
+  await button("编辑 重启路由器").click();
+  assert.equal(await button("周日").getAttribute("aria-pressed"), "true");
+  await time.fill("06:35");
+  state.task = { ...preset, name: "另一端重启", revision: "c".repeat(64) };
+  await save();
+  await page.getByText(/当前任务 另一端重启/).waitFor();
+  assert.equal(await time.inputValue(), "06:35");
+  assert.ok(await button("保存任务").isDisabled());
+  await button("保留草稿").click();
+  state.disconnect = true;
+  await save();
+  await page.getByText("已保存", { exact: true }).waitFor();
+  assert.deepEqual(state.saves.map(s => s.revision), [preset.revision, "c".repeat(64)]);
+  assert.deepEqual(state.task.plans, [{ kind: "week", cron: "35 6 * * 1,3,0", enabled: true }]);
+  assert.equal(state.scripts + state.reboots.length, 0);
+});
+
+test("确认重启绑定打开时的任务版本, 过期后需重新确认, 断连只等待路由器恢复", async t => {
+  const { page, button, state } = await openTasks(t, 320, preset);
+  await button("立即重启 重启路由器").tap();
+  assert.equal(state.reboots.length, 0);
+  state.task = { ...preset, name: "新任务名", revision: "c".repeat(64) };
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator(".task-name").filter({ hasText: "新任务名" }).waitFor();
+  await button("确认重启").tap();
+  await page.getByText(/重启任务已变更/).waitFor();
+  assert.deepEqual(state.reboots, [{ id: preset.id, revision: preset.revision }]);
+  await button("关闭").tap();
+  await button("立即重启 新任务名").tap();
+  await button("确认重启").tap();
+  await page.getByText(/正在等待路由器恢复连接/).waitFor();
+  assert.deepEqual(state.reboots.slice(1), [{ id: preset.id, revision: state.task.revision }]);
+  assert.equal(state.scripts, 0);
+});

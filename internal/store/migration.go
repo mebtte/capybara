@@ -23,7 +23,7 @@ type Migration struct {
 
 // Prepare 返回后由调用方 defer Close, 启动中断时 SQLite 会回滚未提交的迁移.
 func Prepare(path string) (*Migration, error) {
-	db, err := connect(path)
+	db, err := OpenPrivate(path)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +68,12 @@ func migrate(tx *sql.Tx) error {
 	}
 	// 新库和已有的 10/11 版库在启动事务内一并初始化连接历史, 设备别名和待恢复的清理任务.
 	if _, err := tx.Exec(deviceHistorySchema + deviceAliasSchema + deviceCleanupSchema); err != nil {
+		return err
+	}
+	if err := migrateTrafficArchive(tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(wanSchema); err != nil {
 		return err
 	}
 	// 只在待清理任务中记录设备代理的原版本, 代理配置由独立服务持有.

@@ -9,7 +9,7 @@ export function proxyState(): ProxyState {
     },
     task: { state: "idle" },
     subscriptions: ["A", "B"].map((name, i) => ({
-      id: "s" + i, name: "订阅 " + name, revision: "2".repeat(32), autoUpdate: true,
+      id: "s" + i, name: "订阅 " + name, revision: "2".repeat(32), autoUpdate: true, updateHours: 24,
       updatedAt: 1750000000, nextAt: 1750086400, total: 536870912, used: 100000,
       nodes: [{ name: "香港 01", delay: 31 + i, alive: true }, { name: "东京", delay: 0, alive: false }],
       current: "香港 01",
@@ -21,6 +21,6 @@ export function proxyState(): ProxyState {
       { id: "g1", name: "已失效", revision: "4".repeat(32), strategy: "url-test", members: [{ subscription: "s0", node: "旧节点" }] },
     ],
     devices: [],
-    rules: { direct: ["example.org"], proxy: ["203.0.113.12"], revision: "5".repeat(32) },
+    rules: { direct: ["example.org"], proxy: ["203.0.113.12"], revision: "5".repeat(32), updateRevision: "6".repeat(32) },
   };
 }

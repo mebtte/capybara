@@ -1,0 +1,38 @@
+.device-usage { display: contents; }
+.device-policies { @apply col-start-2 row-start-2 flex flex-wrap items-center gap-1; }
+.online-rows .device-line {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(150px, .9fr) minmax(120px, .85fr) minmax(100px, .7fr) 16px;
+}
+.online-rows .device-heading { grid-area: 1 / 1; }
+.online-rows .device-address { @apply col-start-1 row-start-2 text-xs text-muted; }
+.online-rows .device-link { @apply col-start-2 row-start-1 gap-1.5; }
+.device-link bdi { @apply truncate; }
+.device-link small { @apply shrink-0 text-xs text-muted; }
+.device-link svg { flex-shrink: 0; }
+.device-signal { @apply col-start-2 row-start-2 pl-[22px] text-xs text-muted tabular-nums; }
+.device-duration { @apply col-start-3 row-start-1 tabular-nums; }
+.device-duration span { display: none; }
+.online-rows .device-policies { grid-column: 3; }
+.device-rates { @apply col-start-4 row-span-2 row-start-1 grid gap-1 text-sm tabular-nums; }
+.device-rates span { @apply flex items-center gap-1; }
+.device-rates .arrow { @apply m-0 size-4 rotate-90 text-accent; }
+.device-rates span + span .arrow { @apply -rotate-90 text-muted; }
+.online-rows .device-traffic { @apply col-start-5 row-start-1; }
+.online-rows .device-summary .chevron { grid-column: 6; }
+
+/* 窄屏按识别信息, 在线时长和流量分行. 超长速率值和已设置的策略单独换行. */
+@container (max-width: 740px) {
+  .online-rows .device-columns, .device-signal { display: none; }
+  .online-rows .device-line.device-summary { @apply grid-cols-[minmax(0,1fr)_minmax(0,1fr)_1rem] gap-x-2 px-0; }
+  .online-rows .device-summary .chevron { grid-column: 3; }
+  .online-rows .device-link { @apply max-w-full justify-self-end text-muted; }
+  .online-rows .device-duration { @apply col-start-2 row-start-2 justify-self-end text-xs text-muted; }
+  .device-duration span, .online-rows .device-traffic span { display: inline; }
+  .online-rows .device-usage { @apply col-span-2 row-start-3 flex flex-wrap items-center justify-between gap-1 text-xs; }
+  .online-rows .device-rates { @apply flex flex-wrap gap-x-2 text-xs; }
+  .device-rates span { @apply gap-0.5; }
+  .device-rates .arrow { @apply size-3.5; }
+  .online-rows .device-traffic { @apply ml-auto text-muted; }
+  .online-rows .device-policies { @apply col-span-2 row-start-4; }
+  .device-rows:not(.online-rows) .device-policies { @apply col-span-2 row-start-4; }
+}

@@ -78,7 +78,7 @@ func (a *api) clearDeviceField(ctx context.Context, job store.DeviceCleanup, com
 			return a.proxy.Recover(ctx)
 		}
 		// 调用方已独占设备编辑锁, 与普通设置共用版本核对和恢复操作.
-		err := a.proxy.Execute(ctx, proxy.Command{Action: "device", MAC: job.MAC, Revision: job.ProxyRevision, Mode: "direct"}, nil, func(string) {})
+		err := a.proxy.Execute(ctx, proxy.Command{Action: "device", MAC: job.MAC, Revision: job.ProxyRevision, Mode: "direct"}, nil, nil)
 		a.proxyResult(err)
 		return err
 	case job.Hostname != "":

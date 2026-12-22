@@ -70,7 +70,7 @@ func (c *Client) DeviceIP(ctx context.Context, mac string) (DeviceIPState, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	unlock, err := lockDeviceDHCP(ctx)
+	unlock, err := c.lockDeviceDHCP(ctx)
 	if err != nil {
 		return DeviceIPState{}, err
 	}
@@ -90,7 +90,7 @@ func (c *Client) SetDeviceIP(ctx context.Context, mac, revision, ip string) (Dev
 	}
 	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
-	unlock, err := lockDeviceDHCP(ctx)
+	unlock, err := c.lockDeviceDHCP(ctx)
 	if err != nil {
 		return DeviceIPState{}, err
 	}

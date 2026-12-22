@@ -90,7 +90,7 @@ func TestDeviceHistoryDelete(t *testing.T) {
 		t.Fatalf("forget after confirmation: %v, %v", ok, err)
 	}
 	checkDeviceHistory(t, db)
-	if archive, err := db.TrafficArchive(ctx); err != nil || !reflect.DeepEqual(archive.Totals, totals) {
-		t.Fatalf("traffic after deletion: %+v, %v", archive.Totals, err)
+	if archive, err := db.TrafficArchive(ctx); err != nil || !reflect.DeepEqual(archive.Daily["2026-01-01"], totals) {
+		t.Fatalf("traffic after deletion: %+v, %v", archive.Daily, err)
 	}
 }

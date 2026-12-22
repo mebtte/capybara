@@ -2,7 +2,6 @@ package openwrt
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 )
@@ -73,14 +72,14 @@ type DeviceInventory struct {
 }
 
 func (c *Client) DeviceInventory(ctx context.Context) (DeviceInventory, error) {
-	snapshot, err := c.readDeviceSnapshot(ctx, deviceInventoryCode)
+	snapshot, online, err := c.readOnlineDevices(ctx, deviceInventoryCode)
 	if err != nil {
 		return DeviceInventory{}, err
 	}
 	slices.SortFunc(snapshot.Limits, func(a, b DeviceLimit) int { return strings.Compare(a.MAC, b.MAC) })
 	// 可疑配置仍保留管理入口. 全局错误暂停清理, DHCP 歧义只影响对应设备.
 	result := DeviceInventory{
-		Online: snapshot.devices(os.DirFS("/sys/class/net")),
+		Online: online,
 		Zone:   snapshot.Zone,
 		ConfigError: snapshot.ConfigError || snapshot.Settings == nil || snapshot.Limits == nil ||
 			!validLimits(snapshot.Limits) || validateDeviceBlocks(snapshot.Blocks) != nil,

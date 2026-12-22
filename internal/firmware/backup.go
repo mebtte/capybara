@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"capybara/internal/layout"
@@ -46,10 +47,13 @@ func buildBackup(ctx context.Context, root, dir, native string, snapshot func(co
 	// 路由器依次解包. 在体积较大的程序之前还原网络和登录配置.
 	err = copyNative(ctx, tw, root, native, history)
 	if err == nil {
-		err = addInstallation(tw, root, db)
+		err = addInstallation(ctx, tw, root, db)
 	}
 	if err == nil {
 		err = history.write(ctx, tw, root)
+	}
+	if err == nil {
+		err = checkSyncPending(root)
 	}
 	if err := errors.Join(err, tw.Close(), gz.Close(), out.Close(), ctx.Err()); err != nil {
 		return "", err
@@ -60,17 +64,22 @@ func buildBackup(ctx context.Context, root, dir, native string, snapshot func(co
 // 用户可能已在 sysupgrade.conf 登记程序和数据库, 这些文件采用同一次快照.
 func replacedBySnapshot(name string) bool {
 	switch name {
-	case layout.Program, layout.Bin, layout.Init, layout.Script, layout.Data, layout.DataLink,
+	case layout.Program, layout.Bin, layout.Init, layout.Script, layout.Data, layout.DataLink, proxyConfig,
 		"/etc/rc.d/S95capybara", "/etc/rc.d/K10capybara":
 		return true
 	}
 	for _, dir := range []string{layout.Data, layout.DataLink} {
-		switch strings.TrimPrefix(name, dir+"/") {
+		base, ok := strings.CutPrefix(name, dir+"/")
+		if !ok {
+			continue
+		}
+		switch base {
 		case "capybara.db", "capybara.db-journal", "capybara.db-shm", "capybara.db-wal":
 			return true
 		}
+		return taskData.MatchString(base) || webDAVData(base)
 	}
-	return false
+	return cronTemp.MatchString(name) || slices.Contains(syncJournals, name)
 }
 
 func copyNative(ctx context.Context, dst *tar.Writer, root, native string, history historyFiles) error {
@@ -84,6 +93,12 @@ func copyNative(ctx context.Context, dst *tar.Writer, root, native string, histo
 		return err
 	}
 	defer gz.Close()
+	// 原生清单可能先恢复代理二进制或脚本. 在解包其内容前创建私有目录.
+	if history[proxyConfig] != nil {
+		if err := dst.WriteHeader(&tar.Header{Name: proxyDir[1:] + "/", Typeflag: tar.TypeDir, Mode: 0700}); err != nil {
+			return err
+		}
+	}
 	src := tar.NewReader(gz)
 	entries := make(map[string]string)
 	for {
@@ -130,8 +145,8 @@ func checkNative(root string, entries map[string]string) error {
 			return os.ErrInvalid
 		}
 	}
-	// 管理入口和限速脚本已由 keep.d 登记. 新布局还需同时保留链接指向的文件.
-	for _, group := range [][]string{openwrt.AccessAssetPaths, {openwrt.LimitHookPath, openwrt.LimitKeepPath}} {
+	// DoH、管理入口和限速脚本已由 keep.d 登记. 新布局还需同时保留链接指向的文件.
+	for _, group := range [][]string{openwrt.DoHAssetPaths, openwrt.AccessAssetPaths, {openwrt.LimitHookPath, openwrt.LimitKeepPath}} {
 		for _, name := range group {
 			if _, err := os.Lstat(filepath.Join(root, name)); os.IsNotExist(err) {
 				continue
@@ -143,6 +158,9 @@ func checkNative(root string, entries map[string]string) error {
 				return os.ErrInvalid
 			}
 			if target != "" {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(name), target)
+				}
 				if link, ok := entries[target]; !ok || link != "" {
 					return os.ErrInvalid
 				}

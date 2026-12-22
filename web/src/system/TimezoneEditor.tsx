@@ -89,7 +89,7 @@ export function TimezoneEditor({ saved, apply }: Props) {
                   </div>
                 )}
                 <TimezonePicker zones={saved.zones} value={draft} busy={busy || needsReload} onChange={edit} />
-                <p className="text-xs text-muted">重启计划将按新时区的本地时间执行.</p>
+                <p className="text-xs text-muted">定时任务将按新时区的本地时间执行.</p>
                 {failure && <p className="text-danger wrap-anywhere">{failure}</p>}
               </Modal.Body>
               <Modal.Footer>

@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { changeProxy, loadProxy, type ProxyChange, type ProxyState } from "../api/proxy";
 import { message, SessionError } from "../api/session";
 
 export type SessionChange = (session: null) => void;
+
+const preparation: Partial<Record<ProxyChange["action"], string>> = {
+  "refresh-rules": "正在更新域名和 IP 规则库",
+  install: "正在准备安装 Mihomo",
+  "check-update": "正在检查 Mihomo 更新",
+  update: "正在准备更新 Mihomo",
+};
 
 export interface ProxyPanel {
   state: ProxyState;
@@ -11,18 +18,19 @@ export interface ProxyPanel {
   error: string;
   save: (command: ProxyChange) => Promise<boolean>;
   clearError: () => void;
+  reload: () => void;
 }
 
 // 所有操作共用一项后台任务. 页面可见时定期读取, 任务进行中提高刷新频率.
 export function useProxy(onChange: SessionChange, interval: number) {
   const [state, setState] = useState<ProxyState>();
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<ProxyChange["action"]>();
   const [error, setError] = useState("");
   const [readError, setReadError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const submitted = useRef(false);
   const pending = useRef<AbortController | undefined>(undefined);
-  const busy = sending || state?.task.state === "running";
+  const busy = !!sending || state?.task.state === "running";
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -58,15 +66,13 @@ export function useProxy(onChange: SessionChange, interval: number) {
     };
   }, [attempt, interval, onChange]);
 
-  function retry() {
-    setAttempt(n => n + 1);
-  }
+  const retry = useCallback(() => setAttempt(n => n + 1), []);
   async function save(command: ProxyChange) {
     if (submitted.current || busy) return false;
     // 中止先前的读取, 防止旧请求迟到覆盖刚保存的状态.
     pending.current?.abort();
     submitted.current = true;
-    setSending(true);
+    setSending(command.action);
     setError("");
     try {
       const result = await changeProxy(command);
@@ -83,10 +89,15 @@ export function useProxy(onChange: SessionChange, interval: number) {
       return false;
     } finally {
       submitted.current = false;
-      setSending(false);
+      setSending(undefined);
       retry();
     }
   }
-  const panel = state && { state, onChange, busy, save, error, clearError: () => setError("") };
+  // 请求受理前先显示准备阶段. 保留上次读到的状态, 请求失败后仍可重试.
+  const progress = sending && preparation[sending];
+  const view: ProxyState | undefined = state && progress
+    ? { ...state, task: { state: "running", action: sending, progress } }
+    : state;
+  const panel = view && { state: view, onChange, busy, save, error, clearError: () => setError(""), reload: retry };
   return { panel, error: readError || error, retry };
 }

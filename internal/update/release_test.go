@@ -30,7 +30,7 @@ func redirect(url string) *http.Response {
 func metadata(content string) string {
 	return fmt.Sprintf(`{"tag_name":"1.12.3","draft":false,"prerelease":false,"assets":[
 		{"name":"other"},
-		{"name":"capybara-linux-arm64.tar.gz","state":"uploaded","size":%d,"digest":"sha256:%x",
+		{"name":"capybara-1.12.3-linux-arm64.tar.gz","state":"uploaded","size":%d,"digest":"sha256:%x",
 		"browser_download_url":"https://example.invalid/untrusted"}
 	]}`, len(content), sha256.Sum256([]byte(content)))
 }
@@ -70,7 +70,9 @@ func TestLatestInvalidMetadata(t *testing.T) {
 		{`"draft":false`, `"draft":true`},
 		{`"prerelease":false`, `"prerelease":true`},
 		{"arm64", "amd64"},
-		{"other", "capybara-linux-arm64.tar.gz"},
+		{"capybara-1.12.3-", "capybara-1.12.4-"},
+		{"capybara-1.12.3-", "capybara-"},
+		{"other", "capybara-1.12.3-linux-arm64.tar.gz"},
 		{"uploaded", "open"},
 		{`"size":3`, `"size":0`},
 		{`"size":3`, `"size":67108865`},

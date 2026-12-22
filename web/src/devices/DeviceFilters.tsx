@@ -8,6 +8,16 @@ interface Props {
   onChange: (next: Filters) => void;
 }
 
+export function TrafficSort({ value, onChange, header }: Pick<Props, "value" | "onChange"> & { header?: boolean }) {
+  return (
+    <Button size="sm" className="device-sort" variant={value.trafficDesc ? "primary" : header ? "ghost" : "secondary"}
+      aria-label="近3天流量从高到低" aria-pressed={value.trafficDesc}
+      onPress={() => onChange({ ...value, trafficDesc: !value.trafficDesc })}>
+      <Icon name="sortDescending" />近3天流量
+    </Button>
+  );
+}
+
 export function DeviceFilters({ value, result, onChange }: Props) {
   return (
     <div className="device-filters">
@@ -27,9 +37,10 @@ export function DeviceFilters({ value, result, onChange }: Props) {
         onChange={search => onChange({ ...value, search })}>
         <InputGroup fullWidth>
           <InputGroup.Prefix><Icon name="search" /></InputGroup.Prefix>
-          <InputGroup.Input type="search" placeholder="别名, 设备名, IP, MAC" autoComplete="off" />
+          <InputGroup.Input type="search" placeholder="搜索设备" title="别名, 设备名, IP, MAC" autoComplete="off" />
         </InputGroup>
       </TextField>
+      <TrafficSort value={value} onChange={onChange} />
     </div>
   );
 }

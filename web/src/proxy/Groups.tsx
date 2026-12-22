@@ -1,10 +1,12 @@
-import { Button, Card, Chip, Input, Label, ListBox, Select, TextField } from "@heroui/react";
+import { Button, Input, Label, ListBox, Select, TextField } from "@heroui/react";
 import { useState } from "react";
 import type { Group } from "../api/proxy";
 import { Editor, type DialogProps } from "./Editor";
 import { Members } from "./Members";
-import { currentNode, inventory } from "./model";
+import { NodeList } from "./NodeList";
+import { groupRows } from "./nodeRows";
 import { DeleteOutlet, OutletHeader } from "./Outlets";
+import { OutletTabs } from "./OutletTabs";
 import type { ProxyPanel } from "./useProxy";
 
 type Dialog = { edit?: Group } | { remove: Group };
@@ -43,7 +45,6 @@ function GroupEditor({ original, ...props }: DialogProps & { original?: Group })
 export function Groups({ panel }: { panel: ProxyPanel }) {
   const { state, busy } = panel;
   const [dialog, setDialog] = useState<Dialog>();
-  const catalog = inventory(state);
   function open(next: Dialog) { panel.clearError(); setDialog(next); }
   const close = () => setDialog(undefined);
   return (
@@ -51,32 +52,25 @@ export function Groups({ panel }: { panel: ProxyPanel }) {
       <OutletHeader name="分组" count={state.groups.length} busy={busy} add={() => open({})}>
         从多个<a href="#proxy-subscriptions">订阅</a>中选取节点. 分组为空时, 使用该分组的设备会自动直连.
       </OutletHeader>
-      {state.groups.map(group => {
-        const missing = group.members.filter(catalog.missing).length;
-        const pending = group.members.filter(m => catalog.unknown.has(m.subscription)).length;
-        const existing = group.members.length - missing;
-        const current = currentNode(group, state.subscriptions);
+      <OutletTabs name="分组" outlets={state.groups}>{group => {
+        const rows = groupRows(state, group);
+        const pending = rows.filter(row => row.status === "pending").length;
         return (
-          <Card key={group.id} className="proxy-card">
-            <div className="proxy-line justify-between">
-              <h3 className="text-base font-semibold"><bdi>{group.name}</bdi></h3>
-              <div className="proxy-line">
-                <Chip size="sm" variant="secondary">{labels[group.strategy]}</Chip>
-                <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => open({ edit: group })}>编辑</Button>
-                <Button size="sm" variant="ghost" className="text-danger" isDisabled={busy} onPress={() => open({ remove: group })}>删除</Button>
-              </div>
+          <NodeList rows={rows} badge={group && labels[group.strategy]} actions={group && (
+            <div className="proxy-line">
+              <span className="text-sm font-medium whitespace-nowrap text-muted">
+                {state.devices.filter(d => d.target === group.id).length} 台设备
+              </span>
+              <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => open({ edit: group })}>编辑</Button>
+              <Button size="sm" variant="ghost" className="text-danger" isDisabled={busy} onPress={() => open({ remove: group })}>删除</Button>
             </div>
-            <dl className="proxy-facts">
-              <div><dt>节点</dt><dd>{existing} 个{!!missing && " · " + missing + " 个已移除"}</dd></div>
-              <div><dt>使用设备</dt><dd>{state.devices.filter(d => d.target === group.id).length} 台</dd></div>
-              {!!existing && state.service.running && <div><dt>当前节点</dt><dd>{current || "待检测"}</dd></div>}
-            </dl>
-            {!existing && <p className="text-danger">分组为空, 当前使用直连.</p>}
+          )}>
+            {group && rows.every(row => row.status === "removed") && <p className="text-danger">分组为空, 当前使用直连.</p>}
             {!!pending && <p className="text-muted">{state.service.running
               ? pending + " 个节点暂时无法核对, 分组为空时会使用直连." : "代理服务未运行, 启动后可核对成员状态."}</p>}
-          </Card>
+          </NodeList>
         );
-      })}
+      }}</OutletTabs>
       {dialog && ("remove" in dialog
         ? <DeleteOutlet original={dialog.remove} panel={panel} close={close} />
         : <GroupEditor original={dialog.edit} panel={panel} close={close} />)}

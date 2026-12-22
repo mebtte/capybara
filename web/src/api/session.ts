@@ -1,4 +1,5 @@
 import type { HostList } from "./hosts";
+import type { DohCommand, DohTest } from "./doh";
 import type { HostnameUpdate } from "./hostname";
 import type { DeviceAliasUpdate } from "./deviceAlias";
 import type { DeviceBlockUpdate } from "./deviceBlocks";
@@ -8,8 +9,10 @@ import type { DeviceLimitUpdate } from "./limits";
 import type { FirmwareCommand } from "./firmware";
 import type { RecoveryCommand } from "./recovery";
 import type { ProxyCommand } from "./proxy";
-import type { RebootPlan } from "./reboot";
+import type { TaskCommand, TaskEndpoint } from "./tasks";
+import type { TrafficHistory } from "./traffic";
 import type { UpdateCommand } from "./update";
+import type { SyncCommand, WebDAVCommand } from "./webdav";
 import type { WiFiAccess, WiFiInput, WiFiRadioInput, WiFiRef, WiFiUpdate } from "./wifi";
 
 export interface NetworkInterface {
@@ -20,10 +23,14 @@ export interface NetworkInterface {
   uptime: number;
   // WAN 接口两次采样之间的平均字节数/秒.
   rate?: { download: number; upload: number };
+  // WAN 网络设备的原生累计字节计数, 接口重建后可能归零.
+  traffic?: { download: number; upload: number };
 }
 
 export interface Session {
   user: "root";
+  // WAN 日统计随状态一起刷新, 接口累计计数单独保存在 system.wan.traffic.
+  wanTraffic?: TrafficHistory;
   // 卡皮巴拉服务进程的有效 UID 和对应的系统用户名.
   runtimeUser?: { uid: number; name?: string };
   system: {
@@ -48,8 +55,8 @@ export interface Session {
   };
 }
 
-type Action = "session" | "proxy" | "hostname" | "saveHostname" | "reboot" | "rebootNow" | "power" | "timezone" | "saveTimezone"
-  | "hosts" | "saveHosts" | "devices" | "deviceAlias" | "deviceBlocks" | "deviceHostname" | "deviceIP" | "deviceForget"
+type Action = "session" | "proxy" | "webdav" | "tasks" | "hostname" | "saveHostname" | "rebootNow" | "power" | "timezone" | "saveTimezone"
+  | "hosts" | "saveHosts" | "doh" | "devices" | "deviceAlias" | "deviceBlocks" | "deviceHostname" | "deviceIP" | "deviceForget"
   | "traffic" | "trafficSetup" | "trafficArchive" | "trafficReset" | "resetChanged"
   | "wifi" | "wifiEdit" | "wifiDelete" | "wifiRadio" | "wifiRecovered" | "wifiHealth"
   | "limits" | "logs" | "settings" | "update" | "firmware" | "firmwareRecovery" | "firmwareUpdate" | "recovery";
@@ -60,12 +67,13 @@ type SystemSettings = {
   "/api/session/device-ip": DeviceIPUpdate;
   "/api/session/device-blocks": DeviceBlockUpdate;
   "/api/session/timezone": { zone: string; revision: string };
-  "/api/session/reboot-plan": RebootPlan & { expected: RebootPlan };
 };
-type Endpoint = "/api/session" | "/api/session/proxy" | keyof SystemSettings
-  | "/api/session/reboot" | "/api/session/power-history"
+type Endpoint = "/api/session" | "/api/session/proxy" | TaskEndpoint | keyof SystemSettings
+  | "/api/session/webdav" | "/api/session/proxy/rules-sync" | "/api/session/hosts/sync"
+  | "/api/session/doh" | "/api/session/doh/setup" | "/api/session/doh/test"
+  | "/api/session/reboot" | "/api/session/tasks/reboot" | "/api/session/power-history"
   | `/api/session/device-hostname?mac=${string}` | `/api/session/device-ip?mac=${string}`
-  | "/api/session/devices" | "/api/session/device-alias" | "/api/session/device-forget"
+  | "/api/session/devices" | "/api/session/device-rates" | "/api/session/device-alias" | "/api/session/device-forget"
   | `/api/session/device-traffic?mac=${string}` | "/api/session/traffic-setup" | "/api/session/traffic-archive"
   | "/api/session/traffic-reset" | `/api/session/traffic-reset?mac=${string}`
   | "/api/session/recovery" | "/api/session/wifi" | "/api/session/wifi-health" | "/api/session/device-limits"
@@ -85,6 +93,25 @@ type WiFiBody = (Omit<WiFiInput, "radio" | "secondary"> & WiFiAccess & { radio: 
 const hostErrors = { 400: "主机记录无效, 请检查域名和 IP 地址", 409: "域名与已有 DNS 记录冲突" };
 const trafficMismatch = "nlbwmon 实际使用的统计周期或存储目录与已保存的配置不一致. 修复时将保存当前统计并重启 nlbwmon";
 const errors: Record<Action, Partial<Record<number, string>>> = {
+  tasks: {
+    0: "定时任务响应异常, 请重新加载",
+    400: "任务参数无效, 请核对任务内容和运行计划",
+    404: "任务或运行记录已删除",
+    409: "任务配置有冲突, 请核对任务文件和 cron 中的卡皮巴拉任务",
+    412: "任务或系统时区已变化, 请核对后重新确认",
+    413: "脚本或运行计划过大",
+    423: "任务或系统正在忙, 请稍后重试",
+    424: "缺少运行组件, 请检查 cron 服务和任务所需的 ubus 或脚本解释器",
+    500: "配置恢复失败, 请到设置页核对系统恢复进度",
+    503: "定时任务暂时不可用, 请稍后重试",
+  },
+  webdav: {
+    0: "WebDAV 响应异常, 请重新加载",
+    400: "WebDAV 请求无效, 请检查后重试",
+    412: "WebDAV 设置或同步内容已变化, 请核对最新状态后重新确认",
+    423: "系统正在处理其他任务, 请稍后重试",
+    503: "WebDAV 同步暂时不可用, 请稍后重试",
+  },
   proxy: {
     0: "代理服务响应异常, 请重新加载",
     400: "代理配置无效, 请检查后重试",
@@ -145,15 +172,10 @@ const errors: Record<Action, Partial<Record<number, string>>> = {
     423: "OpenWrt 有待应用的系统配置, 请处理后重试",
     503: "设备名保存失败, 请稍后重试",
   },
-  reboot: {
-    400: "重启计划无效",
-    409: "重启计划有冲突, 请检查 /etc/crontabs/root 中的卡皮巴拉任务",
-    424: "重启计划缺少系统组件, 请检查 cron 服务及 BusyBox crond, ucode, logger, date 和 reboot 命令",
-    500: "重启计划回滚失败, 请核对 /etc/crontabs/root 和 cron 服务状态",
-    502: "重启计划响应格式异常, 请重新加载",
-    503: "OpenWrt 重启计划操作失败, 请稍后重试",
-  },
   rebootNow: {
+    409: "重启任务配置有冲突, 请核对任务和 cron 配置",
+    412: "重启任务已变更, 请核对最新任务后重新确认",
+    424: "缺少 ubus, 请核对 OpenWrt 系统组件",
     423: "系统忙, 请稍后重试.",
     429: "已收到重启请求, 请稍后查看路由器状态",
     503: "重启请求失败, 请稍后重试",
@@ -168,6 +190,16 @@ const errors: Record<Action, Partial<Record<number, string>>> = {
     503: "时区保存失败, 请稍后重试",
   },
   hosts: { ...hostErrors, 503: "主机记录加载失败, 请稍后重试" },
+  doh: {
+    0: "加密 DNS 响应异常, 请重新加载",
+    400: "请核对服务商地址, 引导 DNS 和测试域名",
+    409: "DNS 配置存在冲突, 请核对 OpenWrt 设置",
+    412: "加密 DNS 配置已变化, 请核对最新配置后重新确认",
+    423: "DNS 配置正在变更, 请稍后重试",
+    429: "正在测试 DNS, 请稍后重试",
+    503: "加密 DNS 服务繁忙, 请稍后重试",
+    504: "DNS 测试超时, 请稍后重试",
+  },
   saveHosts: {
     ...hostErrors,
     412: "域名映射已发生变化, 请重新加载后再确认",
@@ -330,8 +362,9 @@ export function responseError(response: Response, action: Action = "session", st
 export async function request(
   path: Endpoint,
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
-  body?: { password: string } | SystemSettings[keyof SystemSettings]
+  body?: { password: string } | SystemSettings[keyof SystemSettings] | TaskCommand | DohCommand | DohTest
     | DeviceAliasUpdate | { mac: string; revision: string } | { expected: string } | RecoveryCommand | FirmwareCommand | ProxyCommand
+    | WebDAVCommand | SyncCommand
     | DeviceLimitUpdate | WiFiBody | { debug: boolean; expectedDebugUntil: string | null } | { port: number; expectedPort: number } | UpdateCommand,
   signal?: AbortSignal,
 ) {
@@ -346,7 +379,7 @@ export async function request(
   });
 }
 
-// 时区和重启计划保存时可能需要重载 cron, 为服务重载和结果核对预留时间.
+// 时区保存时可能需要重载 cron, 为服务重载和结果核对预留时间.
 export function saveSystemSetting<K extends keyof SystemSettings>(path: K, body: SystemSettings[K]) {
   const timeout = path === "/api/session/hostname" || path === "/api/session/hosts" ? 35_000 : 60_000;
   return request(path, "PUT", body, AbortSignal.timeout(timeout));

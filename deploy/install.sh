@@ -60,7 +60,11 @@ inspect() {
     init=$(destination "$service" "$app/init.d/capybara")
     if [ -f "$init" ]; then
         script_sum=$(sha256sum "$init" | cut -d ' ' -f 1)
-        [ "$script_sum" = "$digest" ] || [ "$script_sum" = 2fb77b4b9754e4423dc186c6719bfba97eb9bc2f146745fe9047b32659946a4c ] || conflict "$init"
+        # 与安装器的 legacyScriptDigests 共用相同的脚本识别范围.
+        [ "$script_sum" = "$digest" ] ||
+            [ "$script_sum" = 2fb77b4b9754e4423dc186c6719bfba97eb9bc2f146745fe9047b32659946a4c ] ||
+            [ "$script_sum" = 0b8b242ce829ba1aceaef9f1386065fc032b660b2cfa49d3c40b5f595d0a8e95 ] ||
+            conflict "$init"
     elif [ -f "$target" ]; then
         # 卸载后仍有固定程序和数据入口. 孤立的同名文件由管理员核对.
         [ -L "$entry" ] && [ "$(readlink /etc/capybara)" = "$app/data" ] || conflict "$target"

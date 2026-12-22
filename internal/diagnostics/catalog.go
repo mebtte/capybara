@@ -2,7 +2,10 @@ package diagnostics
 
 // 动作和原因使用固定代码. 展示文本由服务端生成, 读取系统日志时也使用相同的白名单.
 var actions = map[string]string{
+	"tasks.read": "读取定时任务", "tasks.preview": "预览运行计划", "tasks.save": "保存定时任务", "tasks.delete": "删除定时任务",
+	"tasks.run": "手动运行任务", "tasks.repair": "修复定时任务服务", "tasks.history": "查看任务运行记录",
 	"proxy.read": "读取代理状态", "proxy.edit": "管理代理", "proxy.upload": "上传代理内核", "proxy.task": "代理后台操作",
+	"service.webdav": "管理 WebDAV 连接", "proxy.sync": "同步分流规则", "hosts.sync": "同步域名映射",
 	"service.settings": "读取服务设置", "service.port": "修改运行端口",
 	"service.updates": "查询更新进度", "service.update": "更新服务", "service.check": "检查更新",
 	"service.download": "下载更新", "service.restart": "重启服务",
@@ -24,6 +27,7 @@ var actions = map[string]string{
 	"system.uci": "执行 UCI 脚本", "system.rollback_hostname": "还原设备名",
 	"devices.list": "读取设备列表", "devices.limits": "查询设备限速", "devices.limit": "设置设备限速", "devices.refresh": "同步限速规则",
 	"devices.cleanup": "清理离线设备配置", "devices.history": "维护设备连接历史", "devices.forget": "忘记设备",
+	"devices.wifi_events": "监听 WiFi 接入事件", "devices.network_events": "监听内网设备变化",
 	"devices.alias":         "设置设备别名",
 	"devices.hostname_read": "读取连接设备主机名", "devices.hostname": "修改连接设备主机名", "devices.hostname_recovery": "连接设备主机名配置",
 	"devices.ip_read": "读取设备固定 IP", "devices.ip": "设置设备固定 IP", "devices.ip_recovery": "设备固定 IP 配置",
@@ -36,6 +40,8 @@ var actions = map[string]string{
 	"wifi.enable": "启用 WiFi", "wifi.disable": "停用 WiFi", "wifi.bands": "修改 WiFi 频段", "wifi.access": "修改 WiFi 访问权限", "wifi.update": "更新 WiFi",
 	"wifi.commit": "提交无线配置", "wifi.reload": "重载无线配置", "wifi.rollback": "回滚无线配置", "wifi.network_rollback": "回滚 WiFi 网段",
 	"wifi.journal": "保存 WiFi 操作进度", "wifi.recover": "恢复中断的 WiFi 配置", "wifi.retain": "保留已有 WiFi 网段", "wifi.cleanup": "清理未引用的 WiFi 网段",
+	"dns.read": "读取加密 DNS", "dns.test": "测试 DNS 服务商", "dns.setup": "设置加密 DNS", "dns.recovery": "恢复加密 DNS 配置",
+	"dns.upstream": "加密 DNS 解析", "dns.fallback": "回退到系统 DNS ",
 	"hosts.list": "读取自定义 Host", "hosts.save": "保存自定义 Host", "hosts.confirm": "核对 Host 写入结果",
 	"hosts.reload": "重载 DNS", "hosts.rollback": "回滚 Host 配置",
 	"traffic.read": "读取流量统计", "traffic.status": "查询流量服务状态", "traffic.setup": "安装并启用流量服务",
@@ -89,4 +95,18 @@ var reasons = map[string]string{
 	"device_ip_subnet":        "固定 IP 超出可用网段",
 	"device_ip_conflict":      "固定 IP 地址冲突",
 	"mac_filter":              "WiFi MAC 过滤配置冲突",
+
+	"migration_procd":          "procd 中的同名服务配置冲突",
+	"migration_boot":           "开机或关机链接需要核对",
+	"migration_directory":      "安装目录的类型, 属主或权限需要核对",
+	"migration_program":        "程序文件或入口链接需要核对",
+	"migration_script":         "启动脚本或入口链接需要核对",
+	"migration_script_content": "启动脚本内容与原版有差异",
+	"migration_data":           "数据目录或入口链接需要核对",
+	"migration_occupied":       "原安装文件和迁移目标同时存在",
+	"migration_hooks":          "网络规则, 脚本或备份清单需要核对",
+	"migration_update":         "在线更新记录待处理",
+	"migration_uninstall":      "服务卸载记录待处理",
+	"migration_filesystem":     "原安装目录和目标目录需要位于同一文件系统",
+	"migration_exchange":       "迁移需要文件系统支持原子交换文件和链接",
 }

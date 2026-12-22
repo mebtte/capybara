@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"io/fs"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -93,6 +94,10 @@ func bridgeEntries(sys fs.FS, bridge string, members []string, visit func(mac, p
 }
 
 func (s deviceSnapshot) devices(sys fs.FS) []Device {
+	return s.collectDevices(sys, nil)
+}
+
+func (s deviceSnapshot) collectDevices(sys fs.FS, scope *deviceEventScope) []Device {
 	live := map[string]*Device{}
 	blocked := map[string]bool{"": true}
 	allowed := map[string]string{}
@@ -148,14 +153,27 @@ func (s deviceSnapshot) devices(sys fs.FS) []Device {
 			d.ConnectedSeconds = st.Seconds
 		}
 	}
+	wired := func(port string) bool {
+		member := s.Ports[port]
+		return s.internalPort(port) && member.Wired && !member.Wireless && allowed[port] != "wifi"
+	}
+	if scope != nil {
+		scope.local, scope.wan = maps.Clone(blocked), s.WAN
+		scope.neighbors, scope.online = allowed, live
+		scope.wired = make(map[string]bool)
+	}
 	for name := range bridges {
+		if scope != nil {
+			for _, port := range s.Ports[name].Members {
+				scope.wired[port] = wired(port)
+			}
+		}
 		bridgeEntries(sys, name, s.Ports[name].Members, func(raw, port string) {
 			mac := DeviceMAC(raw)
 			if blocked[mac] || live[mac] != nil {
 				return
 			}
-			member := s.Ports[port]
-			if !s.internalPort(port) || member.Wireless || allowed[port] == "wifi" || !member.Wired {
+			if !wired(port) {
 				// 旧无线转发表记录可能在设备离开后保留一段时间.
 				blocked[mac] = true
 				return

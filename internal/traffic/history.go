@@ -1,4 +1,4 @@
-// Package traffic 汇总 nlbwmon 的当前计数和每日明细, 并按设备归档过期流量.
+// Package traffic 汇总 nlbwmon 的当前计数和每日明细, 按设备保留最近 90 天的统计.
 package traffic
 
 import (
@@ -26,20 +26,30 @@ type Source interface {
 }
 
 type ResetStore interface {
+	TrafficCalendar(ctx context.Context, first, mac string) (store.TrafficCalendar, error)
 	TrafficArchive(context.Context) (store.TrafficArchive, error)
-	TrafficArchiveCount(context.Context) (int, error)
+	TrafficArchiveRange(ctx context.Context, first, until string) (store.TrafficArchive, error)
+	TrafficArchiveVersion(context.Context) (string, error)
 	CompareAndSwapTrafficReset(context.Context, string, store.TrafficReset, store.TrafficReset) (bool, error)
 	TrafficReset(context.Context, string) (store.TrafficReset, error)
 	TrafficResets(context.Context) (map[string]store.TrafficReset, error)
 	SetTrafficReset(context.Context, string, store.TrafficReset) error
 }
 
+type DailyTraffic struct {
+	Date  string `json:"date"`
+	State string `json:"state"`
+	openwrt.Traffic
+}
+
 type Report struct {
-	MAC     string          `json:"mac"`
-	Start   time.Time       `json:"start"`
-	ResetAt *time.Time      `json:"resetAt,omitempty"`
-	Storage *StorageWarning `json:"storage,omitempty"`
-	// 当天、近 3 天、近 7 天、近 30 天和累计. 仅 ready 对应的字节数可展示.
+	LegacyUntil string          `json:"legacyUntil,omitempty"`
+	MAC         string          `json:"mac"`
+	Start       time.Time       `json:"start"`
+	ResetAt     *time.Time      `json:"resetAt,omitempty"`
+	Storage     *StorageWarning `json:"storage,omitempty"`
+	Daily       []DailyTraffic  `json:"daily"`
+	// 当天, 近 3 天, 近 7 天, 近 30 天和近 90 天. 仅 ready 对应的字节数可展示.
 	Totals [5]openwrt.Traffic `json:"totals"`
 	States [5]string          `json:"states"`
 }
@@ -59,6 +69,8 @@ type History struct {
 	idle    *time.Timer
 	idleAt  time.Time
 	current map[string]*deviceSample
+	rateMu  sync.Mutex
+	rates   rateSample
 	storage storageMonitor
 }
 
@@ -75,7 +87,7 @@ func (s sample) baseline() store.TrafficReset {
 	}
 }
 
-// 每日归档由所有设备共用. 单设备重置清除该设备的长期累计, 以系统读数为增量起点.
+// 每日归档由所有设备共用. 单设备重置清除该设备的历史日统计, 以系统读数为增量起点.
 // 当天数据格式损坏时先记下用户的重置意图, 以恢复后的第一份有效样本为起点.
 func (h *History) Reset(ctx context.Context, src Source, mac string) (pending bool, err error) {
 	h.resetMu.Lock()
@@ -155,7 +167,9 @@ func (h *History) Report(ctx context.Context, src Source, mac string) (Report, e
 	}
 	// nlbwmon 的 /1 以 UTC 零点换日, 归档名使用该时刻在路由器上的本地日期.
 	start := cycleStart(s.at)
-	r := Report{MAC: mac, Start: start}
+	r := Report{MAC: mac, Start: start, Daily: []DailyTraffic{
+		{Date: start.Format(time.DateOnly), State: ready, Traffic: s.row},
+	}}
 	if reset.At != 0 {
 		if reset.Pending || reset.At >= start.Unix() {
 			reset, err = h.reconcile(ctx, mac, s, reset)
@@ -164,18 +178,21 @@ func (h *History) Report(ctx context.Context, src Source, mac string) (Report, e
 			}
 		}
 		at := time.Unix(reset.At, 0).In(s.at.Location())
-		r.ResetAt = &at
+		if resetAge(start, reset) < historyDays {
+			r.ResetAt = &at
+		}
 		if !at.Before(start) {
 			// 重置当期只检查目录和剩余空间, 各档统计直接取本期增量.
 			h.includeStorage(ctx, src, &r)
 			increment := delta(s.row, reset)
+			r.Daily[0].Traffic = increment
 			for i := range r.Totals {
 				r.Totals[i], r.States[i] = increment, ready
 			}
-			return r, nil
+			return h.calendarReport(ctx, r, s, reset)
 		}
 	}
 	r.Totals[0], r.States[0] = s.row, ready
 	h.includeHistory(ctx, src, &r, reset)
-	return r, nil
+	return h.calendarReport(ctx, r, s, reset)
 }

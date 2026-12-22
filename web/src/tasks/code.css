@@ -1,0 +1,52 @@
+.task-code {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 222px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--field-radius);
+  background: var(--field-background);
+  overflow: hidden;
+}
+.task-code:focus-within { border-color: var(--field-border-focus); }
+.task-code :is(pre, textarea) {
+  padding: 10px;
+  margin: 0;
+  font: 14px/24px var(--font-mono);
+  font-variant-ligatures: none;
+  tab-size: 4;
+  white-space: pre;
+}
+.task-code pre { pointer-events: none; user-select: none; }
+.task-gutter { text-align: right; color: var(--muted); background: var(--background); }
+.task-source { position: relative; overflow: hidden; border-left: 1px solid var(--separator); }
+.task-source pre { position: absolute; }
+.task-source textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  color: transparent;
+  caret-color: var(--foreground);
+  background: transparent;
+  overflow: auto;
+  resize: none;
+}
+.task-source textarea::placeholder { color: var(--muted); opacity: 1; }
+.task-source textarea::selection { background: color-mix(in oklab, var(--accent) 20%, transparent); }
+.task-code[data-plain=true] .task-source pre { visibility: hidden; }
+.task-code[data-plain=true] textarea { color: var(--foreground); }
+.task-source .hljs-comment { color: var(--muted); }
+.task-source :is(.hljs-keyword, .hljs-meta) { color: #8c3881; }
+.task-source .hljs-string { color: var(--accent); }
+.task-source :is(.hljs-built_in, .hljs-title) { color: #135cac; }
+.task-source :is(.hljs-variable, .hljs-literal, .hljs-number, .hljs-attr) { color: #974511; }
+@media (pointer: coarse) {
+  .task-code :is(pre, textarea) { font-size: 16px; padding-inline: 8px; }
+}
+@media (forced-colors: active) {
+  .task-source pre { visibility: hidden; }
+  .task-code textarea { color: CanvasText; }
+}

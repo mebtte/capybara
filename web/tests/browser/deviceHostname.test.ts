@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { DeviceHostname } from "../../src/api/deviceHostname.ts";
-import { deviceAction } from "./deviceActions.ts";
+import { deviceAction, deviceDetails } from "./deviceActions.ts";
 import { openRouter } from "./router.ts";
 
 let browser: Browser;
@@ -70,7 +70,7 @@ test("桌面与手机修改设备名, 过期版本保留草稿, 重新确认后�
   await phone.dialog.waitFor({ state: "hidden" });
   await phone.row.getByText("jupiter").waitFor();
   await phone.row.getByText(device.addresses[0]).waitFor();
-  assert.equal(await phone.page.locator(".device-details").count(), 0);
+  await deviceDetails(phone.page).getByText("jupiter").waitFor();
   const saved = state.current.revision;
   await deviceAction(phone.page, "修改设备名", "tap");
   assert.equal(await phone.field.inputValue(), "jupiter");
@@ -92,7 +92,7 @@ test("设备列表只展示和搜索当前设备信息, 兼容旧版设备响应
   }));
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await row.getByText("study-pc").waitFor();
-  assert.deepEqual(await page.locator(".device-columns span").allTextContents(), ["设备", "连接方式", "IP 地址", "操作"]);
+  assert.deepEqual(await page.locator(".device-columns span").allTextContents(), ["设备", "连接方式", "在线时长", "实时速率", "近3天流量"]);
   assert.doesNotMatch(await row.innerText(), /旧设备备注/);
   const search = page.getByLabel("搜索设备");
   await search.fill("旧设备备注");

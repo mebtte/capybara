@@ -19,6 +19,10 @@ type WANRate struct {
 
 type wanBytes struct{ rx, tx uint64 }
 
+func (b wanBytes) traffic() *Traffic {
+	return &Traffic{Download: b.rx, Upload: b.tx}
+}
+
 func readWANBytes(device string) (wanBytes, bool) {
 	f, err := os.Open("/proc/net/dev")
 	if err != nil {
@@ -60,8 +64,10 @@ type wanSampler struct {
 	value  *WANRate
 }
 
-func (s *wanSampler) rate(ctx context.Context, wan Interface) *WANRate {
-	return sampleUsage(ctx, func() (*WANRate, time.Duration) {
+func (s *wanSampler) sample(ctx context.Context, wan Interface) (*WANRate, *Traffic) {
+	// 累计值只需一次有效读取. 每个请求保留自己的快照, 等待速率超时时仍能展示累计值.
+	var traffic *Traffic
+	rate := sampleUsage(ctx, func() (*WANRate, time.Duration) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !wan.Up || wan.Device == "" {
@@ -71,6 +77,7 @@ func (s *wanSampler) rate(ctx context.Context, wan Interface) *WANRate {
 		// 仅复用同一条连接的近期读数. 重连或计数回退时从本次读数重新计算.
 		same := wan.Device == s.device && wan.Uptime >= s.uptime
 		if age := time.Since(s.at); same && age < minSampleInterval {
+			traffic = s.last.traffic()
 			if s.value != nil {
 				return s.value, 0
 			}
@@ -85,6 +92,7 @@ func (s *wanSampler) rate(ctx context.Context, wan Interface) *WANRate {
 		now := time.Now()
 		prev, elapsed := s.last, now.Sub(s.at)
 		s.device, s.uptime, s.last, s.at = wan.Device, wan.Uptime, curr, now
+		traffic = curr.traffic()
 		if !same || elapsed > maxSampleInterval || curr.rx < prev.rx || curr.tx < prev.tx {
 			s.value = nil
 			return nil, minSampleInterval
@@ -95,4 +103,5 @@ func (s *wanSampler) rate(ctx context.Context, wan Interface) *WANRate {
 		}
 		return s.value, 0
 	})
+	return rate, traffic
 }

@@ -4,6 +4,8 @@ import type { Device } from "../api/devices";
 import type { DeviceProxy } from "../api/proxy";
 import { Editor, type DialogProps } from "../proxy/Editor";
 import { currentNode, inventory } from "../proxy/model";
+import { NodeLabel } from "../proxy/NodeLabel";
+import { OutletSelect } from "../proxy/Outlets";
 import { useProxy } from "../proxy/useProxy";
 import { DeviceLabel } from "./DeviceLabel";
 import type { SessionExpired } from "./useDeviceList";
@@ -35,17 +37,7 @@ function DeviceEditor({ device, original, ...props }: DialogProps & { device: De
       {mode !== "direct" && (
         <>
           {!!outlets.length ? (
-            <Select fullWidth isDisabled={busy} value={selected?.id ?? null} placeholder="选择分组或订阅"
-              onChange={value => setTarget(String(value ?? ""))}>
-              <Label>代理出口</Label>
-              <Select.Trigger><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-              <Select.Popover className="zone-popover"><ListBox>
-                {outlets.map(o => {
-                  const label = ("members" in o ? "分组" : "订阅") + " · " + o.name;
-                  return <ListBox.Item key={o.id} id={o.id} textValue={label}><bdi className="wrap-anywhere">{label}</bdi></ListBox.Item>;
-                })}
-              </ListBox></Select.Popover>
-            </Select>
+            <OutletSelect outlets={outlets} value={selected?.id ?? null} onChange={setTarget} busy={busy} />
           ) : <p className="text-muted">请先在代理菜单中添加订阅或分组.</p>}
           {mode === "smart" && <p className="text-muted">按照分流规则选择直连或代理.</p>}
           {selected && "members" in selected && inventory(state).empty(selected)
@@ -79,7 +71,7 @@ export function DeviceProxyPanel({ device, onChange }: { device: Device; onChang
           </>
         )}
       </div>
-      {node && <p className="text-muted">当前节点 · <bdi>{node}</bdi></p>}
+      {node && <p className="text-muted">当前节点 · <NodeLabel {...node} /></p>}
       {empty && <p className="text-danger">分组为空, 当前使用直连.</p>}
       {!state?.service.running && panel && (
         <p className="text-muted">代理服务{state?.service.installed ? "未运行" : "未安装"}. <a className="text-accent underline" href="#proxy">查看代理概览</a></p>

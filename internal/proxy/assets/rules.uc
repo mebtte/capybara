@@ -13,6 +13,19 @@ function proxyBatch(ports, sources, protect, up, handles, wan) {
     if (length(ports) && length(wan) && length(sources.macs)) {
         let ingress = 'iifname { "' + join('", "', ports) + '" } ether saddr { ' + join(", ",sources.macs) + ' }';
         body += ' chain select_device {\n';
+        // 本机 53 先于局域网豁免处理. 仅已核实的 MAC 与 IP 配对可使用独立 DNS.
+        if (sources.relay) {
+            let local = 'meta l4proto { tcp, udp } th dport 53 fib daddr type local ';
+            if (!protect) {
+                for (let family in ["ip","ip6"]) {
+                    let pairs = family === "ip" ? sources.v4 : [...sources.v6, ...sources.link];
+                    if (length(pairs))
+                        body += '  ether saddr . ' + family + ' saddr { ' + join(', ', pairs) + ' } ' +
+                            local + 'meta mark set meta mark | ' + proxyMark + ' accept\n';
+                }
+            }
+            body += '  ' + local + 'drop\n';
+        }
         body += '  fib daddr type != unicast return\n';
         body += '  ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } return\n';
         body += '  ip6 daddr { ::/128, ::1/128, fc00::/7, fe80::/10, ff00::/8 } return\n';
@@ -34,7 +47,7 @@ function proxyBatch(ports, sources, protect, up, handles, wan) {
         body += '  drop\n }\n';
         body += ' chain intercept {\n  type filter hook prerouting priority -145; policy accept;\n';
         body += '  ' + ingress + ' meta l4proto { tcp, udp } jump select_device\n }\n';
-        // 仅来自已接管设备的公网 53 端口查询走 Mihomo. 本机 53 仍保留 dnsmasq 的本地域名.
+        // 本机和公网的标准 DNS 查询共用转发器. 其它局域网 DNS 服务器保留原路径.
         body += ' chain dns {\n  type nat hook prerouting priority -105; policy accept;\n';
         body += '  meta mark & ' + proxyMark + ' != 0 meta l4proto { tcp, udp } th dport 53 redirect to :19053\n }\n';
         let allow = 'insert rule inet fw4 input ' + ingress + ' meta mark & ' + proxyMark + ' != 0 ';

@@ -3,7 +3,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { DeviceAliasUpdate } from "../../src/api/deviceAlias.ts";
 import { proxyState } from "../proxyFixture.ts";
-import { deviceAction } from "./deviceActions.ts";
+import { deviceAction, deviceDetails } from "./deviceActions.ts";
 import { openRouter } from "./router.ts";
 
 let browser: Browser;
@@ -67,6 +67,9 @@ test("桌面和手机设置中文别名, 重新核对另一端的更新, 搜索�
   assert.ok(await phone.dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   await phone.button("再次确认").tap();
   await phone.dialog.waitFor({ state: "hidden" });
+  const details = deviceDetails(phone.page);
+  await details.getByText(alias).waitFor();
+  await details.getByRole("button", { name: "关闭" }).tap();
   await phone.identity.getByText(alias).waitFor();
   const search = phone.page.getByLabel("搜索设备");
   await search.fill("书房");
@@ -86,26 +89,29 @@ test("桌面和手机设置中文别名, 重新核对另一端的更新, 搜索�
   await phone.field.fill("");
   await phone.button("保存").tap();
   await phone.identity.getByText(device.hostname).waitFor();
-  assert.equal(await phone.identity.getAttribute("aria-expanded"), "true");
+  await details.getByText(device.hostname).waitFor();
+  await details.getByRole("button", { name: "设置设备别名" }).waitFor();
   assert.deepEqual(state.writes, [
     { mac, alias: long, expectedAlias: "" }, { mac, alias, expectedAlias: "" },
     { mac, alias, expectedAlias: long }, { mac, alias: "", expectedAlias: alias },
   ]);
 });
 
-test("离线设备和黑名单优先显示最新别名, 长别名在手机和桌面首行对齐", async t => {
+test("离线设备和黑名单优先显示最新别名, 长别名在手机和桌面均可查看", async t => {
   const state = { alias: "a".repeat(64), writes: [] as DeviceAliasUpdate[] };
   const { page, identity, field, button } = await open(t, 320, state, true);
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 640 });
     await identity.getByText(state.alias).waitFor();
     assert.ok(await identity.evaluate(el => {
-      const text = el.querySelector("strong")!;
-      const icon = el.querySelector("svg")!.getBoundingClientRect();
-      const center = text.getBoundingClientRect().top + parseFloat(getComputedStyle(text).lineHeight) / 2;
-      return Math.abs(center - icon.top - icon.height / 2) <= 1 && el.clientHeight >= 40 &&
-        [el, el.closest(".device-summary")!, el.closest(".device-list")!].every(node => node.scrollWidth <= node.clientWidth + 1);
+      const row = el.closest(".device-summary")!;
+      return row.clientHeight >= 40 && [row, el.closest(".device-list")!].every(node => node.scrollWidth <= node.clientWidth + 1);
     }), String(width));
+    await identity.tap();
+    const details = deviceDetails(page);
+    await details.getByText(state.alias).waitFor();
+    assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await details.getByRole("button", { name: "关闭" }).tap();
   }
   await page.setViewportSize({ width: 320, height: 640 });
   await deviceAction(page, "修改设备别名", "tap");
@@ -145,7 +151,8 @@ test("删除代理分组时按别名和 MAC 定位正在使用的设备", async 
   proxy.devices = [{ mac, mode: "global", target: "g0", revision: "a".repeat(32) }];
   await page.route("**/api/session/proxy", route => route.fulfill({ json: proxy }));
   await page.evaluate(() => { location.hash = "proxy-groups"; });
-  await button("删除").first().tap();
+  await page.getByRole("tab", { name: "工作", exact: true }).tap();
+  await button("删除").tap();
   const dialog = page.getByRole("dialog", { name: "删除分组" });
   await dialog.getByText(alias).waitFor();
   await dialog.getByText(mac.toUpperCase()).waitFor();

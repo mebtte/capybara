@@ -2,11 +2,7 @@ package server
 
 import (
 	"context"
-	"errors"
 	"time"
-
-	"capybara/internal/openwrt"
-	"capybara/internal/store"
 )
 
 // 启动时先恢复中断的配置变更, 再核对相关系统服务.
@@ -27,11 +23,20 @@ func (a *api) AdoptSystemConfig(ctx context.Context) {
 		a.scheduleRecovery(recoverZone)
 	}
 	stopZone()
+	if a.recoverTasks(ctx) {
+		a.scheduleRecovery(recoverTasks)
+	}
 	if a.recoverDeviceName(ctx) {
 		a.scheduleRecovery(recoverDeviceName)
 	}
+	if a.recoverDoH(ctx) {
+		a.scheduleRecovery(recoverDoH)
+	}
 	if a.recoverProxy(ctx) {
 		a.scheduleRecovery(recoverProxy)
+	}
+	if a.recoverSync(ctx) {
+		a.scheduleRecovery(recoverSync)
 	}
 	if a.recoverDeviceIP(ctx) {
 		a.scheduleRecovery(recoverDeviceIP)
@@ -49,18 +54,4 @@ func (a *api) AdoptSystemConfig(ctx context.Context) {
 	a.scheduleTraffic(ctx)
 	// 防火墙核验前已进行首轮 WiFi 恢复, 后台接手尚未完成的网段.
 	a.checkWiFiRecovery()
-}
-
-// cron 异常时仍可查看, 恢复或关闭已有计划.
-func (a *api) readRebootPlan(ctx context.Context) (store.RebootPlan, string, error) {
-	plan, err := a.router.RebootPlan(ctx)
-	switch {
-	case errors.Is(err, openwrt.ErrCronMissing):
-		return plan, "missing", nil
-	case errors.Is(err, openwrt.ErrCronStopped):
-		return plan, "stopped", nil
-	case err != nil:
-		return store.RebootPlan{}, "", err
-	}
-	return plan, "", nil
 }

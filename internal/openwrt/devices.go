@@ -13,6 +13,10 @@ type Device struct {
 	LastSeen         int64    `json:"lastSeen,omitempty"`
 	LastAddresses    []string `json:"lastAddresses,omitempty"`
 	ProxyConfigured  bool     `json:"proxyConfigured,omitempty"`
+	ProxyMode        string   `json:"proxyMode,omitempty"`
+	ProxyRunning     *bool    `json:"proxyRunning,omitempty"`
+	LimitConfigured  bool     `json:"limitConfigured,omitempty"`
+	LimitActive      *bool    `json:"limitActive,omitempty"`
 	ForgetRevision   string   `json:"forgetRevision,omitempty"`
 	Addresses        []string `json:"addresses"`
 	FixedIP          string   `json:"fixedIp,omitempty"`
@@ -22,6 +26,7 @@ type Device struct {
 	Band             string   `json:"band,omitempty"`
 	Signal           *int     `json:"signal"`
 	ConnectedSeconds *uint64  `json:"connectedSeconds"`
+	ObservedSeconds  *uint64  `json:"observedSeconds,omitempty"`
 
 	// 清理时核对实际配置. 限速与黑名单详情通过各自的接口展示.
 	LimitUpload   int  `json:"-"`

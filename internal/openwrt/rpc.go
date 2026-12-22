@@ -27,15 +27,20 @@ var (
 )
 
 type Client struct {
+	eventScope           atomic.Pointer[deviceEventScope]
+	deviceReads          atomic.Int32
 	cpu                  cpuSampler
 	wan                  wanSampler
 	timezoneCronPath     string
 	timezoneRecoveryPath string
+	dhcpLockPath         string
 	deviceNamePath       string
 	deviceIPPath         string
 	managementPorts      string
 	accessReady          bool
 	limitsCleared        bool
+	dohVerify            func(context.Context) error
+	dohRoot              string
 	limitRoot            string
 	wifiRoot             string
 	// wifiWrites 保护. 等待频段启动时只重查运行状态, 保留正在进行的 DFS 检测.
@@ -57,6 +62,7 @@ func New() *Client {
 		shadowPath:           "/etc/shadow",
 		timezoneCronPath:     RootCrontabPath,
 		timezoneRecoveryPath: "/var/run/capybara-timezone.json",
+		dhcpLockPath:         "/var/run/capybara-dhcp.lock",
 		deviceNamePath:       "/var/run/capybara-device-hostname.json",
 		deviceIPPath:         "/var/run/capybara-device-ip.json",
 		run:                  (*exec.Cmd).Run,

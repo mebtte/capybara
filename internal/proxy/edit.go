@@ -18,25 +18,31 @@ var (
 	ErrChanged    = errors.New("代理设置已变化, 请核对最新状态后重新确认")
 	ErrBusy       = errors.New("正在处理代理设置, 请稍后重试")
 	ErrInvalid    = errors.New("请检查代理设置")
-	ErrReferenced = errors.New("仍有设备或本地分组使用此出口, 请先修改相应设置")
+	ErrReferenced = errors.New("设备, 本地分组或分流规则更新仍在使用此出口, 请先修改相应设置")
 	ErrOffline    = errors.New("请先安装并启动代理服务")
 )
 
 // Command 中的 ID 指向稳定资源, 名称仅用于展示. 新建使用空 ID 和空版本.
 type Command struct {
-	Action     string   `json:"action"`
-	Revision   string   `json:"revision"`
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	URL        string   `json:"url"`
-	AutoUpdate *bool    `json:"autoUpdate"`
-	Strategy   string   `json:"strategy"`
-	Members    []Member `json:"members"`
-	MAC        string   `json:"mac"`
-	Mode       string   `json:"mode"`
-	Target     string   `json:"target"`
-	Direct     []string `json:"direct"`
-	Proxy      []string `json:"proxy"`
+	Action      string     `json:"action"`
+	Revision    string     `json:"revision"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	URL         string     `json:"url"`
+	AutoUpdate  *bool      `json:"autoUpdate"`
+	UpdateHours *int       `json:"updateHours"`
+	Strategy    string     `json:"strategy"`
+	Members     []Member   `json:"members"`
+	MAC         string     `json:"mac"`
+	Mode        string     `json:"mode"`
+	Target      string     `json:"target"`
+	Direct      []string   `json:"direct"`
+	Proxy       []string   `json:"proxy"`
+	Original    *RuleEntry `json:"original"`
+	Value       string     `json:"value"`
+	Remark      *string    `json:"remark,omitempty"`
+	syncIDs     map[string]string
+	syncRemarks map[string]string
 }
 
 func randomHex(n int) string {
@@ -51,11 +57,19 @@ func (c Config) subscription(id string) int {
 func (c Config) group(id string) int {
 	return slices.IndexFunc(c.Groups, func(g Group) bool { return g.ID == id })
 }
+func (c Config) hasOutlet(id string) bool {
+	return c.subscription(id) >= 0 || c.group(id) >= 0
+}
 func (c Config) device(mac string) int {
 	return slices.IndexFunc(c.Devices, func(d Device) bool { return d.MAC == mac })
 }
 func (c Config) serviceRevision() string {
 	return openwrt.Revision([]any{c.Version, c.Previous, c.Enabled})
+}
+
+// 自定义列表和规则库下载出口分别保存. 手动刷新只需核对用户看到的下载出口.
+func (r Rules) customRevision() string {
+	return openwrt.Revision(Rules{Direct: r.Direct, Proxy: r.Proxy, Remarks: r.Remarks})
 }
 
 // 各设备独立核对, 订阅定时更新后的节点和延迟等运行值不参与配置版本.
@@ -74,9 +88,16 @@ func (c Config) check(q Command) error {
 		if i := c.device(openwrt.DeviceMAC(q.MAC)); i >= 0 {
 			expected = openwrt.Revision(c.Devices[i])
 		}
-	case "rules", "refresh-rules":
-		expected = openwrt.Revision(c.Rules)
-	case "install", "upload", "start", "stop", "repair", "rollback", "uninstall":
+	case "rules":
+		expected = c.Rules.customRevision()
+		if q.syncIDs != nil {
+			expected = openwrt.Revision(c.syncRules())
+		}
+	case "rule", "delete-rule":
+		return c.Rules.checkEntry(q)
+	case "rule-update-target", "refresh-rules":
+		expected = openwrt.Revision(c.Rules.UpdateTarget)
+	case "install", "check-update", "start", "stop", "repair", "rollback", "uninstall":
 		expected = c.serviceRevision()
 	default:
 		return ErrInvalid
@@ -113,15 +134,9 @@ func (c *Config) edit(q Command) error {
 	}
 	switch q.Action {
 	case "subscription":
-		s := Subscription{ID: q.ID, Name: q.Name, URL: strings.TrimSpace(q.URL), AutoUpdate: true}
-		if q.AutoUpdate != nil {
-			s.AutoUpdate = *q.AutoUpdate
-		}
 		i := c.subscription(q.ID)
-		if i >= 0 && s.URL == "" {
-			s.URL = c.Subscriptions[i].URL
-		}
-		if _, err := parseSubscriptionURL(s.URL); err != nil {
+		s, err := c.editedSubscription(q, i)
+		if err != nil {
 			return err
 		}
 		if i >= 0 {
@@ -158,6 +173,9 @@ func (c *Config) edit(q Command) error {
 			c.Groups = append(c.Groups, g)
 		}
 	case "delete":
+		if c.Rules.UpdateTarget == q.ID {
+			return ErrReferenced
+		}
 		for _, d := range c.Devices {
 			if d.Target == q.ID {
 				return ErrReferenced
@@ -194,7 +212,7 @@ func (c *Config) edit(q Command) error {
 		if q.Mode != "smart" && q.Mode != "global" {
 			return ErrInvalid
 		}
-		if c.subscription(q.Target) < 0 && c.group(q.Target) < 0 {
+		if !c.hasOutlet(q.Target) {
 			return ErrChanged
 		}
 		d := Device{MAC: mac, Mode: q.Mode, Target: q.Target}
@@ -206,8 +224,20 @@ func (c *Config) edit(q Command) error {
 			}
 			c.Devices = append(c.Devices, d)
 		}
+	case "rule-update-target":
+		if q.Target != "" && !c.hasOutlet(q.Target) {
+			return ErrChanged
+		}
+		c.Rules.UpdateTarget = q.Target
+	case "rule", "delete-rule":
+		ids := c.ruleIDs()
+		c.Rules.applyEntry(q)
+		if q.Original != nil && q.Action == "rule" {
+			ids[normalizeRule(q.Value)] = ids[q.Original.Value]
+		}
+		c.assignIDs(ids)
 	case "rules":
-		if q.Direct == nil || q.Proxy == nil || len(q.Direct)+len(q.Proxy) > 512 {
+		if q.Direct == nil || q.Proxy == nil || len(q.Direct)+len(q.Proxy) > maxCustomRules {
 			return ErrInvalid
 		}
 		seen := map[string]bool{}
@@ -221,7 +251,20 @@ func (c *Config) edit(q Command) error {
 				list[i] = rule
 			}
 		}
-		c.Rules = Rules{Direct: q.Direct, Proxy: q.Proxy}
+		ids := q.syncIDs
+		if ids == nil {
+			ids = c.ruleIDs()
+		} else {
+			c.Rules.Remarks = q.syncRemarks
+		}
+		c.Rules.Direct, c.Rules.Proxy = q.Direct, q.Proxy
+		// 旧版批量保存按规范地址沿用备注, 同时清理已移除规则的备注.
+		for value := range c.Rules.Remarks {
+			if !seen[value] {
+				delete(c.Rules.Remarks, value)
+			}
+		}
+		c.assignIDs(ids)
 	default:
 		return ErrInvalid
 	}
@@ -240,9 +283,10 @@ func normalizeRule(raw string) string {
 	if addr, err := netip.ParseAddr(s); err == nil && addr.Zone() == "" && !addr.Is4In6() {
 		return addr.String()
 	}
-	s = strings.TrimSuffix(s, ".")
-	if _, err := openwrt.NormalizeHosts([]openwrt.Host{{Name: s, IP: "127.0.0.1"}}); err != nil {
+	// 域名尾点由 NormalizeHosts 统一处理, 持久化的原值可直接用于下一次条目核对.
+	hosts, err := openwrt.NormalizeHosts([]openwrt.Host{{Name: s, IP: "127.0.0.1"}})
+	if err != nil {
 		return ""
 	}
-	return s
+	return hosts[0].Name
 }

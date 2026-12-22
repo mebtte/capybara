@@ -3,6 +3,7 @@ module capybara
 go 1.25.0
 
 require (
+	golang.org/x/net v0.51.0
 	golang.org/x/sys v0.42.0
 	modernc.org/sqlite v1.52.0
 )

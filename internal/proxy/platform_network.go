@@ -14,11 +14,16 @@ func ipFull(ctx context.Context) bool {
 	return exec.CommandContext(ctx, "/sbin/ip", "-Version").Run() == nil
 }
 
+const caBundle = "/etc/ssl/certs/ca-certificates.crt"
+
 // 仅用户主动安装/修复时运行. ip-full 提供带掩码的策略路由, 启用前确认内核已加载模块.
 func platformMissing(ctx context.Context) []string {
 	var missing []string
 	if !exists("/sys/module/nft_tproxy") && exec.CommandContext(ctx, "/sbin/modprobe", "nft_tproxy").Run() != nil {
 		missing = append(missing, "kmod-nft-tproxy")
+	}
+	if !exists(caBundle) {
+		missing = append(missing, "ca-bundle")
 	}
 	if !ipFull(ctx) {
 		missing = append(missing, "ip-full")
@@ -78,18 +83,22 @@ func commitInclude(ctx context.Context, action string) error {
 }
 
 // 服务启用前检查端口冲突, 避免接管已存在的管理页或其它代理服务.
-func checkPorts(ctx context.Context) error {
-	for _, port := range []string{"19053", "19091", "19092"} {
+func checkPorts(ctx context.Context, ports ...string) error {
+	if len(ports) == 0 {
+		ports = []string{"19053", "19054", "19055", "19091", "19092"}
+	}
+	for _, port := range ports {
 		addr := ":" + port
-		if port == "19091" {
-			addr = Controller
+		loopback := port == "19091" || port == "19054" || port == "19055"
+		if loopback {
+			addr = "127.0.0.1:" + port
 		}
 		listener, err := net.Listen("tcp", addr)
 		if err != nil {
 			return errors.New("代理端口 " + port + " 已被占用, 请检查其他服务")
 		}
 		listener.Close()
-		if port == "19091" {
+		if loopback {
 			continue
 		}
 		conn, err := net.ListenPacket("udp", addr)

@@ -2,6 +2,7 @@ import { Button, Card } from "@heroui/react";
 import type { RecoveryTask } from "../api/recovery";
 import { Icon } from "../components/Icon";
 import { ServiceSetupButton } from "../components/ServiceSetup";
+import { migrationHint } from "./migrationHint";
 import { useRecovery } from "./useRecovery";
 
 const names = {
@@ -9,20 +10,26 @@ const names = {
   "device-hostname": "连接设备主机名",
   "device-ip": "设备固定 IP",
   "device-cleanup": "设备清理",
-  limits: "设备限速", reboot: "重启计划", archive: "流量归档", update: "更新清理",
+  limits: "设备限速", reboot: "重启计划迁移", archive: "流量归档", update: "更新清理",
   installation: "安装目录迁移",
+  tasks: "定时任务",
   proxy: "代理服务",
+  "rules-sync": "WebDAV 同步",
+  doh: "加密 DNS",
 };
 
-function description({ id, state }: RecoveryTask) {
+function description({ id, state, reason, path }: RecoveryTask) {
   if (id === "device-cleanup") {
     if (state === "blocked") return "设备清理已暂停, 请核对设备状态, DHCP 和限速配置后重新检查.";
     return state === "running" ? "正在核对设备状态并清理连接记录和配置." : "设备连接记录和配置仍待清理.";
   }
   if (id === "installation") {
-    if (state === "blocked") return "已暂停迁移. 请核对原安装文件和 /opt/capybara 中的文件及链接后重新检查.";
+    if (state === "blocked") return `已暂停迁移. ${migrationHint(reason, path)}`;
     return state === "running" ? "正在将卡皮巴拉文件迁移到 /opt/capybara." : "卡皮巴拉文件仍待迁移到 /opt/capybara.";
   }
+  if (id === "reboot" && state === "blocked") return "重启计划迁移已暂停, 请核对 cron 中的卡皮巴拉重启任务后重新检查.";
+  if (id === "tasks" && state === "blocked") return "请核对任务文件和 cron 中的卡皮巴拉任务, 再重新检查.";
+  if (id === "rules-sync" && state === "blocked") return "请核对 WebDAV 配置和 cron 中的同步计划, 再重新检查.";
   if (id === "device-ip" && state === "blocked") return "请核对 OpenWrt 的 DHCP 静态租约和固定 IP 恢复记录, 再重新检查.";
   if (id === "device-hostname" && state === "blocked") return "请核对 OpenWrt 中待应用的 DHCP 配置和主机名恢复记录, 再重新检查.";
   if (id === "update" && state === "blocked") return "更新文件或恢复记录已变化, 已暂停清理. 请核对数据库快照和临时文件后重新检查.";
@@ -31,12 +38,15 @@ function description({ id, state }: RecoveryTask) {
   if (state === "running") return "正在核对并恢复配置.";
   switch (id) {
     case "wifi": return "无线网络配置尚未完成, 请查看 WiFi 日志.";
+    case "doh": return "正在核对 DNS 上游和加密 DNS 服务配置.";
     case "proxy": return "代理配置仍待核对, 可在代理概览查看服务状态.";
+    case "rules-sync": return "WebDAV 配置和每小时的同步计划仍待恢复.";
     case "timezone": return "时区或定时任务服务仍待恢复.";
     case "limits": return "限速规则尚未确认生效.";
     case "device-hostname": return "正在等待确认 DHCP 主机名配置和 DNS 服务状态.";
     case "device-ip": return "正在等待确认固定 IP 绑定和 DHCP 服务状态.";
-    case "reboot": return "重启计划的保护措施尚未确认生效.";
+    case "reboot": return "旧重启计划仍待迁移到定时任务, 请检查 cron 服务和 ubus 命令.";
+    case "tasks": return "任务文件和运行计划仍待恢复.";
     case "archive": return "每日流量归档计划暂时无法启用, 可在设备详情查看原因.";
   }
 }

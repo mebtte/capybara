@@ -10,12 +10,13 @@ const revision = "c".repeat(32);
 test("仅覆盖重置时间的统计范围显示重置时刻, 保留路由器本地时间", () => {
   const start = "2026-12-18T08:00:00+08:00";
   const normal = "按路由器时间每天 08:00 起算";
-  assert.equal(trafficCaption({ start }, 4), "包含系统保留的全部记录");
+  assert.equal(trafficCaption({ start }, 4), normal);
   for (const [resetAt, first] of [
     ["2026-12-18T09:30:12+08:00", 0], ["2026-12-18T07:59:59+08:00", 1],
     ["2026-12-16T08:00:00+08:00", 1], ["2026-12-16T07:59:59+08:00", 2],
     ["2026-12-12T08:00:00+08:00", 2], ["2026-12-12T07:59:59+08:00", 3],
     ["2026-11-19T08:00:00+08:00", 3], ["2026-11-19T07:59:59+08:00", 4],
+    ["2026-09-20T08:00:00+08:00", 4], ["2026-09-20T07:59:59+08:00", 5],
   ] as const) {
     for (const i of periods.keys()) {
       const expected = i < first ? normal : resetAt.slice(0, 19).replace("T", " ") + " 起算";

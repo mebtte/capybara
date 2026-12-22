@@ -41,7 +41,7 @@ function proxyDevices(cfg, nets) {
 // 仅接受合法的内网邻居. DHCP 为刚接入的设备补齐地址, 已观察到的 MAC 优先于旧租约.
 // 转发时再匹配一次源 MAC 与地址, 避免换网后重复使用旧 IP 的设备继承原策略.
 function proxySources(rows, devices, neighbors, leases, now) {
-    let entries = {}, owners = {}, rules = [], v4 = [], v6 = [];
+    let entries = {}, owners = {}, rules = [], v4 = [], v6 = [], clients = {}, link = [];
     for (let row in rows || []) {
         if (row.mode === "direct") continue;
         let mac = lc(row.mac);
@@ -51,7 +51,7 @@ function proxySources(rows, devices, neighbors, leases, now) {
     }
     function record(ip, mac, lease) {
         let raw = iptoarr(ip);
-        if (!raw || (length(raw) == 16 && raw[0] == 254 && raw[1] >= 128 && raw[1] < 192)) return;
+        if (!raw) return;
         let addr = arrtoip(raw);
         if (lease && addr in owners) return;
         if (addr in owners && owners[addr] !== mac) owners[addr] = "";
@@ -68,9 +68,15 @@ function proxySources(rows, devices, neighbors, leases, now) {
     for (let addr in sort(keys(owners))) {
         let mac = owners[addr];
         if (!(mac in entries)) continue;
+        clients[addr] = entries[mac];
+        // iOS 也会向路由器的链路本地 IPv6 地址查询 DNS. 这类来源仅加入本机 DNS 匹配.
+        if (match(addr, /^fe[89ab][0-9a-f]:/)) {
+            push(link, mac + " . " + addr);
+            continue;
+        }
         let ipv6 = index(addr,":") >= 0;
         push(ipv6 ? v6 : v4, mac + " . " + addr);
         push(rules, sprintf("SUB-RULE,(SRC-IP-CIDR,%s/%d),%s", addr, ipv6 ? 128 : 32, entries[mac]));
     }
-    return {macs:sort(keys(entries)), rules, v4, v6};
+    return {macs:sort(keys(entries)), rules, v4, v6, clients, link};
 }

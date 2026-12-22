@@ -12,6 +12,14 @@ import (
 	"capybara/internal/atomicfile"
 )
 
+var errScriptContent = errors.New("请核对启动脚本内容")
+
+// 早期端口注释版和省略 4 行说明的手动安装版. 按原始字节核验并保留原件.
+var legacyScriptDigests = map[int64]string{
+	791: "2fb77b4b9754e4423dc186c6719bfba97eb9bc2f146745fe9047b32659946a4c",
+	477: "0b8b242ce829ba1aceaef9f1386065fc032b660b2cfa49d3c40b5f595d0a8e95",
+}
+
 type installAsset struct {
 	path      string
 	data      io.ReaderAt
@@ -59,23 +67,40 @@ func (a *installAsset) verify() error {
 	if err != nil {
 		return err
 	}
-	if info.Mode() != 0755 || !a.matchesInstalled(f, info.Size()) || !sameManagedFile(a.path, info, 1) {
-		return fmt.Errorf("请核对已有文件 %s 的内容, 属主和权限 (0755)", a.path)
+	if info.Mode() != 0755 {
+		return fmt.Errorf("请核对已有文件 %s 的权限 (0755)", a.path)
+	}
+	match, err := a.matchesInstalled(f, info.Size())
+	if err != nil {
+		return err
+	}
+	if !sameManagedFile(a.path, info, 1) {
+		return fmt.Errorf("安装期间文件已变化, 请核对 %s", a.path)
+	}
+	if !match {
+		if a.isScript {
+			return fmt.Errorf("%w: %s", errScriptContent, a.path)
+		}
+		return fmt.Errorf("请核对已有文件 %s 的内容", a.path)
 	}
 	a.installed = info
 	return nil
 }
 
-func (a installAsset) matchesInstalled(f *os.File, size int64) bool {
-	if size == a.size && a.matches(f, size) {
-		return true
+func (a installAsset) matchesInstalled(f *os.File, size int64) (bool, error) {
+	var legacy string
+	if a.isScript {
+		legacy = legacyScriptDigests[size]
 	}
-	// 最早的正式脚本只在端口注释上有差异. 按完整文件摘要识别, 保留原脚本.
-	if a.isScript && size == 791 {
-		sum, err := installDigest(f, size)
-		return err == nil && fmt.Sprintf("%x", sum) == "2fb77b4b9754e4423dc186c6719bfba97eb9bc2f146745fe9047b32659946a4c"
+	if size != a.size && legacy == "" {
+		return false, nil
 	}
-	return false
+	// 读取故障交给恢复调度器重试, 完整读取后才判定内容冲突.
+	sum, err := installDigest(f, size)
+	if err != nil {
+		return false, err
+	}
+	return size == a.size && sum == a.digest || legacy != "" && fmt.Sprintf("%x", sum) == legacy, nil
 }
 
 // 已写入的部分也需要与本次安装来源逐字节一致.

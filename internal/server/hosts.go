@@ -83,6 +83,9 @@ func (a *api) hosts(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
+	if r.Method == http.MethodPut {
+		a.syncAfterSave(ctx, true)
+	}
 	if records == nil {
 		records = []openwrt.Host{}
 	}

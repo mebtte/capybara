@@ -13,6 +13,8 @@ import (
 )
 
 type Runtime struct {
+	SampleTraffic      func(context.Context)
+	Tasks              taskManager
 	ScheduleTraffic    func(ctx context.Context, apply bool, expected string) (openwrt.ArchiveSchedule, error)
 	RetryWiFi          func(context.Context) bool
 	WiFiRecoveryStatus func() openwrt.WiFiRecovery
