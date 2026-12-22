@@ -73,7 +73,7 @@ func TestProxyEditAndRedaction(t *testing.T) {
 	if bytes.Contains(data, []byte("private")) || bytes.Contains(data, []byte(config.Secret)) {
 		t.Fatal("泄漏凭证")
 	}
-	members := []Member{{b.ID, "香港 01"}, {a.ID, "香港 01"}}
+	members := []Member{{Subscription: b.ID, Node: "香港 01"}, {Subscription: a.ID, Node: "香港 01"}}
 	submit(t, m, Command{Action: "group", Name: "香港", Strategy: "fallback", Members: members})
 	s = snapshotState(t, m)
 	group := s.Groups[0]
@@ -108,7 +108,7 @@ func TestProxyEditValidation(t *testing.T) {
 		{Action: "subscription", Name: "bad", URL: "https://u@example.com/data"},
 		{Action: "subscription", Name: "\u0001", URL: "https://example.com"},
 		{Action: "group", Name: "g", Strategy: "select", Members: []Member{}},
-		{Action: "group", Name: "g", Strategy: "fallback", Members: []Member{{"s111", "node"}}},
+		{Action: "group", Name: "g", Strategy: "fallback", Members: []Member{{Subscription: "s111", Node: "node"}}},
 		{Action: "device", MAC: "00:00:00:00:00:00", Mode: "direct"},
 		{Action: "device", MAC: "02:11:22:33:44:55", Mode: "smart", Target: "节点名"},
 		{Action: "device", MAC: "02:11:22:33:44:55", Mode: "direct", Target: "s111"},

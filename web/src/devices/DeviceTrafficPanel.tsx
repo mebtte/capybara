@@ -6,6 +6,7 @@ import { loadSetup, setupError, startSetup, type TrafficSetupExpectation } from 
 import { Icon } from "../components/Icon";
 import { ServiceSetup } from "../components/ServiceSetup";
 import { TrafficArchiveWarning } from "./TrafficArchiveWarning";
+import { defaultTrafficPeriodIndex } from "./trafficPeriods";
 import { TrafficResetDialog } from "./TrafficResetDialog";
 import { TrafficStorageWarning } from "./TrafficStorageWarning";
 import { TrafficSummary } from "./TrafficSummary";
@@ -28,7 +29,7 @@ export function DeviceTrafficPanel({ device, onChange }: { device: Device; onCha
     setSetupChanged(state === "changed");
     retry();
   }, [retry]);
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(defaultTrafficPeriodIndex);
   const reset = (
     <>
       <Button size="sm" variant="ghost" aria-label="重置流量统计" className="traffic-reset text-danger"

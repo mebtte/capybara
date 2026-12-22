@@ -40,14 +40,14 @@ func (a *api) devices(w http.ResponseWriter, r *http.Request) {
 	var totals map[string]uint64
 	if len(rows) > 0 {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		totals = a.traffic.ThreeDayTotals(ctx, a.router, rows)
+		totals = a.traffic.SevenDayTotals(ctx, a.router, rows)
 		cancel()
 	}
 	writeJSON(w, struct {
 		Devices    []openwrt.Device  `json:"devices"`
 		RouterTime string            `json:"routerTime,omitempty"`
 		TimeZone   string            `json:"timeZone,omitempty"`
-		Traffic3d  map[string]uint64 `json:"traffic3d,omitempty"`
+		Traffic7d  map[string]uint64 `json:"traffic7d,omitempty"`
 	}{rows, routerTime, zone, totals})
 }
 

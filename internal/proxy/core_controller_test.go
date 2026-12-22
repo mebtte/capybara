@@ -35,6 +35,7 @@ const testVersion = `{"meta":true,"version":"1.19.35"}`
 
 func TestCoreRead(t *testing.T) {
 	c := coreExample()
+	c.Groups[2].Members = []Member{{Subscription: "s1", All: true}}
 	api := fakeController(t, func(key string) (int, string) {
 		switch key {
 		case "GET /version":
@@ -50,7 +51,7 @@ func TestCoreRead(t *testing.T) {
             "domain-cn":{"updatedAt":"2025-01-01T00:00:00Z","ruleCount":1024},
             "ip-cn":{"updatedAt":"2025-01-02T00:00:00Z","ruleCount":142}}}`
 		case "GET /proxies":
-			return 200, `{"proxies":{"s1":{"now":"s1:HK"},"s2":{"now":"REJECT"},"g1":{"now":"s1:HK"},"g2":{"now":"DIRECT"}}}`
+			return 200, `{"proxies":{"s1":{"now":"s1:HK"},"s2":{"now":"REJECT"},"g1":{"now":"s1:HK"},"g2":{"now":"DIRECT"},"g3":{"now":"s1:US"}}}`
 		case "GET /traffic":
 			return 200, "{\"up\":134,\"down\":201}\n{\"up\":2,\"down\":3}"
 		}
@@ -71,6 +72,9 @@ func TestCoreRead(t *testing.T) {
 	}
 	if s.Groups[0].CurrentSubscription != "s1" || s.Groups[0].Current != "HK" || s.Groups[1].Current != "" {
 		t.Fatal(s.Groups)
+	}
+	if g := s.Groups[2]; g.CurrentSubscription != "s1" || g.Current != "US" {
+		t.Fatal(g)
 	}
 	other := s.Subscriptions[1]
 	if other.Error == "" || other.Current != "" || other.NextAt != 0 {

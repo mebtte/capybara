@@ -72,12 +72,13 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 	if latest != nil && svc.Installed {
 		svc.Latest = latest.version
 	}
-	s := State{Service: svc, Task: Task{State: "idle"}, Subscriptions: slices.Clone(c.Subscriptions), Groups: slices.Clone(c.Groups), Devices: slices.Clone(c.Devices), Rules: c.Rules}
-	if s.Subscriptions == nil {
-		s.Subscriptions = []Subscription{}
-	}
-	if s.Groups == nil {
-		s.Groups = []Group{}
+	subIDs := outletIDs(c.Subscriptions, c.SubscriptionOrder)
+	groupIDs := outletIDs(c.Groups, c.GroupOrder)
+	s := State{
+		Service: svc, Task: Task{State: "idle"},
+		Subscriptions: orderedOutlets(c.Subscriptions, subIDs), SubscriptionOrderRevision: openwrt.Revision(subIDs),
+		Groups: orderedOutlets(c.Groups, groupIDs), GroupOrderRevision: openwrt.Revision(groupIDs),
+		Devices: slices.Clone(c.Devices), Rules: c.Rules,
 	}
 	if s.Devices == nil {
 		s.Devices = []Device{}
@@ -90,12 +91,13 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 	if s.Rules.Proxy == nil {
 		s.Rules.Proxy = []string{}
 	}
-	for i, sub := range c.Subscriptions {
+	// 按展示顺序读取每个订阅的原始配置生成版本, 返回给页面前清除地址.
+	for i, sub := range s.Subscriptions {
 		s.Subscriptions[i].URL = ""
 		s.Subscriptions[i].Revision = openwrt.Revision(sub)
 		s.Subscriptions[i].Nodes = []Node{}
 	}
-	for i, g := range c.Groups {
+	for i, g := range s.Groups {
 		s.Groups[i].Revision = openwrt.Revision(g)
 	}
 	for i, d := range c.Devices {
@@ -193,18 +195,23 @@ func (m *Manager) Execute(ctx context.Context, q Command, upload io.Reader, prog
 	if err != nil {
 		return err
 	}
-	if q.syncIDs != nil && slices.Equal(q.Direct, c.Rules.Direct) && slices.Equal(q.Proxy, c.Rules.Proxy) && c.Secret != "" {
+	syncRuleMetadata := q.syncIDs != nil && c.Secret != "" &&
+		slices.Equal(q.Direct, c.Rules.Direct) && slices.Equal(q.Proxy, c.Rules.Proxy)
+	if q.Action == "group-order" || q.Action == "subscription-order" || syncRuleMetadata {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := c.edit(q); err != nil {
 			return err
 		}
-		return m.saveRuleRemark(before, c)
+		return m.saveSettings(before, c)
 	}
 	if old := q.Original; q.Action == "rule" && old != nil && old.Mode == q.Mode && old.Value == normalizeRule(q.Value) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		c.Rules.applyEntry(q)
-		return m.saveRuleRemark(before, c)
+		return m.saveSettings(before, c)
 	}
 	if c.Secret == "" {
 		c.Secret = randomHex(32)

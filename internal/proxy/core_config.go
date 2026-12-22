@@ -47,8 +47,12 @@ func providerConfig(s Subscription) (coreMap, error) {
 }
 
 // Mihomo 按反引号分隔多个过滤式, 过滤式的先后顺序决定跨订阅的回退优先级.
-// 锚定整个名称并转义分隔符, 防止名称里的特殊字符改变分组.
 func nodeFilter(member Member) string {
+	// 固定来源前缀由 provider 注入. Mihomo 更新订阅时会重新匹配该来源的全部节点.
+	if member.All {
+		return "^" + member.Subscription + ":"
+	}
+	// 单个节点锚定整个名称并转义分隔符, 防止名称里的特殊字符改变分组.
 	return "^" + member.Subscription + ":" + strings.ReplaceAll(regexp.QuoteMeta(member.Node), "`", `\x60`) + `\z`
 }
 

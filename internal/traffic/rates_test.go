@@ -42,7 +42,7 @@ func TestDeviceRatesSharedSampling(t *testing.T) {
 		s := fixture()
 		rows := []openwrt.Device{{MAC: macA, Online: true}, {MAC: macB, Online: true}}
 		online := []string{macA, macB}
-		h.ThreeDayTotals(t.Context(), s, rows)
+		h.SevenDayTotals(t.Context(), s, rows)
 		if rates, err := h.Rates(t.Context(), s, online); err != nil || len(rates) != 0 || s.calls[""] != 1 {
 			t.Fatal("reuse list sample", rates, s.calls, err)
 		}

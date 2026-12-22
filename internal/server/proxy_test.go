@@ -106,6 +106,32 @@ func TestProxyAuthorizationAndInput(t *testing.T) {
 	}
 }
 
+func TestProxyGroupMembers(t *testing.T) {
+	h, _, c := newCleanupAPI(t)
+	var saved [][]proxy.Member
+	h.proxy = &proxyFixture{action: func(q proxy.Command, _ io.Reader, _ func(proxy.Progress)) error {
+		saved = append(saved, q.Members)
+		return nil
+	}}
+	send := func(members string, want int) {
+		t.Helper()
+		body := `{"action":"group","name":"test","revision":"","strategy":"fallback","members":[` + members + `]}`
+		if w := settingRequest(h, c, proxyPath, "POST", body, archiveHeaders); w.Code != want {
+			t.Fatal(body, w.Code)
+		}
+	}
+	send(`{"subscription":"s1","all":true},{"subscription":"s2","node":"HK"}`, 200)
+	for _, fields := range []string{
+		``, `,"all":false`, `,"all":null`, `,"all":"true"`, `,"all":true,"all":true`,
+		`,"node":null`, `,"node":""`, `,"all":true,"node":""`, `,"all":true,"node":"HK"`, `,"all":false,"node":"HK"`,
+	} {
+		send(`{"subscription":"s1"`+fields+`}`, 400)
+	}
+	if !reflect.DeepEqual(saved, [][]proxy.Member{{{Subscription: "s1", All: true}, {Subscription: "s2", Node: "HK"}}}) {
+		t.Fatal(saved)
+	}
+}
+
 func TestProxySubscriptionUpdateHours(t *testing.T) {
 	h, _, c := newCleanupAPI(t)
 	var got []int

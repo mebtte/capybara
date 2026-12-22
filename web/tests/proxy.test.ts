@@ -5,7 +5,7 @@ import { SessionError } from "../src/api/session.ts";
 import { currentNode, inventory, memberKey } from "../src/proxy/model.ts";
 import { ruleAddress } from "../src/proxy/ruleAddress.ts";
 import { visibleRules } from "../src/proxy/ruleRows.ts";
-import { groupRows, subscriptionRows } from "../src/proxy/nodeRows.ts";
+import { groupList, groupRows, subscriptionRows } from "../src/proxy/nodeRows.ts";
 import { proxyState } from "./proxyFixture.ts";
 
 test("节点列表区分同名来源, 只合并跨组重复成员, 故障转移按配置顺序标出当前节点", () => {
@@ -35,6 +35,62 @@ test("分组列表区分已移除和待核对, 停用时保留成员并清除当
   const rows = groupRows(state, work);
   assert.equal(rows.length, 2);
   assert.ok(rows.every(row => !row.current && row.status === "pending"));
+});
+
+test("整个订阅按所在位置展开, 标签统计跨组去重并随订阅更新", () => {
+  const state = proxyState();
+  const [a, b] = state.subscriptions;
+  const [work, other] = state.groups;
+  work.members = [{ subscription: b.id, all: true }, work.members[0]];
+  other.members = [{ subscription: a.id, all: true }];
+  const before = groupList(state);
+  assert.deepEqual([...before.counts.values()], [4, 3, 2]);
+  assert.deepEqual(before.rows(work).map(row => [row.source, row.name, row.current]), [
+    [b.name, "香港 01", true], [b.name, "东京", false], [a.name, "香港 01", false],
+  ]);
+  assert.deepEqual(before.rows()[2].groups, [work.name, other.name]);
+  a.nodes = [{ name: "新节点", alive: true, delay: 12 }];
+  const after = groupList(state);
+  assert.deepEqual(after.rows(other).map(row => row.name), ["新节点"]);
+  assert.equal(after.rows(work).at(-1)?.status, "removed");
+  for (const group of state.groups) assert.equal(after.counts.get(group.id), after.rows(group).length);
+  a.nodes = [];
+  assert.equal(inventory(state).empty(other), true);
+  assert.equal(inventory(state).missing(other.members[0]), false);
+  a.error = "暂时无法核对";
+  assert.equal(inventory(state).empty(other), false);
+  state.service.running = false;
+  assert.equal(groupList(state).counts.get(other.id), 0);
+  assert.equal(inventory(state).empty(other), false);
+});
+
+test("整订阅和单个节点明确区分", async t => {
+  const state = proxyState();
+  const [group] = state.groups;
+  group.members = [{ subscription: "s0", all: true }, group.members[1]];
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json(state));
+  assert.deepEqual(await loadProxy(), state);
+  for (const item of [{}, { node: "" }, { all: true, node: "旧节点" }, { all: false }, { all: "true" }]) {
+    api.mock.mockImplementation(() => Response.json({ ...state,
+      groups: [{ ...group, members: [{ subscription: "s0", ...item }] }] }));
+    await assert.rejects(loadProxy(), /响应异常/);
+  }
+});
+
+test("订阅与分组排序分别提交原版本和出口 ID", async t => {
+  const state = proxyState();
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json(state));
+  for (const command of [
+    { action: "subscription-order" as const, ids: ["s1", "s0"], revision: state.subscriptionOrderRevision },
+    { action: "group-order" as const, ids: ["g1", "g0"], revision: state.groupOrderRevision },
+  ]) {
+    await changeProxy(command);
+    assert.deepEqual(JSON.parse(api.mock.calls.at(-1)!.arguments[1].body), command);
+  }
+  for (const key of ["subscriptionOrderRevision", "groupOrderRevision"]) {
+    api.mock.mockImplementation(() => Response.json({ ...state, [key]: "invalid" }));
+    await assert.rejects(loadProxy(), /响应异常/);
+  }
 });
 
 test("跨订阅同名节点单独识别, 节点故障和订阅移除采用不同的回退方式", () => {

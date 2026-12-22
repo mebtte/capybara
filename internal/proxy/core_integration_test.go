@@ -57,6 +57,10 @@ func TestCoreMihomo(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	c := coreExample()
+	c.Groups = append(c.Groups,
+		Group{ID: "g4", Strategy: "fallback", Members: []Member{{Subscription: "s2", All: true}, {Subscription: "s1", Node: "HK"}}},
+		Group{ID: "g5", Strategy: "url-test", Members: []Member{{Subscription: "s1", All: true}}},
+	)
 	for i, sub := range c.Subscriptions {
 		c.Subscriptions[i].URL = server.URL + "/" + sub.ID
 	}
@@ -124,6 +128,8 @@ func TestCoreMihomo(t *testing.T) {
 	expect("g1", []string{"s2:HK.*`(1)", "s1:HK", "s2:HK"})
 	expect("g2", []string{"DIRECT"})
 	expect("g3", []string{"DIRECT"})
+	expect("g4", []string{"s2:HK", "s2:HK.*`(1)", "s1:HK"})
+	expect("g5", []string{"s1:HK", "s1:HK.*`(1)"})
 	checkPriority(ctx, t, api, c, "s2:HK.*`(1)")
 	wantRoute(http.StatusNoContent)
 	down2.Store(true)
@@ -144,6 +150,9 @@ func TestCoreMihomo(t *testing.T) {
 		}
 		expect("g1", []string{"DIRECT"})
 		expect("g2", []string{"s1:旧节点"})
+		// 只刷新订阅, 核对内核自动替换整订阅的节点, 更新失败时沿用上次结果.
+		expect("g4", []string{"s2:旧节点"})
+		expect("g5", []string{"s1:旧节点"})
 		wantRoute(http.StatusAccepted)
 	}
 }

@@ -34,15 +34,15 @@ test("同源读取支持取消, 返回小写 MAC 和缺少地址或信号的设�
   assert.deepEqual((await loadDevices())?.devices, []);
 });
 
-test("列表按 MAC 匹配近3天流量, 保留零字节, 忽略单项无效的统计", async t => {
+test("列表按 MAC 匹配近7天流量, 保留零字节, 忽略单项无效的统计", async t => {
   const other = "02:00:00:00:00:03";
   const devices = [row, { ...row, mac: other }];
   let value: unknown = 0;
   t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ devices, traffic3d: { [other]: 123456, [mac]: value } }));
-  assert.deepEqual((await loadDevices())?.devices.map(d => d.traffic3d), [0, 123456]);
+    Response.json({ devices, traffic7d: { [other]: 123456, [mac]: value } }));
+  assert.deepEqual((await loadDevices())?.devices.map(d => d.traffic7d), [0, 123456]);
   for (value of [null, -1, 0.5, "123", Number.MAX_SAFE_INTEGER + 1]) {
-    assert.deepEqual((await loadDevices())?.devices.map(d => d.traffic3d), [undefined, 123456]);
+    assert.deepEqual((await loadDevices())?.devices.map(d => d.traffic7d), [undefined, 123456]);
   }
 });
 

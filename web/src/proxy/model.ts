@@ -21,18 +21,19 @@ export function memberKey(member: Member) {
 export function inventory({ subscriptions, service }: ProxyState) {
   const nodes = new Map<string, ProxyNode>();
   const unknown = new Set<string>();
-  const names = new Map<string, string>();
+  const byID = new Map(subscriptions.map(sub => [sub.id, sub]));
   for (const sub of subscriptions) {
-    names.set(sub.id, sub.name);
     if (!service.running || (sub.error && !sub.nodes.length)) unknown.add(sub.id);
     for (const node of sub.nodes) nodes.set(memberKey({ subscription: sub.id, node: node.name }), node);
   }
   // 服务停用或订阅读取失败时保留原成员, 批量清理只操作明确移除的节点.
   function missing(m: Member) {
-    return !unknown.has(m.subscription) && !nodes.has(memberKey(m));
+    return m.all ? !byID.has(m.subscription) : !unknown.has(m.subscription) && !nodes.has(memberKey(m));
   }
-  function empty(group: Group) {
-    return group.members.every(missing);
+  function empty(group: Pick<Group, "members">) {
+    return group.members.every(m => m.all
+      ? !unknown.has(m.subscription) && !byID.get(m.subscription)?.nodes.length
+      : missing(m));
   }
-  return { nodes, names, unknown, missing, empty };
+  return { nodes, byID, unknown, missing, empty };
 }

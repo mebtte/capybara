@@ -23,6 +23,7 @@ type Status struct {
 	Error      string     `json:"error,omitempty"`
 	Missing    bool       `json:"missing,omitempty"`
 	Conflicts  []Conflict `json:"conflicts,omitempty"`
+	cleanup    bool
 }
 
 func (j Job) Status(ctx context.Context) (Status, error) {
@@ -46,6 +47,7 @@ func (j Job) inspect(ctx context.Context) (Status, string, error) {
 		return Status{}, "", err
 	}
 	s := Status{Configured: c.Config.Address != "", Enabled: cron.Enabled, Cron: cron.Cron, NextAt: cron.NextAt, LastAt: state.LastAt}
+	s.cleanup = state.Owner != ""
 	s.Revision = openwrt.Revision([]any{c.Revision, j.hosts, cron.Revision, state.Missing, state.Conflict})
 	if s.Enabled {
 		s.Error = state.Error
@@ -89,7 +91,7 @@ func (j Job) Start(ctx context.Context, cmd Command) (func(context.Context) erro
 			return nil, ErrChanged
 		}
 		err = j.device.SetRuleSyncSchedule(ctx, j.hosts, on, expected)
-		if err != nil || !on {
+		if err != nil || (!on && !s.cleanup) {
 			return nil, err
 		}
 	case "resolve", "sync", "restore":
@@ -112,6 +114,10 @@ func (j Job) Start(ctx context.Context, cmd Command) (func(context.Context) erro
 	handedOff = true
 	return func(ctx context.Context) error {
 		defer release()
+		// 先停用整点任务, 断网时仅将旧锁的清理交给共用恢复调度器.
+		if cmd.Action == "disable" {
+			return j.recoverLocked(ctx)
+		}
 		return j.run(ctx, cmd)
 	}, nil
 }

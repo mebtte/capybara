@@ -8,6 +8,7 @@ import { subscriptionRows } from "./nodeRows";
 import { DeleteOutlet, OutletHeader } from "./Outlets";
 import { OutletTabs } from "./OutletTabs";
 import { SubscriptionEditor, updateLabel } from "./SubscriptionEditor";
+import { useOutletOrder } from "./useOutletOrder";
 import type { ProxyPanel } from "./useProxy";
 
 type Dialog = { edit?: Subscription } | { remove: Subscription };
@@ -28,6 +29,9 @@ function SubscriptionFacts({ sub }: { sub: Subscription }) {
 export function Subscriptions({ panel }: { panel: ProxyPanel }) {
   const { state, busy, save } = panel;
   const available = state.service.running;
+  const { outlets: subscriptions, order } = useOutletOrder(panel, state.subscriptions, "subscription-order");
+  const counts = new Map(subscriptions.map(sub => [sub.id, sub.nodes.length]));
+  counts.set("all", subscriptions.reduce((n, sub) => n + sub.nodes.length, 0));
   const [dialog, setDialog] = useState<Dialog>();
   function open(next: Dialog) { panel.clearError(); setDialog(next); }
   const close = () => setDialog(undefined);
@@ -37,9 +41,9 @@ export function Subscriptions({ panel }: { panel: ProxyPanel }) {
         订阅可直接作为设备出口, 自动选择延迟较低的可用节点.{" "}
         {!state.service.running && <>保存后请到<a href="#proxy">代理概览</a>启动服务, 以更新和测试节点.</>}
       </OutletHeader>
-      <OutletTabs name="订阅" outlets={state.subscriptions}>
+      <OutletTabs name="订阅" outlets={subscriptions} counts={counts} order={order}>
         {sub => (
-          <NodeList rows={subscriptionRows(state, sub)} badge={sub && updateLabel(sub.updateHours)} actions={sub && (
+          <NodeList rows={subscriptionRows({ ...state, subscriptions }, sub)} badge={sub && updateLabel(sub.updateHours)} actions={sub && (
             <div className="proxy-line subscription-actions">
               <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => open({ edit: sub })}>编辑</Button>
               <Button size="sm" variant="ghost" className="text-danger" isDisabled={busy} onPress={() => open({ remove: sub })}>删除</Button>
@@ -50,7 +54,7 @@ export function Subscriptions({ panel }: { panel: ProxyPanel }) {
             </div>
           )}>
             {sub && <SubscriptionFacts sub={sub} />}
-            {(sub ? [sub] : state.subscriptions).map(item => item.error && (
+            {(sub ? [sub] : subscriptions).map(item => item.error && (
               <p key={item.id} className="text-danger">{!sub && <><bdi>{item.name}</bdi> · </>}{item.error}</p>
             ))}
           </NodeList>

@@ -25,6 +25,23 @@
   flex-shrink: 0;
 }
 .outlet-tabs .tabs__list-container__scroll-prev { order: -1; }
+.outlet-tabs .tabs__list { position: relative; }
+.outlet-tabs .tabs__tab .chip { min-width: 20px; justify-content: center; }
+.outlet-tabs [data-outlet] { cursor: grab; user-select: none; -webkit-touch-callout: none; }
+.outlet-tabs [data-dragging="true"] {
+  z-index: 2;
+  cursor: grabbing;
+  color: var(--accent);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  border-radius: var(--radius);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .outlet-tabs .tabs__list:has([data-dragging]) [data-outlet]:not([data-dragging]) { transition: translate 140ms; }
+}
+@media (max-width: 680px) {
+  .outlet-tabs .tabs__tab bdi { max-width: min(12rem, 100vw - 11rem); }
+}
 /* 处理方式共用图标和颜色, 选中的标签使用实色底. */
 .rule-mode { --rule-color: var(--accent); }
 .rule-mode[data-mode="direct"] { --rule-color: var(--success-soft-foreground); }

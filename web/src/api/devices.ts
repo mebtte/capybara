@@ -9,7 +9,7 @@ export interface Device {
   hostname: string;
   alias?: string;
   online: boolean;
-  traffic3d?: number;
+  traffic7d?: number;
   blocked?: boolean;
   proxyConfigured?: boolean;
   proxyMode?: "smart" | "global";
@@ -103,15 +103,15 @@ export async function loadDevices(signal?: AbortSignal): Promise<DeviceSnapshot 
   const response = await request("/api/session/devices", "GET", undefined, signal);
   if (response.status === 401) return null;
   if (!response.ok) throw responseError(response, "devices");
-  const data = await readJSON<DeviceSnapshot & { traffic3d?: Record<string, number> }>(response, "devices");
+  const data = await readJSON<DeviceSnapshot & { traffic7d?: Record<string, number> }>(response, "devices");
   if (!Array.isArray(data?.devices) || (data.routerTime !== undefined && !validRouterTime(data.routerTime))) {
     throw responseError(response, "devices", 502);
   }
   const snapshot: DeviceSnapshot = { devices: data.devices.map(row => readDevice(row, response)), routerTime: data.routerTime };
   // 汇总值按 MAC 匹配. 数据缺失时保留设备行, 零字节是有效的统计结果.
   for (const device of snapshot.devices) {
-    const bytes = data.traffic3d?.[device.mac];
-    if (bytes !== undefined && Number.isSafeInteger(bytes) && bytes >= 0) device.traffic3d = bytes;
+    const bytes = data.traffic7d?.[device.mac];
+    if (bytes !== undefined && Number.isSafeInteger(bytes) && bytes >= 0) device.traffic7d = bytes;
   }
   if (typeof data.timeZone === "string" && data.timeZone.length <= 128) snapshot.timeZone = data.timeZone;
   return snapshot;

@@ -122,9 +122,9 @@ func (api controller) read(ctx context.Context, c Config, s *State) {
 	}
 	for i := range s.Groups {
 		g := &s.Groups[i]
-		if id, name, ok := strings.Cut(groups.Proxies[g.ID].Now, ":"); ok {
+		if id, name, ok := strings.Cut(groups.Proxies[g.ID].Now, ":"); ok && validText(name, 256) {
 			for _, member := range g.Members {
-				if member.Subscription == id && member.Node == name {
+				if member.Subscription == id && (member.All || member.Node == name) {
 					g.CurrentSubscription, g.Current = id, name
 					break
 				}

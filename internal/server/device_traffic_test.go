@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 
 	"capybara/internal/openwrt"
+	"capybara/internal/store"
 	"capybara/internal/traffic"
 )
 
@@ -103,29 +104,36 @@ func TestDeviceTraffic(t *testing.T) {
 	})
 }
 
-func TestDeviceListThreeDayTotals(t *testing.T) {
+func TestDeviceListSevenDayTotals(t *testing.T) {
 	const idle = "02:ab:cd:ef:12:35"
 	router := &fakeRouter{devices: []openwrt.Device{
 		{MAC: trafficMAC, Connection: "wired"}, {MAC: idle, Connection: "wired"},
 	}}
-	h := newHandler(t, router)
+	h := newHandler(t, router).(*api)
+	// 路由器日期为 12 月 18 日. 12 日是近7天的首日, 11 日在窗口外.
+	for _, day := range []string{"2026-12-11", "2026-12-12"} {
+		counts := map[string]store.TrafficCounts{trafficMAC: {Upload: 5, Download: 10}}
+		if err := h.db.ArchiveTrafficDay(t.Context(), day, day, counts); err != nil {
+			t.Fatal(err)
+		}
+	}
 	c := request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
 	read := func() map[string]uint64 {
 		t.Helper()
 		resp := settingRequest(h, c, devicesPath, "GET", "", nil)
 		var data struct {
 			Devices []openwrt.Device  `json:"devices"`
-			Totals  map[string]uint64 `json:"traffic3d"`
+			Totals  map[string]uint64 `json:"traffic7d"`
 		}
 		if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &data) != nil || len(data.Devices) != 2 {
 			t.Fatal(resp.Code, resp.Body.String())
 		}
 		return data.Totals
 	}
-	// 与详情中的近3天一致, 包含当天和前天的上下行流量. 离线后仍可查看同一份统计.
+	// 合并当天读数, 前天的原始文件和窗口内的归档. 设备离线后仍可查看同一份统计.
 	for range 2 {
 		got := read()
-		if zero, ok := got[idle]; !ok || zero != 0 || got[trafficMAC] != 112+224 || len(got) != 2 {
+		if zero, ok := got[idle]; !ok || zero != 0 || got[trafficMAC] != 112+224+5+10 || len(got) != 2 {
 			t.Fatal(got)
 		}
 		router.devices = router.devices[1:]

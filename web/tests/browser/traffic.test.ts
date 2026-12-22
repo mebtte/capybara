@@ -51,15 +51,15 @@ for (const width of [320, 1280]) {
       return Math.abs(icon.top + icon.height / 2 - line) <= 1;
     }));
 
-    await button("近7天").tap();
-    await page.getByText("21 KB", { exact: true }).waitFor();
+    await button("近3天").tap();
+    await page.getByText("9 KB", { exact: true }).waitFor();
     await button("重置流量统计").tap();
     await page.getByRole("dialog").getByText("取消", { exact: true }).tap();
     await page.getByRole("dialog", { name: "重置流量统计" }).waitFor({ state: "detached" });
     recovered = true;
     await warning.waitFor({ state: "detached" });
     await page.getByText("0 B/s").first().waitFor();
-    assert.equal(await button("近7天").getAttribute("aria-pressed"), "true");
+    assert.equal(await button("近3天").getAttribute("aria-pressed"), "true");
     assert.ok(await button("重置流量统计").isEnabled());
   });
 
@@ -93,13 +93,13 @@ for (const width of [320, 1280]) {
     const storage = page.getByRole("status").filter({ hasText: "流量存储提醒" });
     await warning.getByText(/自动重试/).first().waitFor();
     await storage.waitFor();
-    await button("近7天").tap();
-    await page.getByText("21 KB", { exact: true }).waitFor();
+    await button("近3天").tap();
+    await page.getByText("9 KB", { exact: true }).waitFor();
     await page.getByText("0 B/s").first().waitFor();
     const checkTraffic = async () => {
       assert.ok(await page.locator(".device-details").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-      assert.equal(await button("近7天").getAttribute("aria-pressed"), "true");
-      assert.ok(await page.getByText("21 KB", { exact: true }).isVisible());
+      assert.equal(await button("近3天").getAttribute("aria-pressed"), "true");
+      assert.ok(await page.getByText("9 KB", { exact: true }).isVisible());
       assert.ok(await page.getByText("0 B/s").first().isVisible());
       assert.ok(await storage.isVisible());
       assert.ok(await button("重置流量统计").isEnabled());
@@ -230,7 +230,9 @@ for (const width of [320, 390, 1280]) {
     const ranges = page.locator(".traffic-range button");
     await ranges.first().waitFor();
     assert.deepEqual(await ranges.allTextContents(), ["当天", "近3天", "近7天", "近30天", "近90天"]);
-    assert.equal(await button("当天").getAttribute("aria-pressed"), "true");
+    assert.equal(await button("近7天").getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await page.locator(".traffic-totals dd").allTextContents(), ["14 KB", "7 KB", "21 KB"]);
+    assert.equal(await bars.count(), 7);
     for (const [index, days] of [1, 3, 7, 30, 90].entries()) {
       const range = ranges.nth(index);
       await range.tap();
@@ -283,7 +285,7 @@ for (const width of [320, 390, 1280]) {
 }
 
 test("每日流量区分零流量和缺失数据, 刷新后保留选中日期并显示恢复的读数", async t => {
-  const { page, button, openDetails } = await traffic(t, 320);
+  const { page, openDetails } = await traffic(t, 320);
   const daily = trafficSample.daily.slice(0, 7).map(row => ({ ...row }));
   daily[1].upload = daily[1].download = 0;
   daily[2].state = "unavailable";
@@ -291,7 +293,6 @@ test("每日流量区分零流量和缺失数据, 刷新后保留选中日期并
   daily[4].state = "loading";
   await page.route("**/api/session/device-traffic?*", route => route.fulfill({ json: { ...trafficSample, daily } }));
   await openDetails();
-  await button("近7天").tap();
   const chart = page.getByRole("slider", { name: "每日流量" });
   for (const expected of ["0 B", "缺少每日明细", "数据不完整", "读取中"]) {
     await chart.press("ArrowLeft");

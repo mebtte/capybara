@@ -4,6 +4,7 @@ import type { Session } from "../api/session";
 import { formatBytes, readTrafficHistory, validBytes } from "../api/traffic";
 import { Icon } from "../components/Icon";
 import { TrafficArchiveWarning } from "../devices/TrafficArchiveWarning";
+import { defaultTrafficPeriodIndex } from "../devices/trafficPeriods";
 import { TrafficStorageWarning } from "../devices/TrafficStorageWarning";
 import { TrafficSummary } from "../devices/TrafficSummary";
 import type { SessionExpired } from "../devices/useDeviceList";
@@ -15,7 +16,7 @@ interface Props {
 }
 
 export function WanTrafficCard({ session, refresh, onChange }: Props) {
-  const [selected, setSelected] = useState(2);
+  const [selected, setSelected] = useState(defaultTrafficPeriodIndex);
   const data = useMemo(() => readTrafficHistory(session.wanTraffic), [session.wanTraffic]);
   const counter = session.system.wan.traffic;
   const title = <Card.Title><Icon name="activity" />路由器流量</Card.Title>;

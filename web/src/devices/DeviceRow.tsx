@@ -24,11 +24,11 @@ export function DeviceRow({ device, list, rate, onOpen }: Props) {
   const policies = devicePolicies(device);
   const uptime = onlineDuration(device);
   const labels = rateLabels(rate);
-  const traffic = device.traffic3d === undefined ? "—" : formatBytes(device.traffic3d);
+  const traffic = device.traffic7d === undefined ? "—" : formatBytes(device.traffic7d);
   const description = [mac.toUpperCase(), label, address ?? fixedIp, device.ssid,
     device.signal !== null && device.signal + " dBm", online && "在线 " + uptime,
     rate && "下载 " + labels.download + " 上传 " + labels.upload,
-    "近3天流量 " + traffic, blocked && "已拉黑", ...policies.map(policy => policy.title)]
+    "近7天流量 " + traffic, blocked && "已拉黑", ...policies.map(policy => policy.title)]
     .filter(Boolean).join(" ");
   const summary = (
     <Button variant="ghost" fullWidth className="device-line device-summary" onPress={onOpen}
@@ -44,7 +44,7 @@ export function DeviceRow({ device, list, rate, onOpen }: Props) {
       {online && <span className="device-duration"><span>在线 </span>{uptime}</span>}
       <span className="device-usage">
         {online && <DeviceRates labels={labels} />}
-        <span className="device-traffic"><span>近3天 </span>{traffic}</span>
+        <span className="device-traffic"><span>近7天 </span>{traffic}</span>
       </span>
       {!!policies.length && <span className="device-policies">
         {policies.map(({ label, title, warning }) => (

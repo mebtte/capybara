@@ -8,6 +8,8 @@ export const periods = [
   { name: "近90天", days: 90 },
 ] as const;
 
+export const defaultTrafficPeriodIndex = periods.findIndex(period => period.days === 7);
+
 export function trafficPeriod(data: TrafficHistory, selected: number) {
   // 旧接口仅前四档与当前统计窗口一致. 兼容服务升级或回退后继续采样.
   const options = data.daily ? periods : periods.slice(0, 4);

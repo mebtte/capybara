@@ -34,6 +34,8 @@ type settings struct {
 type saved struct {
 	Endpoint string      `json:"endpoint"`
 	Verified string      `json:"verified"`
+	UseMove  bool        `json:"useMove,omitempty"`
+	Owner    string      `json:"owner,omitempty"`
 	Base     []item      `json:"base"`
 	LastAt   int64       `json:"lastAt"`
 	Error    string      `json:"error,omitempty"`
@@ -120,6 +122,9 @@ func (j Job) state(c settings) (saved, error) {
 	}
 	if s.Endpoint != c.Endpoint {
 		return saved{Endpoint: c.Endpoint}, nil
+	}
+	if s.Owner != "" && (!s.UseMove || !openwrt.ValidRevision(s.Owner)) {
+		return saved{}, ErrStorage
 	}
 	if (s.Base != nil && j.validate(s.Base) != nil) || (s.Upload != nil && j.validate(s.Upload) != nil) || (s.Pending != nil && !j.validPending(s.Pending)) {
 		return saved{}, ErrStorage

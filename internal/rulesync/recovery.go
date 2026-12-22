@@ -44,7 +44,18 @@ func (j Job) recoverLocal(ctx context.Context, s *saved) error {
 	return j.save(*s)
 }
 
-// 启动和后台重试仅核对本机状态, 远端断网时也能恢复计划和 DNS.
+// 清理锁只确认归属, 上传是否生效由下一轮同步重新读取并与 Upload 比较.
+func (j Job) recoverPending(ctx context.Context, c settings, s *saved) error {
+	if err := j.recoverLocal(ctx, s); err != nil || s.Owner == "" {
+		return err
+	}
+	if err := j.cleanupWrite(ctx, c.Config, s); err != nil {
+		return err
+	}
+	return j.save(*s)
+}
+
+// 停用计划后仍可重试上次写入的清理, 两个资源分别获取进程锁.
 func (m *Manager) Recover(ctx context.Context) error {
 	if err := m.device.RecoverRuleSyncSchedule(ctx); err != nil {
 		return err
@@ -58,7 +69,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 		j := m.For(hosts)
 		if s, err := j.state(c); err != nil {
 			result = errors.Join(result, err)
-		} else if s.Pending != nil {
+		} else if s.Pending != nil || s.Owner != "" {
 			result = errors.Join(result, j.recover(ctx))
 		}
 	}
@@ -71,6 +82,10 @@ func (j Job) recover(ctx context.Context) error {
 		return err
 	}
 	defer release()
+	return j.recoverLocked(ctx)
+}
+
+func (j Job) recoverLocked(ctx context.Context) error {
 	c, err := j.load()
 	if err != nil {
 		return err
@@ -79,5 +94,5 @@ func (j Job) recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return j.recoverLocal(ctx, &s)
+	return j.recoverPending(ctx, c, &s)
 }

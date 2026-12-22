@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ func TestCoreMihomoSubscriptionHours(t *testing.T) {
 		t.Fatal(err)
 	}
 	const nodes = `{"proxies":[{"name":"local","type":"http","server":"127.0.0.1","port":1}]}`
+	updated := strings.Replace(nodes, `"local"`, `"new"`, 1)
 	c := Config{Version: recommended, Enabled: true, Secret: "test-secret"}
 	mux := http.NewServeMux()
 	server := httptest.NewServer(mux)
@@ -39,7 +42,7 @@ func TestCoreMihomoSubscriptionHours(t *testing.T) {
 	for i, tc := range cases {
 		mux.HandleFunc("/"+tc.id, func(w http.ResponseWriter, r *http.Request) {
 			hits[i].Add(1)
-			w.Write([]byte(nodes))
+			w.Write([]byte(updated))
 		})
 		s := Subscription{ID: tc.id, URL: server.URL + "/" + tc.id, UpdateHours: tc.hours, AutoUpdate: tc.hours > 0}
 		c.Subscriptions = append(c.Subscriptions, s)
@@ -52,6 +55,10 @@ func TestCoreMihomoSubscriptionHours(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 两个整订阅共用分组, 按指定优先级分别使用手动更新的缓存和启动时自动刷新的节点.
+	c.Groups = []Group{{ID: "g1", Strategy: "fallback", Members: []Member{
+		{Subscription: "s6", All: true}, {Subscription: "s1", All: true},
+	}}}
 	cfg := runtimeTemplate(t, c)
 	for _, provider := range cfg["proxy-providers"].(map[string]any) {
 		provider.(map[string]any)["health-check"] = coreMap{"enable": false}
@@ -59,6 +66,20 @@ func TestCoreMihomoSubscriptionHours(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	api, _ := launchLocalCore(ctx, t, binary, dir, c, cfg)
+	wantGroup := func(first string) {
+		t.Helper()
+		var group struct{ All []string }
+		for {
+			if api.call(ctx, http.MethodGet, "/proxies/g1", &group) && slices.Equal(group.All, []string{first, "s1:new"}) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("整订阅分组刷新后顺序异常: %v", group.All)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
 	for hits[0].Load() == 0 || hits[2].Load() == 0 || hits[4].Load() == 0 {
 		select {
 		case <-ctx.Done():
@@ -71,7 +92,11 @@ func TestCoreMihomoSubscriptionHours(t *testing.T) {
 			t.Errorf("%s 周期 %d 小时, 缓存 %d 小时, 请求 %d 次", tc.id, tc.hours, tc.age, hits[i].Load())
 		}
 	}
+	wantGroup("s6:local")
 	if err := api.act(ctx, c, "refresh", "s6"); err != nil || hits[5].Load() != 1 {
 		t.Fatal("手动更新失败", err)
 	}
+	wantGroup("s6:new")
+	reloadLocalCore(ctx, t, api)
+	wantGroup("s6:new")
 }

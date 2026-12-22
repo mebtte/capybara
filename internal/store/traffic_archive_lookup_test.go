@@ -71,7 +71,7 @@ func TestTrafficArchiveRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 设备列表仅查询前两天, 窗口外的旧记录损坏时仍能取得每日读数和归档版本.
+	// 窗口外的旧记录损坏时, 仍能取得窗口内的每日读数和整份归档版本.
 	if _, err := db.db.Exec(`PRAGMA ignore_check_constraints=1;
 		UPDATE traffic_daily SET upload=zeroblob(0) WHERE day='2024-02-27'`); err != nil {
 		t.Fatal(err)

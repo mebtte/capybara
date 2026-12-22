@@ -58,7 +58,7 @@ func proxyMessage(err error) string {
 	return err.Error()
 }
 
-// 成员只接受来源 ID 和节点名, 与外层命令共用字段检查.
+// 按来源 ID 选择单个节点或整个订阅, 用显式的 all 区分整订阅和漏填节点名.
 type proxyMembers []proxy.Member
 
 func (rows *proxyMembers) UnmarshalJSON(data []byte) error {
@@ -69,7 +69,19 @@ func (rows *proxyMembers) UnmarshalJSON(data []byte) error {
 	*rows = proxyMembers{}
 	for dec.More() {
 		var m proxy.Member
-		if !decodeFields(dec, map[string]any{"subscription": &m.Subscription, "node": &m.Node}) || m.Subscription == "" || m.Node == "" {
+		var node *string
+		var all *bool
+		if !decodeFields(dec, map[string]any{
+			"subscription": &m.Subscription, "node": &optionalField{&node}, "all": &optionalField{&all},
+		}) || m.Subscription == "" {
+			return proxy.ErrInvalid
+		}
+		switch {
+		case node != nil && *node != "" && all == nil:
+			m.Node = *node
+		case all != nil && *all && node == nil:
+			m.All = true
+		default:
 			return proxy.ErrInvalid
 		}
 		*rows = append(*rows, m)
@@ -132,6 +144,8 @@ func readProxyCommand(w http.ResponseWriter, r *http.Request) (proxy.Command, bo
 		fields["name"] = &q.Name
 		fields["strategy"] = &q.Strategy
 		fields["members"] = (*proxyMembers)(&q.Members)
+	case "subscription-order", "group-order":
+		fields["ids"] = &q.IDs
 	case "device":
 		fields["mac"] = &q.MAC
 		fields["mode"] = &q.Mode
@@ -162,6 +176,10 @@ func readProxyCommand(w http.ResponseWriter, r *http.Request) (proxy.Command, bo
 		return q, false
 	}
 	q.Revision = *revision
+	if (q.Action == "subscription-order" || q.Action == "group-order") && (q.Revision == "" || len(q.IDs) == 0) {
+		w.WriteHeader(http.StatusBadRequest)
+		return q, false
+	}
 	if (q.Action == "rule" || q.Action == "delete-rule") && !readProxyRule(&q, original) {
 		w.WriteHeader(http.StatusBadRequest)
 		return q, false
@@ -190,7 +208,7 @@ func (a *api) proxyRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
 	switch q.Action {
-	case "subscription", "group", "device", "delete", "rules", "rule", "delete-rule", "rule-update-target":
+	case "subscription", "group", "subscription-order", "group-order", "device", "delete", "rules", "rule", "delete-rule", "rule-update-target":
 		finish := a.beginActivity(w, sharedChange)
 		if finish == nil {
 			proxyError(w, proxy.ErrBusy)

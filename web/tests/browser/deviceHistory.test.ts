@@ -94,12 +94,13 @@ test("窄屏设备入口移至内容区, 主列表和离线弹窗筛选互相独
 });
 
 for (const width of [320, 1280]) {
-  test(`${width}px 在线和离线列表按 MAC 显示近3天流量合计, 区分零流量和缺失数据`, async t => {
+  test(`${width}px 在线和离线列表按 MAC 显示近7天流量合计, 区分零流量和缺失数据`, async t => {
     const devices = [online, offline, configured];
     const { page, button, trigger } = await open(t, width, devices, false, false);
     async function checkTraffic(device: Device, expected: string) {
       const cell = button(device.hostname).locator(".device-traffic").filter({ hasText: expected });
       await cell.waitFor();
+      if (width === 320) assert.equal(await cell.innerText(), "近7天 " + expected);
       assert.ok(await cell.evaluate(el => [el, el.closest(".device-summary")!].every(
         item => item.scrollWidth <= item.clientWidth + 1,
       )));
@@ -107,8 +108,8 @@ for (const width of [320, 1280]) {
 
     // 首次响应缺少流量统计, 设备列表刷新后以最新快照为准.
     await checkTraffic(online, "—");
-    const traffic3d = { [configured.mac]: 0, [offline.mac]: 1023.75 * 1024 ** 2, [online.mac]: 1.5 * 1024 ** 3 };
-    await page.route("**/api/session/devices", route => route.fulfill({ json: { devices, routerTime, traffic3d } }));
+    const traffic7d = { [configured.mac]: 0, [offline.mac]: 1023.75 * 1024 ** 2, [online.mac]: 1.5 * 1024 ** 3 };
+    await page.route("**/api/session/devices", route => route.fulfill({ json: { devices, routerTime, traffic7d } }));
     await button("刷新").tap();
     await checkTraffic(online, "1.5 GB");
     await trigger.tap();
@@ -116,16 +117,16 @@ for (const width of [320, 1280]) {
     await checkTraffic(configured, "0 B");
   });
 
-  test(`${width}px 在线和离线设备独立按近3天流量排序, 筛选和刷新后保持排序`, async t => {
+  test(`${width}px 在线和离线设备独立按近7天流量排序, 筛选和刷新后保持排序`, async t => {
     const phone = { ...online, mac: "02:12:34:56:78:9d", hostname: "Phone" };
     const other = { ...phone, mac: "02:12:34:56:78:9e", hostname: "Phone5" };
     const devices = [online, phone, other, configured, offline];
     const { page, button, trigger, rows, history, details } = await open(t, width, devices, false, false);
-    const traffic3d = { [phone.mac]: 0, [other.mac]: 900, [configured.mac]: 1, [offline.mac]: 2 };
-    await page.route("**/api/session/devices", route => route.fulfill({ json: { devices, routerTime, traffic3d } }));
+    const traffic7d = { [phone.mac]: 0, [other.mac]: 900, [configured.mac]: 1, [offline.mac]: 2 };
+    await page.route("**/api/session/devices", route => route.fulfill({ json: { devices, routerTime, traffic7d } }));
     await button("刷新").tap();
     await rows.locator(".device-traffic").filter({ hasText: "900 B" }).waitFor();
-    const sort = button("近3天流量从高到低");
+    const sort = button("近7天流量从高到低");
     const names = () => rows.locator(".device-identity").allTextContents();
     assert.equal(await sort.getAttribute("aria-pressed"), "false");
     await sort.tap();
@@ -133,7 +134,7 @@ for (const width of [320, 1280]) {
     const search = page.getByLabel("搜索设备");
     await search.fill("phone");
     assert.deepEqual(await names(), ["Phone5", "Phone"]);
-    traffic3d[phone.mac] = 1024;
+    traffic7d[phone.mac] = 1024;
     await button("刷新").tap();
     await rows.first().locator(".device-traffic").filter({ hasText: "1 KB" }).waitFor();
     await search.fill("");
@@ -141,7 +142,7 @@ for (const width of [320, 1280]) {
 
     await trigger.tap();
     await history.waitFor();
-    const offlineSort = history.getByRole("button", { name: "近3天流量从高到低" });
+    const offlineSort = history.getByRole("button", { name: "近7天流量从高到低" });
     assert.equal(await offlineSort.getAttribute("aria-pressed"), "false");
     await offlineSort.tap();
     const first = history.locator(".device-summary").first();

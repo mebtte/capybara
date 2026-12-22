@@ -50,9 +50,9 @@ test("有线分组按搜索前的设备列表显示, 最后一台有线设备离
   assert.deepEqual(after.networks.map(item => item.key), ["all", "wifi:home", "wifi:"]);
 });
 
-test("近3天流量按原始字节数降序, 同值稳定, 零流量排在缺失值之前", () => {
+test("近7天流量按原始字节数降序, 同值稳定, 零流量排在缺失值之前", () => {
   const bytes = [undefined, 1024 ** 3, 0, 1024 ** 3 + 1, 1024 ** 3];
-  const devices = rows.map((row, i) => ({ ...row, traffic3d: bytes[i] }));
+  const devices = rows.map((row, i) => ({ ...row, traffic7d: bytes[i] }));
   const original = [...devices];
   const sorted = filterDevices(devices, { ...allDevices, trafficDesc: true });
   assert.deepEqual(sorted.visible, [3, 1, 4, 2, 0].map(i => original[i]));

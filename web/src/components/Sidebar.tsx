@@ -1,7 +1,8 @@
-import { Button, Drawer, Spinner, Tooltip } from "@heroui/react";
+import { Button, Drawer, Tooltip } from "@heroui/react";
 import { Icon } from "./Icon";
 import { isProxyPage, pages, type Page, type useNavigation } from "./navigation";
 import { ProxyMenu } from "./ProxyMenu";
+import { SignOutButton } from "./SignOutButton";
 
 const version = import.meta.env.VITE_CAPYBARA_VERSION || "开发版";
 
@@ -49,14 +50,7 @@ export function Sidebar({ navigation, signingOut, onSignOut }: Props) {
             </Tooltip>
           );
         })}
-        <Tooltip isDisabled={!collapsed} delay={250}>
-          <Button className="sidebar-item menu-logout" variant="ghost" aria-label="退出登录"
-            onPress={signOut} isPending={signingOut}>
-            {signingOut ? <Spinner size="sm" aria-hidden /> : <Icon name="logout" />}
-            {!collapsed && "退出登录"}
-          </Button>
-          <Tooltip.Content placement="right">退出登录</Tooltip.Content>
-        </Tooltip>
+        <SignOutButton collapsed={collapsed} signingOut={signingOut} onSignOut={signOut} />
       </nav>
     </>
   );

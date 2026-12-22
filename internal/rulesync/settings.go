@@ -110,14 +110,14 @@ func (m *Manager) Configure(ctx context.Context, action, revision string, cfg we
 				}
 			}
 		}
-		// 更换同步目录前完成本机待确认的写入. 新目录从首次合并开始.
+		// 更换目录或账号前清理旧目录的锁. 仅更新密码时保留端点, 可用新凭据重试清理.
 		for _, hosts := range []bool{false, true} {
 			j := m.For(hosts)
 			prev, err := j.state(s)
 			if err != nil {
 				return Settings{}, err
 			}
-			if err := j.recoverLocal(ctx, &prev); err != nil {
+			if err := j.recoverPending(ctx, s, &prev); err != nil {
 				return Settings{}, err
 			}
 		}

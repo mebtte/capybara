@@ -52,22 +52,19 @@ func (j Job) sync(ctx context.Context, c settings, s *saved, cmd Command) error 
 	if c.Config.Address == "" {
 		return errUnconfigured
 	}
-	if err := j.recoverLocal(ctx, s); err != nil {
+	if err := j.recoverPending(ctx, c, s); err != nil {
 		return err
 	}
-	// 每次连接配置变更后先实测条件写入, 防止服务器静默忽略并发保护.
+	// 每次连接配置变更后重新实测并发保护, 整点任务和手动同步沿用同一方式.
 	if s.Verified != c.Revision {
-		if err := c.Config.Test(ctx); err != nil {
+		useMove, err := c.Config.Probe(ctx)
+		if err != nil {
 			return err
 		}
-		s.Verified = c.Revision
-	}
-	read, write := c.Config.Read, c.Config.Write
-	if j.hosts {
-		read, write = c.Config.ReadHosts, c.Config.WriteHosts
+		s.Verified, s.UseMove = c.Revision, useMove
 	}
 	for range 4 {
-		data, etag, err := read(ctx)
+		data, etag, err := j.readRemote(ctx, c.Config, s.UseMove)
 		missing := errors.Is(err, webdav.ErrMissing)
 		if err != nil && !missing {
 			return err
@@ -113,18 +110,13 @@ func (j Job) sync(ctx context.Context, c settings, s *saved, cmd Command) error 
 				}
 				continue
 			}
-			body, err := j.encode(next)
-			if err != nil {
-				return errFormat
-			}
-			// 记录发出的内容. 若写入成功后应答丢失, 下轮先识别已提交的版本.
-			s.Upload = next
-			if err := j.save(*s); err != nil {
-				return err
-			}
-			err = write(ctx, body, etag)
+			err = j.upload(ctx, c.Config, s, next, etag)
 			if errors.Is(err, webdav.ErrChanged) {
 				s.Upload = nil
+				// 锁清理成功后才能为下一次写入分配新标识.
+				if s.Owner != "" {
+					return err
+				}
 				if cmd.Action == "resolve" || cmd.Action == "restore" {
 					return ErrChanged
 				}

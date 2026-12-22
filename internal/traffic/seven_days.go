@@ -11,8 +11,11 @@ import (
 	"capybara/internal/store"
 )
 
-// ThreeDayTotals 为设备列表批量读取近三天的上下行合计. 缺项表示暂不可用, 已确认的零流量保留.
-func (h *History) ThreeDayTotals(ctx context.Context, src Source, rows []openwrt.Device) map[string]uint64 {
+// 列表沿用详情的近 7 天档位, 日期边界和汇总值都按同一档读取.
+const sevenDayPeriod = 2
+
+// SevenDayTotals 为设备列表批量读取近七天的上下行合计. 缺项表示暂不可用, 已确认的零流量保留.
+func (h *History) SevenDayTotals(ctx context.Context, src Source, rows []openwrt.Device) map[string]uint64 {
 	if len(rows) == 0 || ctx.Err() != nil {
 		return nil
 	}
@@ -43,17 +46,21 @@ func (h *History) ThreeDayTotals(ctx context.Context, src Source, rows []openwrt
 		}
 		start := cycleStart(now)
 		a := &archives{listed: true, resets: resets}
-		err = h.recentDays(ctx, src, start, a)
-		if err != nil {
-			h.discardMismatchedCache(err)
-			return nil
-		}
+		maxAge := lastAge[sevenDayPeriod]
 		// 日期和 MAC 共用一次批量查询, 保持列表和详情的自然日边界一致.
 		if h.Resets != nil {
-			cal, err = h.Resets.TrafficCalendar(ctx, now.AddDate(0, 0, -2).Format(time.DateOnly), "")
+			cal, err = h.Resets.TrafficCalendar(ctx, now.AddDate(0, 0, -maxAge).Format(time.DateOnly), "")
 			if err != nil {
 				return nil
 			}
+			// 自然日历史已在日统计中, 仅需上个原生周期补齐今天跨 UTC 零点的流量.
+			if cal.Latest != "" {
+				maxAge = 1
+			}
+		}
+		if err := h.recentDays(ctx, src, start, a, maxAge); err != nil {
+			h.discardMismatchedCache(err)
+			return nil
 		}
 		// 另一端可能刚重置某台设备, 跳过基准发生变化的设备并保留其他读数.
 		if h.Resets != nil {
@@ -80,18 +87,18 @@ func (h *History) ThreeDayTotals(ctx context.Context, src Source, rows []openwrt
 			r := Report{MAC: mac, Start: start}
 			if reset.At != 0 && reset.At >= start.Unix() {
 				value = delta(value, reset)
-				r.Totals[0], r.Totals[1], r.States[1] = value, value, ready
+				r.Totals[0], r.Totals[sevenDayPeriod], r.States[sevenDayPeriod] = value, value, ready
 			} else {
 				r.Totals[0] = value
-				a.fill(&r, min(lastAge[1], resetAge(start, reset)))
+				a.fill(&r, min(maxAge, resetAge(start, reset)))
 			}
 			if cal.Latest != "" {
-				r = calendarReport(r, cal, now, reset, 3)
+				r = calendarReport(r, cal, now, reset, lastAge[sevenDayPeriod]+1)
 			}
-			if r.States[1] != ready {
+			if r.States[sevenDayPeriod] != ready {
 				continue
 			}
-			value = r.Totals[1]
+			value = r.Totals[sevenDayPeriod]
 			if value.Upload <= math.MaxUint64-value.Download {
 				values[mac] = value.Upload + value.Download
 			}
@@ -101,20 +108,20 @@ func (h *History) ThreeDayTotals(ctx context.Context, src Source, rows []openwrt
 	return nil
 }
 
-func (h *History) recentDays(ctx context.Context, src Source, start time.Time, a *archives) error {
+func (h *History) recentDays(ctx context.Context, src Source, start time.Time, a *archives, maxAge int) error {
 	files, err := src.TrafficFiles(ctx)
 	if errors.Is(err, openwrt.ErrNLBWMismatch) {
 		return err
 	}
 	a.listFailed = err != nil
 	var queue []archiveDay
-	for age := 1; age <= lastAge[1]; age++ {
+	for age := 1; age <= maxAge; age++ {
 		day := start.AddDate(0, 0, -age).Format(time.DateOnly)
 		if slices.Contains(files.Days, day) {
 			queue = append(queue, archiveDay{name: day, age: age})
 		}
 	}
-	first := start.AddDate(0, 0, -lastAge[1]).Format(time.DateOnly)
+	first := start.AddDate(0, 0, -maxAge).Format(time.DateOnly)
 	until := start.Format(time.DateOnly)
 	var saved store.TrafficArchive
 	if h.Resets != nil {
@@ -122,7 +129,9 @@ func (h *History) recentDays(ctx context.Context, src Source, start time.Time, a
 		a.archiveFailed = err != nil
 	}
 	a.loadDays(start, queue, saved)
+	checkArchive := false
 	for _, day := range a.queue {
+		checkArchive = checkArchive || day.age >= retainedDays
 		counts, err := src.TrafficDay(ctx, day.name)
 		if errors.Is(err, openwrt.ErrNLBWMismatch) {
 			return err
@@ -132,16 +141,16 @@ func (h *History) recentDays(ctx context.Context, src Source, start time.Time, a
 		} else {
 			a.merge(day, counts)
 		}
-		// cron 可能刚提交并移走前天的原件. 仅补读 SQLite 中的新明细, 覆盖同日原始读数.
-		if h.Resets != nil && day.age >= retainedDays {
-			version, err := h.Resets.TrafficArchiveVersion(ctx)
-			if err != nil {
-				a.archiveFailed = true
-			} else if version != a.version {
-				saved, err = h.Resets.TrafficArchiveRange(ctx, first, until)
-				a.archiveFailed = err != nil
-				a.loadDays(start, nil, saved)
-			}
+	}
+	// cron 可能一次归档多日并移走原件. 读完整批后统一核对版本, 以已归档的日值为准.
+	if h.Resets != nil && checkArchive {
+		version, err := h.Resets.TrafficArchiveVersion(ctx)
+		if err != nil {
+			a.archiveFailed = true
+		} else if version != a.version {
+			saved, err = h.Resets.TrafficArchiveRange(ctx, first, until)
+			a.archiveFailed = err != nil
+			a.loadDays(start, nil, saved)
 		}
 	}
 	return ctx.Err()

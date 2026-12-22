@@ -92,7 +92,7 @@ test("设备列表只展示和搜索当前设备信息, 兼容旧版设备响应
   }));
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await row.getByText("study-pc").waitFor();
-  assert.deepEqual(await page.locator(".device-columns span").allTextContents(), ["设备", "连接方式", "在线时长", "实时速率", "近3天流量"]);
+  assert.deepEqual(await page.locator(".device-columns span").allTextContents(), ["设备", "连接方式", "在线时长", "实时速率", "近7天流量"]);
   assert.doesNotMatch(await row.innerText(), /旧设备备注/);
   const search = page.getByLabel("搜索设备");
   await search.fill("旧设备备注");

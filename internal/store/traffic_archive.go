@@ -75,7 +75,7 @@ func (s *Store) TrafficArchive(ctx context.Context) (TrafficArchive, error) {
 	return s.TrafficArchiveRange(ctx, "", "")
 }
 
-// 列表只需前两个统计日. 用日期主键限定 [first, until), 保留整份归档版本供并发核对.
+// 设备列表用日期主键限定 [first, until), 保留整份归档版本供并发核对.
 func (s *Store) TrafficArchiveRange(ctx context.Context, first, until string) (TrafficArchive, error) {
 	var filter string
 	var args []any

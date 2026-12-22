@@ -154,9 +154,15 @@ func loadConfig(data []byte) (Config, error) {
 		}
 	}
 	for _, g := range c.Groups {
-		if !idPattern.MatchString(g.ID) {
+		if !idPattern.MatchString(g.ID) || c.checkMembers(g.Members) != nil {
 			return c, ErrConflict
 		}
+	}
+	if c.SubscriptionOrder != nil && orderedOutlets(c.Subscriptions, c.SubscriptionOrder) == nil {
+		return c, ErrConflict
+	}
+	if c.GroupOrder != nil && orderedOutlets(c.Groups, c.GroupOrder) == nil {
+		return c, ErrConflict
 	}
 	if id := c.Rules.UpdateTarget; id != "" && !c.hasOutlet(id) {
 		return c, ErrConflict
@@ -194,8 +200,8 @@ func (m *Manager) load() (Config, []byte, error) {
 	return c, data, err
 }
 
-// 仅修改备注时, 持锁核对现场并原子替换设置文件, 保持 Mihomo 配置和服务状态.
-func (m *Manager) saveRuleRemark(before image, c Config) error {
+// 仅修改备注或标签顺序时, 持锁核对现场并原子替换设置文件, 保持 Mihomo 配置和服务状态.
+func (m *Manager) saveSettings(before image, c Config) error {
 	data, err := json.Marshal(c)
 	if err != nil || len(data) > maxConfig {
 		return ErrInvalid

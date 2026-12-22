@@ -8,12 +8,14 @@ export function proxyState(): ProxyState {
       downloadUrl: "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-arm64-v1.19.35.gz",
     },
     task: { state: "idle" },
+    subscriptionOrderRevision: "8".repeat(32),
     subscriptions: ["A", "B"].map((name, i) => ({
       id: "s" + i, name: "订阅 " + name, revision: "2".repeat(32), autoUpdate: true, updateHours: 24,
       updatedAt: 1750000000, nextAt: 1750086400, total: 536870912, used: 100000,
       nodes: [{ name: "香港 01", delay: 31 + i, alive: true }, { name: "东京", delay: 0, alive: false }],
       current: "香港 01",
     })),
+    groupOrderRevision: "7".repeat(32),
     groups: [
       { id: "g0", name: "工作", revision: "3".repeat(32), strategy: "fallback",
         members: [{ subscription: "s0", node: "香港 01" }, { subscription: "s1", node: "香港 01" }],

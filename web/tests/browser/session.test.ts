@@ -73,6 +73,44 @@ test("刷新时会话过期显示登录表单并清除原页面地址", async t 
   await page.waitForURL(url => url.hash === "");
 });
 
+test("折叠侧边栏退出登录时, Esc 保留当前页面, 确认后只发送一次退出请求", async t => {
+  const { page, network } = await openWiFi(t);
+  const logout = page.getByRole("button", { name: "退出登录" });
+  const dialog = page.getByRole("dialog", { name: "退出登录" });
+  const gate = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(endpoint, async route => {
+    if (route.request().method() === "DELETE") {
+      requests++;
+      await gate.promise;
+    }
+    return route.fallback();
+  });
+
+  try {
+    await page.getByRole("button", { name: "收起侧边栏" }).click();
+    await logout.press("Enter");
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(requests, 0);
+    assert.equal(new URL(page.url()).hash, "#wifi");
+    assert.ok(await network.isVisible());
+
+    await logout.click();
+    await dialog.getByRole("button", { name: "确认退出" }).click();
+    await dialog.getByText("正在退出").waitFor();
+    assert.ok(await dialog.getByRole("button", { name: "取消" }).isDisabled());
+    await page.keyboard.press("Escape");
+    assert.ok(await dialog.isVisible());
+  } finally {
+    gate.resolve();
+  }
+  await page.getByRole("form", { name: "登录" }).waitFor();
+  await page.waitForURL(url => url.hash === "");
+  assert.equal(requests, 1);
+});
+
 for (const failure of ["服务繁忙", "连接中断"]) {
   test(`手机刷新时${failure}保留页面地址, 重试成功后回到 WiFi`, async t => {
     const { page, network } = await openWiFi(t, 320);

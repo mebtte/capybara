@@ -98,6 +98,7 @@ test("路由器流量随状态刷新, 独立展示 WAN 接口累计和自然日�
   await refresh(history);
   await card.getByText(/每天 00:00 起算/).waitFor();
   assert.deepEqual(await totals.allTextContents(), ["14 KB", "7 KB", "21 KB"]);
+  assert.equal(await card.locator(".traffic-bar").count(), 7);
   await button("近90天").tap();
   assert.equal(await card.locator(".traffic-bar").count(), 90);
   await chart.press("Home");

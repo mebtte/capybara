@@ -38,8 +38,8 @@ func TestCalendarSplitAndLegacy(t *testing.T) {
 			!report.Start.Equal(midnight(s.now)) || report.LegacyUntil == "" || report.Daily[len(report.Daily)-1].Download != 500 {
 			t.Fatalf("at %v: %+v, %v", s.now, report, err)
 		}
-		values := h.ThreeDayTotals(ctx, s, []openwrt.Device{{MAC: macA}, {MAC: macB}})
-		if len(values) != 2 || values[macA] != three.Download+three.Upload || values[macB] != 0 {
+		values := h.SevenDayTotals(ctx, s, []openwrt.Device{{MAC: macA}, {MAC: macB}})
+		if len(values) != 2 || values[macA] != report.Totals[2].Download+report.Totals[2].Upload || values[macB] != 0 {
 			t.Fatal(s.now, values)
 		}
 	}
@@ -108,7 +108,7 @@ func TestCalendarResetAndMissedMidnight(t *testing.T) {
 	if err != nil || r.States[0] != incomplete || r.Daily[1].State != incomplete || r.Daily[2].Upload != 18 {
 		t.Fatal(r, err)
 	}
-	if totals := h.ThreeDayTotals(ctx, s, []openwrt.Device{{MAC: macA}}); len(totals) > 0 {
+	if totals := h.SevenDayTotals(ctx, s, []openwrt.Device{{MAC: macA}}); len(totals) > 0 {
 		t.Fatal(totals)
 	}
 	s.now = start.AddDate(0, 0, 3)
@@ -141,5 +141,10 @@ func TestCalendarUTCRetention(t *testing.T) {
 	r, err := sampled(t, &h, s, macA)
 	if err != nil || r.Totals[0].Upload != 1 || r.Totals[4].Upload != 891 || len(r.Daily) != 90 {
 		t.Fatal(r, err)
+	}
+	// 列表和详情均包含当天实时值及之前 6 个完整自然日.
+	values := h.SevenDayTotals(ctx, s, []openwrt.Device{{MAC: macA}})
+	if r.States[2] != ready || values[macA] != 63 || values[macA] != r.Totals[2].Upload+r.Totals[2].Download {
+		t.Fatal(values, r.Totals[2])
 	}
 }

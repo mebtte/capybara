@@ -28,8 +28,8 @@ async function setup(t: TestContext) {
     ...wifi, mac: "02:12:34:56:78:9c", hostname: "a".repeat(63), ssid: "w".repeat(32), signal: -78, proxyMode: "global",
     limitActive: false, proxyRunning: false,
   }];
-  const traffic3d = { [wifi.mac]: 2 * 1024 ** 3, [wired.mac]: 1023.75 * 1024 ** 2 };
-  await page.route("**/api/session/devices", route => route.fulfill({ json: { devices, traffic3d } }));
+  const traffic7d = { [wifi.mac]: 2 * 1024 ** 3, [wired.mac]: 1023.75 * 1024 ** 2 };
+  await page.route("**/api/session/devices", route => route.fulfill({ json: { devices, traffic7d } }));
   return page;
 }
 

@@ -11,9 +11,9 @@ interface Props {
 export function TrafficSort({ value, onChange, header }: Pick<Props, "value" | "onChange"> & { header?: boolean }) {
   return (
     <Button size="sm" className="device-sort" variant={value.trafficDesc ? "primary" : header ? "ghost" : "secondary"}
-      aria-label="近3天流量从高到低" aria-pressed={value.trafficDesc}
+      aria-label="近7天流量从高到低" aria-pressed={value.trafficDesc}
       onPress={() => onChange({ ...value, trafficDesc: !value.trafficDesc })}>
-      <Icon name="sortDescending" />近3天流量
+      <Icon name="sortDescending" />近7天流量
     </Button>
   );
 }

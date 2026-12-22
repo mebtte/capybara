@@ -33,7 +33,7 @@ type rateSample struct {
 	values   map[string]Rate
 }
 
-// 首次打开列表时复用近3天汇总的当日读数. 常规列表刷新保持独立的两秒速率采样节奏.
+// 首次打开列表时复用近7天汇总的当日读数. 常规列表刷新保持独立的两秒速率采样节奏.
 func (h *History) seedRates(at time.Time, rows []openwrt.Device, current map[string]openwrt.Traffic) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

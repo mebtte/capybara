@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,11 +22,15 @@ import (
 
 // 模拟真正的 HTTP 条件写入. 文件与临时探测都必须直接位于填写的目录下.
 type directory struct {
-	mu        sync.Mutex
-	files     map[string]string
-	offline   bool
-	competing string
-	url       string
+	mu         sync.Mutex
+	files      map[string]string
+	offline    bool
+	competing  string
+	url        string
+	move       bool
+	moves      int
+	failUnlock bool
+	password   string
 }
 
 func newDirectory(t *testing.T) *directory {
@@ -37,8 +42,13 @@ func newDirectory(t *testing.T) *directory {
 			w.WriteHeader(503)
 			return
 		}
+		if _, pass, _ := r.BasicAuth(); d.password != "" && pass != d.password {
+			w.WriteHeader(401)
+			return
+		}
 		name := strings.TrimPrefix(r.URL.Path, "/user/")
-		if strings.Contains(name, "/") || name != "hosts.json" && name != "proxy-rules.json" && !strings.HasPrefix(name, "capybara-test-") {
+		marker := d.move && strings.HasPrefix(name, "capybara-")
+		if strings.Contains(name, "/") || name != "hosts.json" && name != "proxy-rules.json" && !strings.HasPrefix(name, "capybara-test-") && !marker {
 			t.Errorf("错误路径 %q", r.URL.Path)
 			w.WriteHeader(403)
 			return
@@ -54,17 +64,43 @@ func newDirectory(t *testing.T) *directory {
 				w.WriteHeader(404)
 				return
 			}
-			w.Header().Set("ETag", tag)
+			if d.move && r.URL.RawQuery == "" {
+				w.Header().Set("ETag", `"same"`)
+				http.Redirect(w, r, r.URL.Path+"?download", 302)
+				return
+			}
+			if !d.move {
+				w.Header().Set("ETag", tag)
+			}
 			io.WriteString(w, content)
 		case "PUT":
-			if found && r.Header.Get("If-Match") != tag || !found && r.Header.Get("If-None-Match") != "*" {
+			if !d.move && (found && r.Header.Get("If-Match") != tag || !found && r.Header.Get("If-None-Match") != "*") {
 				w.WriteHeader(412)
 				return
 			}
 			body, _ := io.ReadAll(r.Body)
 			d.files[name] = string(body)
 			w.WriteHeader(201)
+		case "MOVE":
+			dest, err := url.Parse(r.Header.Get("Destination"))
+			if !d.move || !found || err != nil || r.Header.Get("Overwrite") != "F" {
+				w.WriteHeader(400)
+				return
+			}
+			target := strings.TrimPrefix(dest.Path, "/user/")
+			if _, exists := d.files[target]; exists {
+				w.WriteHeader(412)
+				return
+			}
+			d.moves++
+			d.files[target] = content
+			delete(d.files, name)
+			w.WriteHeader(201)
 		case "DELETE":
+			if d.failUnlock && strings.HasPrefix(name, "capybara-lock-") {
+				w.WriteHeader(503)
+				return
+			}
 			delete(d.files, name)
 			w.WriteHeader(204)
 		default:

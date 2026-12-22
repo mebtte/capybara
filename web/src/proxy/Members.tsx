@@ -1,9 +1,9 @@
-import { Button, Checkbox, InputGroup, Label, TextField } from "@heroui/react";
+import { Button } from "@heroui/react";
 import { useState } from "react";
 import type { Member, ProxyState } from "../api/proxy";
 import { Icon } from "../components/Icon";
-import { inventory, memberKey, nodeStatus } from "./model";
-import { NodeLabel } from "./NodeLabel";
+import { MemberChoices, MemberLabel } from "./MemberChoices";
+import { inventory, memberKey } from "./model";
 
 interface Props {
   state: ProxyState;
@@ -14,15 +14,9 @@ interface Props {
 }
 
 export function Members({ state, members, onChange, ordered, busy }: Props) {
-  const [query, setQuery] = useState("");
   const [drag, setDrag] = useState<number>();
-  const selected = new Set(members.map(memberKey));
-  const { nodes, names, unknown, missing } = inventory(state);
+  const { byID, unknown, missing, empty } = inventory(state);
   const existing = members.filter(member => !missing(member));
-  const search = query.trim().toLowerCase();
-  const results = state.subscriptions.flatMap(sub => sub.nodes
-    .filter(node => (sub.name + " " + node.name).toLowerCase().includes(search))
-    .map(node => ({ sub, node, member: { subscription: sub.id, node: node.name } })));
 
   function move(from: number, to: number) {
     if (from === to || busy) return;
@@ -34,25 +28,25 @@ export function Members({ state, members, onChange, ordered, busy }: Props) {
   return (
     <>
       <div className="proxy-line justify-between">
-        <span className="font-semibold">已选节点 · {members.length} / 256</span>
+        <span className="font-semibold">已选成员 · {members.length} / 256</span>
         {existing.length < members.length && (
           <Button type="button" size="sm" variant="ghost" isDisabled={busy} onPress={() => onChange(existing)}>清理已移除节点</Button>
         )}
       </div>
       {!!members.length && (
-        <ol className="proxy-nodes">
+        <ol className="proxy-nodes shrink-0" aria-label="已选成员">
           {members.map((member, i) => {
-            const key = memberKey(member);
-            const name = names.get(member.subscription) + " · " + member.node;
+            const sub = byID.get(member.subscription);
+            const source = sub?.name ?? "已移除的订阅";
+            const name = source + " · " + (member.all ? "全部节点" : member.node);
+            const detail = missing(member) ? <span className="text-danger">已移除</span>
+              : unknown.has(member.subscription) ? "待核对" : member.all ? sub?.nodes.length : undefined;
             return (
-              <li key={key} className="proxy-node" draggable={ordered && !busy}
+              <li key={memberKey(member)} className="proxy-node py-1" draggable={ordered && !busy}
                 onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(undefined)}
                 onDragOver={event => { if (drag !== undefined) event.preventDefault(); }}
                 onDrop={event => { event.preventDefault(); if (drag !== undefined) move(drag, i); }}>
-                <span><NodeLabel name={member.node} source={names.get(member.subscription)} />
-                  {unknown.has(member.subscription) && <span className="text-muted"> (待核对)</span>}
-                  {missing(member) && <span className="text-danger"> (已从订阅移除)</span>}
-                </span>
+                <MemberLabel member={member} source={source} detail={detail} />
                 <div className="flex shrink-0">
                   {ordered && ([-1, 1] as const).map(delta => (
                     <Button key={delta} type="button" isIconOnly size="sm" variant="ghost"
@@ -69,33 +63,8 @@ export function Members({ state, members, onChange, ordered, busy }: Props) {
           })}
         </ol>
       )}
-      {!existing.length && <p className="text-danger">分组为空时, 关联设备将使用直连.</p>}
-      <TextField fullWidth value={query} onChange={setQuery} isReadOnly={busy} aria-label="搜索节点">
-        <InputGroup fullWidth>
-          <InputGroup.Prefix><Icon name="search" /></InputGroup.Prefix>
-          <InputGroup.Input type="search" placeholder="订阅名称或节点名称" autoComplete="off" />
-        </InputGroup>
-      </TextField>
-      {results.length ? (
-        <ul className="proxy-nodes">
-          {results.map(({ sub, node, member }) => {
-            const key = memberKey(member);
-            const checked = selected.has(key);
-            return (
-              <li key={key}>
-                <Checkbox isSelected={checked} isDisabled={busy || (!checked && members.length >= 256)}
-                  onChange={add => onChange(add ? [...members, member] : members.filter(m => memberKey(m) !== key))}>
-                  <Checkbox.Content className="w-full min-h-11">
-                    <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-                    <Label className="min-w-0 flex-1"><NodeLabel name={node.name} source={sub.name} /></Label>
-                    <span className="shrink-0 text-muted text-xs">{nodeStatus(node)}</span>
-                  </Checkbox.Content>
-                </Checkbox>
-              </li>
-            );
-          })}
-        </ul>
-      ) : <p className="text-muted">{!state.service.running ? "启动代理服务后可核对成员并添加节点." : nodes.size ? "没有匹配的节点" : "更新订阅后在这里选择节点."}</p>}
+      {empty({ members }) && <p className="text-danger">分组为空时, 关联设备将使用直连.</p>}
+      <MemberChoices subscriptions={state.subscriptions} unknown={unknown} members={members} busy={busy} onChange={onChange} />
     </>
   );
 }

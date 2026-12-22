@@ -120,7 +120,7 @@ func TestCoreMihomoRuleUpdate(t *testing.T) {
 		}
 	}
 	// 改为分组并缩短周期, 再次重载后由独立内核触发下一次更新.
-	c.Groups = []Group{{ID: "g1", Strategy: "fallback", Members: []Member{{sub.ID, "local"}}}}
+	c.Groups = []Group{{ID: "g1", Strategy: "fallback", Members: []Member{{Subscription: sub.ID, Node: "local"}}}}
 	c.Rules.UpdateTarget = c.Groups[0].ID
 	group := template()
 	cfg["rule-providers"], cfg["proxy-groups"] = group["rule-providers"], group["proxy-groups"]

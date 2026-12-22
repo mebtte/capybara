@@ -27,8 +27,18 @@ func newDavSite(t *testing.T, beforePut func(string)) *davSite {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, _ := r.BasicAuth()
 		path := r.URL.Path
-		if user != "admin" || pass != davSecret {
+		// 模拟网盘把 GET 转到签名下载链接, PUT 和 DELETE 仍使用 WebDAV 目录.
+		if file, ok := strings.CutPrefix(path, "/download/"); ok {
+			if r.Method != "GET" || r.URL.RawQuery != "sign=a%2Fb%3D" {
+				w.WriteHeader(403)
+				return
+			}
+			path = "/cloud/" + file
+		} else if user != "admin" || pass != davSecret {
 			w.WriteHeader(401)
+			return
+		} else if file, ok := strings.CutPrefix(path, "/cloud/"); ok && r.Method == "GET" {
+			http.Redirect(w, r, "/download/"+file+"?sign=a%2Fb%3D", http.StatusFound)
 			return
 		}
 		current, exists := s.files.Load(path)
@@ -77,6 +87,13 @@ func (s *davSite) check(t *testing.T, path, content string) {
 	}
 }
 
+func (f davAPI) addRule(t *testing.T, name string) {
+	t.Helper()
+	rows, _ := f.device.ReadRules()
+	body := fmt.Sprintf(`{"action":"rule","revision":%q,"mode":"direct","value":%q}`, openwrt.Revision(rows), name)
+	f.send(t, proxyPath, body, 200, nil)
+}
+
 func TestWebDAVSettings(t *testing.T) {
 	site := newDavSite(t, nil)
 	f := newDavAPI(t)
@@ -109,6 +126,28 @@ func TestWebDAVSettings(t *testing.T) {
 	}
 }
 
+func TestWebDAVSignedDownload(t *testing.T) {
+	site := newDavSite(t, nil)
+	f := newDavAPI(t)
+	initial := f.settings(t, "")
+	url := site.url + "/cloud/"
+	if got := f.settings(t, davConfig("test", initial.Revision, url, "admin", davSecret)); got != initial || site.probes.Load() != 1 {
+		t.Fatal(got)
+	}
+	f.settings(t, davConfig("save", initial.Revision, url, "admin", davSecret))
+	const path = "/cloud/proxy-rules.json"
+	site.files.Store(path, `{"version":1,"rules":[{"id":"abcd1234","value":"remote.example","mode":"direct"}]}`)
+	f.addRule(t, "local.example")
+	off := f.status(t, rulesSyncPath, "")
+	f.status(t, rulesSyncPath, davCommand("enable", off.Revision))
+	f.h.davTasks.wg.Wait()
+	if on := f.status(t, rulesSyncPath, ""); on.Error != "" || on.LastAt == 0 || site.probes.Load() != 2 {
+		t.Fatal(on)
+	}
+	site.check(t, path, "remote.example")
+	site.check(t, path, "local.example")
+}
+
 func TestWebDAVSyncAfterSave(t *testing.T) {
 	// 第一轮上传尚未完成时修改本地规则, 验证任务合并和完成后的再次同步.
 	started, resume := make(chan struct{}), make(chan struct{})
@@ -133,13 +172,7 @@ func TestWebDAVSyncAfterSave(t *testing.T) {
 		t.Fatal("initial upload not started")
 	}
 	f.send(t, rulesSyncPath, davCommand("sync", running.Revision), 423, nil)
-	add := func(name string) {
-		t.Helper()
-		rows, _ := f.device.ReadRules()
-		body := fmt.Sprintf(`{"action":"rule","revision":%q,"mode":"direct","value":%q}`, openwrt.Revision(rows), name)
-		f.send(t, proxyPath, body, 200, nil)
-	}
-	add("first.example")
+	f.addRule(t, "first.example")
 	release()
 	f.h.davTasks.wg.Wait()
 	site.check(t, "/dav/proxy-rules.json", "first.example")
@@ -148,7 +181,7 @@ func TestWebDAVSyncAfterSave(t *testing.T) {
 		t.Fatal(on)
 	}
 	f.send(t, rulesSyncPath, davCommand("disable", off.Revision), 412, nil)
-	add("second.example")
+	f.addRule(t, "second.example")
 	f.h.davTasks.wg.Wait()
 	site.check(t, "/dav/proxy-rules.json", "second.example")
 	hosts := f.status(t, hostsSyncPath, "")
@@ -178,7 +211,7 @@ func TestWebDAVSyncAfterSave(t *testing.T) {
 			t.Fatal(result)
 		}
 	}
-	add("local.example")
+	f.addRule(t, "local.example")
 	f.h.davTasks.wg.Wait()
 	if raw, _ := site.files.Load("/other/proxy-rules.json"); strings.Contains(raw.(string), "local.example") {
 		t.Fatal("disabled job uploaded edits")

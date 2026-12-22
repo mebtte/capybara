@@ -456,7 +456,7 @@ test("手机上开关与标签横向并排, 长标签保持单行", async t => {
   await checkSwitches(".wifi-switches");
 });
 
-test("横屏首屏可以登录, 菜单能滚动到退出登录", async t => {
+test("横屏首屏可以登录, 菜单能滚动到退出登录并在确认后退出", async t => {
   const page = await phone(t, 740, 320, false);
   const login = button(page, "登录");
   const box = await login.boundingBox();
@@ -466,7 +466,13 @@ test("横屏首屏可以登录, 菜单能滚动到退出登录", async t => {
   await button(page, "打开主菜单").tap();
   assert.ok(await page.locator(".sidebar-item").evaluateAll(items =>
     items.length > 1 && items.every(item => item.clientHeight >= 44)));
-  await button(page, "退出登录").tap();
+  const logout = button(page, "退出登录");
+  await logout.tap();
+  const dialog = page.getByRole("dialog", { name: "退出登录" });
+  await dialog.getByRole("button", { name: "取消" }).tap();
+  await dialog.waitFor({ state: "hidden" });
+  await logout.tap();
+  await dialog.getByRole("button", { name: "确认退出" }).tap();
   await login.waitFor();
 });
 
@@ -477,6 +483,7 @@ test("退出失败时收起菜单并展示页顶错误", async t => {
   await page.locator(".network").last().scrollIntoViewIfNeeded();
   await button(page, "打开主菜单").tap();
   await button(page, "退出登录").tap();
+  await button(page, "确认退出").tap();
   await page.getByRole("alert").waitFor();
   assert.equal(await page.evaluate(() => window.scrollY), 0);
 });
