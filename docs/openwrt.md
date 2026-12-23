@@ -37,7 +37,7 @@ sha256sum /etc/init.d/capybara
 
 [设备代理](proxy.md)单独部署在 `/opt/capybara-proxy`. `/etc/init.d/capybara-proxy` 通过 procd 管理 Mihomo, 独立 DNS 转发程序 `dnsrelay-<摘要>` 和监控进程. fw4 的 `capybara_proxy` include 和接口, DHCP 热插拔脚本负责重载. `config.json` 和 `template.json` 保存设置和内核模板, `data/` 保存订阅与规则缓存. `/var/run/capybara-proxy/` 中的 `config.json` 和 `dns.json` 包含当前设备地址, 出口映射和控制口令. `/lib/upgrade/keep.d/capybara-proxy` 登记升级保留项. 这些配置和备份含有私密信息, 应限制读取权限.
 
-[WebDAV 双向同步](webdav.md)使用独立的整点计划, 由 cron 调用同步命令. 连接信息和同步快照随固件配置备份保留.
+[WebDAV 双向同步](webdav.md)由 cron 每天同步分流规则和自定义域名规则, 每小时同步自定义域名订阅. 连接信息和同步快照随固件配置备份保留.
 
 [域名规则](dns-runtime.md)在 `/opt/capybara-dns` 中保存 `config.json`, 已发布的 `rules` 和按内容摘要命名的订阅文件. 启用定时更新后, cron 每小时调用 `/usr/bin/capybara update-dns`. 跨 UCI, 服务和计划的变更先保存 `transaction.json`, 提交后清理. 重启时恢复未完成的切换, 管理员修改过的冲突现场保留供核对.
 

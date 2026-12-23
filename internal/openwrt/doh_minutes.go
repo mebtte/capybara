@@ -50,12 +50,12 @@ func (h dohHistory) latest() dohRound {
 	return r
 }
 
-func (h dohHistory) sample(now int64, prev model.DoHState, counters []model.DoHCounter) (model.DoHState, []model.Minute) {
+func (h dohHistory) sample(now int64, prev model.DoHState, counters []model.DoHCounter, counterEpoch string) (model.DoHState, []model.Minute) {
 	if now == prev.At {
 		return prev, nil
 	}
 	next := model.DoHState{At: now, Generation: h.Generation, Epoch: h.Epoch, Serial: h.Serial,
-		CheckedAt: h.CheckedAt, Fallback: h.State == "fallback", Counters: counters}
+		CheckedAt: h.CheckedAt, Fallback: h.State == "fallback", Counters: counters, CounterEpoch: counterEpoch}
 	// 配置切换, 监测进程重启, 时间回拨及超出缓存时长均建立新基线.
 	continuous := prev.Generation == h.Generation && prev.Epoch == h.Epoch && prev.At > 0 && now > prev.At && now-prev.At <= 120 &&
 		h.CheckedAt >= prev.CheckedAt && prev.Serial <= h.Serial && prev.Serial >= h.Serial-int64(len(h.Recent))
@@ -111,7 +111,8 @@ func (h dohHistory) sample(now int64, prev model.DoHState, counters []model.DoHC
 	if fallback != 0 {
 		rows.fallback(fallback, now)
 	}
-	if continuous && h.ChangedAt <= start {
+	// 转发器重启或在原生计数与转发器之间切换时, 只重建上游基线, 保留本轮健康记录.
+	if continuous && h.ChangedAt <= start && prev.CounterEpoch == counterEpoch {
 		rows.upstream(start, prev.Counters, counters)
 	}
 	var result []model.Minute

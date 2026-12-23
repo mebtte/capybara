@@ -18,7 +18,7 @@ func TestTaskBackupSchedule(t *testing.T) {
 	}
 	// 仅核对本功能的原值, 保留同时编辑的管理员任务.
 	const other = "30 2 * * * /usr/bin/other\n"
-	const line = "7 * * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n"
+	const line = "7 0 * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n"
 	s.writeTable(t, other)
 	if err := s.client.SetTaskBackupSchedule(ctx, true, state.Revision); err != nil {
 		t.Fatal(err)

@@ -65,6 +65,9 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
   const repair = state === "stopped" || state === "mismatch";
   const action = missing ? "install" : repair ? "repair" : "apply";
   const submit = missing || repair || !!draft;
+  // 更新监测脚本只重用已保存的快照. 其他编辑和开关确认完成后再开放更新.
+  const statsUpdate = state === "running" && saved.statsUpdate === true;
+  const updatingStats = statsUpdate && busy && !draft && !toggle;
   const command = { revision, config: action === "install" ? { ...config, enabled: true } : config };
   // 绑定位于同一配置快照中的服务商和健康检查结果, 编辑或排序后暂停显示旧统计.
   const health = config.providers === saved.config.providers ? saved.health : undefined;
@@ -114,11 +117,18 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
       {readError && !toggle && <div className="doh-line"><span className="text-danger">{readError}</span>
         <Button size="sm" variant="secondary" onPress={retry}>重新检查</Button></div>}
       {!submit && failure}
+      {statsUpdate && <div className="doh-line">
+        <p className="text-muted">{updatingStats ? "正在更新统计组件并验证解析, 完成后自动刷新."
+          : "更新监测脚本后可统计代理上游的查询和失败次数. 更新时将重启 DoH 服务."}</p>
+        <ServiceSetupButton size="sm" variant="secondary" action="更新统计组件" busy={updatingStats}
+          isDisabled={disabled || !!draft || !!edit || !!toggle}
+          onPress={() => send({ action: "repair", revision: saved.revision, config: saved.config })} />
+      </div>}
       <StatsPanel doh />
       {!blocked && <DohSettings config={config} health={health} disabled={disabled} proxy={proxy}
         edit={edit} setEdit={setEdit} onChange={onChange} update={update} />}
       {submit && failure}
-      {!blocked && (submit || (busy && !toggle)) && (
+      {!blocked && (submit || (busy && !toggle && !statsUpdate)) && (
         <div className="doh-line border-t border-separator pt-4">
           <span className="text-muted">{busy ? "正在设置服务并验证解析, 完成后自动刷新"
             : draft ? "更改待确认" : missing ? "请核对服务商和故障回退设置." : ""}</span>

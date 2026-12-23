@@ -131,7 +131,7 @@ func (a *api) runSync(ctx context.Context, resource webdav.Resource, work func(c
 			err = work(run)
 			work = nil
 		} else {
-			// 整点执行器可能正在等待远端响应. 将此时发生的本地编辑留到它释放文件锁后上传.
+			// 定时执行器可能正在等待远端响应. 将此时发生的本地编辑留到它释放文件锁后上传.
 			for {
 				err = a.dav.Job(resource).Auto(run)
 				if !errors.Is(err, rulesync.ErrBusy) || run.Err() != nil {

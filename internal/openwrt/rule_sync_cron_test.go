@@ -45,7 +45,7 @@ func TestRuleSyncSchedule(t *testing.T) {
 	if err := s.client.SetRuleSyncSchedule(ctx, false, true, initial); err != nil {
 		t.Fatal(err)
 	}
-	const table = other + "\n0 * * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n"
+	const table = other + "\n0 0 * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n"
 	s.checkTable(t, table)
 	if ok, err := s.client.RuleSyncEnabled(false); !ok || err != nil {
 		t.Fatal(ok, err)
@@ -91,7 +91,7 @@ func TestRuleSyncHostsIndependentSchedule(t *testing.T) {
 	if err := s.client.SetRuleSyncSchedule(ctx, true, true, hosts.Revision); err != nil {
 		t.Fatal(err)
 	}
-	const line = "0 * * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n"
+	const line = "3 0 * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n"
 	s.checkTable(t, line)
 	if err := s.client.ReloadCronTimezone(ctx); err != nil || !slices.Equal(s.changes, []string{"reload", "restart"}) {
 		t.Fatal(err, s.changes)
@@ -144,8 +144,8 @@ func TestRuleSyncScheduleProtectEdits(t *testing.T) {
 	for _, body := range []string{
 		rulesCommand.line() + "\n" + rulesCommand.line(), "# " + rulesCommand.line(),
 		strings.Replace(rulesCommand.line(), "-v1", "-v2", 1),
-		strings.Replace(rulesCommand.line(), ruleSyncHour, "15 * * * *", 1),
-		ruleSyncHour + " " + layout.Bin + " sync-rules",
+		strings.Replace(rulesCommand.line(), rulesCommand.expression(), "15 * * * *", 1),
+		rulesCommand.expression() + " " + layout.Bin + " sync-rules",
 		strings.Replace(rulesCommand.line(), layout.Bin+" sync-rules", "/usr/bin/other", 1),
 	} {
 		s.writeTable(t, body)

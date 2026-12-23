@@ -14,6 +14,8 @@ interface Props {
   refresh: () => void;
 }
 
+const schedule = "每天自动备份一次, 任务变更后立即备份.";
+
 export function BackupPanel({ sync, ...props }: Props) {
   const { status, submit, locked, sending, loadError, error } = sync;
   const [confirm, setConfirm] = useState<SyncStatus>();
@@ -51,7 +53,7 @@ export function BackupPanel({ sync, ...props }: Props) {
             )}
           </div>
           {!configured && <p className="text-muted">请先配置 WebDAV 地址和登录信息.</p>}
-          {enabled && <p className="text-muted">任务变更后自动更新远程副本, 脚本以明文保存.</p>}
+          {enabled && <p className="text-muted">{schedule} 脚本以明文保存.</p>}
           <SyncSchedule sync={sync} label="备份" />
           {enabled && !running && status.error && <p role="alert" className="text-danger">{status.error}</p>}
         </>
@@ -70,6 +72,7 @@ export function BackupPanel({ sync, ...props }: Props) {
               <Modal.Header><Modal.Heading>开启 WebDAV 自动备份</Modal.Heading></Modal.Header>
               <Modal.Body className="flex flex-col gap-3 text-sm wrap-anywhere">
                 <p>将本机预设任务和自定义脚本备份到 tasks.json, 保留仅远程存在的任务. 删除本机任务时会同时删除对应备份.</p>
+                <p>{schedule}</p>
                 <p className="task-warning">脚本以明文保存, 有权读取 WebDAV 目录的人都能查看. 建议将密码和令牌单独保存在路由器本地.</p>
                 {confirm.cron === "stopped" && <p>开启后将启动 cron 并设置开机自启.</p>}
                 {(stale || loadError || error) && <p role="alert" className="text-danger">

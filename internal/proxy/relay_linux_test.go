@@ -203,7 +203,7 @@ func relayDNSAnswer(query []byte, last byte) []byte {
 	}
 	q := m.Questions[0]
 	m.Response = true
-	m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, last}}}}
+	m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, last}}}}
 	data, _ := m.Pack()
 	return data
 }

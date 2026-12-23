@@ -44,6 +44,7 @@ export interface DohState {
   revision: string;
   state: typeof states[number];
   config: DohConfig;
+  statsUpdate?: boolean;
   health?: { checkedAt: number; changedAt: number; results: DohResult[] };
 }
 
@@ -79,6 +80,7 @@ export async function loadDoh(signal?: AbortSignal) {
   const data = await readJSON<DohState>(response, "doh");
   const health = data?.health;
   if (!isRevision(data?.revision) || !states.includes(data.state) || !validDohConfig(data.config)
+    || (data.statsUpdate !== undefined && typeof data.statsUpdate !== "boolean")
     || (health !== undefined && (!natural(health?.checkedAt) || !natural(health.changedAt)
       || !validResults(health.results, data.config.providers.length)))) throw responseError(response, "doh", 0);
   return data;

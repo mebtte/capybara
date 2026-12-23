@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"capybara/internal/dnsstats/model"
 	"capybara/internal/doh"
 	"capybara/internal/proxy/dnsrelay"
 	"golang.org/x/net/dns/dnsmessage"
@@ -82,7 +83,28 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 	config.Enabled = true
 	config.Providers = config.Providers[:2]
 	config.Providers[1] = doh.Provider{Name: "custom", URL: "https://cloudflare-dns.com/dns-query", Bootstrap: []string{}, Target: first}
-	write(dns+"/config.json", config)
+	publish := func(generation string) {
+		write(dns+"/config.json", struct {
+			doh.Config
+			Generation string `json:"generation"`
+		}{config, generation})
+	}
+	publish("first")
+	checkCounters := func(generation string, queries, failures uint64) {
+		t.Helper()
+		conn, err := net.DialTimeout("unix", root+"/"+model.RelaySocket, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetReadDeadline(time.Now().Add(time.Second))
+		var stats model.RelayStats
+		if json.NewDecoder(conn).Decode(&stats) != nil || stats.Generation != generation ||
+			len(stats.Counters) != 2 || stats.Counters[0] != (model.DoHCounter{}) ||
+			stats.Counters[1] != (model.DoHCounter{Queries: queries, Errors: failures}) {
+			t.Fatalf("期望 %s 查询 %d 失败 %d, 得到 %+v", generation, queries, failures, stats)
+		}
+	}
 	done := make(chan error, 1)
 	go func() { done <- dnsrelay.RunAt(ctx, root, root) }()
 	t.Cleanup(func() {
@@ -105,15 +127,17 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 		checkSystemQuery(t, network, addr, 1)
 	}
 	checkSystemQuery(t, "udp", "127.0.1.1:19053", 0)
+	checkCounters("first", 3, 1)
 	config.Providers[1].Target = group
-	write(dns+"/config.json", config)
+	publish("group")
 	checkSystemQuery(t, "udp", addr, 2)
 	results, err := doh.TestWithProxies(ctx, doh.TestRequest{Providers: config.Providers[1:]}, map[string]*url.URL{group: doh.ProxyURL(c.Secret, group)})
 	if err != nil || len(results) != 1 || results[0].Reason != "" || strings.Join(results[0].Addresses, ",") != "192.0.2.2" {
 		t.Fatal("探测出口不一致", results, err)
 	}
+	checkCounters("group", 1, 0)
 	if _, err := exec.LookPath("dnsmasq"); err == nil {
-		cmd := exec.CommandContext(ctx, "dnsmasq", "--keep-in-foreground", "--conf-file=/dev/null", "--no-resolv", "--no-hosts", "--port=1053", "--server=127.0.1.2#19053", "--cache-size=0", "--pid-file=")
+		cmd := exec.CommandContext(ctx, "dnsmasq", "--keep-in-foreground", "--conf-file=/dev/null", "--no-resolv", "--no-hosts", "--port=1053", "--server=127.0.1.2#19053", "--cache-size=32", "--pid-file=")
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -125,7 +149,10 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
+		// 同名重复查询由 dnsmasq 缓存应答, 只增加一次上游计数.
 		checkSystemQuery(t, "udp", "127.0.0.1:1053", 2)
+		checkSystemQuery(t, "udp", "127.0.0.1:1053", 2)
+		checkCounters("group", 2, 0)
 	}
 	c.Groups[0].Members = nil
 	cfg["proxy-groups"] = runtimeTemplate(t, c)["proxy-groups"]
@@ -134,8 +161,9 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 	write(root+"/applied", "v2")
 	checkSystemQuery(t, "udp", addr, 0)
 	config.Providers[1].Target = first
-	write(dns+"/config.json", config)
+	publish("last")
 	checkSystemQuery(t, "tcp", addr, 1)
+	checkCounters("last", 1, 0)
 }
 
 func checkSystemQuery(t *testing.T, network, addr string, last byte) {

@@ -58,7 +58,7 @@ func (j Job) sync(ctx context.Context, c settings, s *saved, cmd Command) error 
 	if err := j.recoverPending(ctx, c, s); err != nil {
 		return err
 	}
-	// 每次连接配置变更后重新实测并发保护, 整点任务和手动同步沿用同一方式.
+	// 每次连接配置变更后重新实测并发保护, 定时任务和手动同步沿用同一方式.
 	if s.Verified != c.Revision {
 		method, err := c.Config.Probe(ctx)
 		if err != nil {

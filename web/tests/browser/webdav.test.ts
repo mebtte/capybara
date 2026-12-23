@@ -160,6 +160,7 @@ for (const width of [320, 1280]) {
       await visit(hosts ? "hosts" : "proxy-rules");
       const toggle = panel.locator(".switch__content");
       await toggle.waitFor();
+      await panel.getByText(/本地修改立即同步到 .*每天检查远端更改/).waitFor();
       assert.ok(await toggle.evaluate(el => {
         const label = el.querySelector(".label")!.getBoundingClientRect();
         const control = el.querySelector(".switch__control")!.getBoundingClientRect();
@@ -291,7 +292,7 @@ test("域名规则保存后自动查看后台同步结果, 同步失败时保留
 });
 
 test("窄屏核对订阅优先级冲突, 确认后按远端顺序展示", async t => {
-  const { page, dialog, button, visit, layout } = await open(t, 320);
+  const { page, dialog, panel, button, visit, layout } = await open(t, 320);
   const list = dnsState();
   const second = { ...feed, id: "d".repeat(32), name: "例外" + "x".repeat(55), url: "https://example.org/other" };
   list.subscriptions.unshift(feed, second);
@@ -310,6 +311,7 @@ test("窄屏核对订阅优先级冲突, 确认后按远端顺序展示", async 
   });
   await visit("hosts");
   await page.getByRole("tab", { name: "订阅" }).tap();
+  await panel.getByText(/dns-subscriptions\.json, 每小时检查远端更改/).waitFor();
   await button("处理冲突").tap();
   const choice = dialog.locator(".radio__content").filter({ hasText: "远端" });
   await choice.getByText("远端 · 订阅顺序").waitFor();

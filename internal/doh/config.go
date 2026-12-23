@@ -51,10 +51,11 @@ type TestRequest struct {
 }
 
 type Status struct {
-	Revision string  `json:"revision"`
-	State    string  `json:"state"`
-	Config   Config  `json:"config"`
-	Health   *Health `json:"health,omitempty"`
+	Revision    string  `json:"revision"`
+	State       string  `json:"state"`
+	Config      Config  `json:"config"`
+	Health      *Health `json:"health,omitempty"`
+	StatsUpdate bool    `json:"statsUpdate,omitempty"`
 }
 
 type Health struct {

@@ -77,7 +77,7 @@ func TestDoHProviderReload(t *testing.T) {
 		}
 		write(state.config, cfg)
 		var msg dnsmessage.Message
-		if route(1).client != nil || msg.Unpack(state.query(t.Context(), 1, query)) != nil || msg.RCode != dnsmessage.RCodeServerFailure {
+		if route(1).client != nil || msg.Unpack(state.query(t.Context(), netip.MustParseAddr("127.0.0.1"), 1, query)) != nil || msg.RCode != dnsmessage.RCodeServerFailure {
 			t.Fatal("配置异常或停用后应关闭代理路径")
 		}
 	}

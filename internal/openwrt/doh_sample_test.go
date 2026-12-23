@@ -19,7 +19,7 @@ func TestDoHObservationRoundsAndFallbacks(t *testing.T) {
 			{At: 615, ChangedAt: 605, State: "running", Check: true},
 		},
 	}
-	s, rows := h.sample(620, model.DoHState{}, nil)
+	s, rows := h.sample(620, model.DoHState{}, nil, "")
 	if len(rows) != 1 || rows[0].At != 600 || !rows[0].DoH || rows[0].Checks != 2 || rows[0].Healthy != 1 ||
 		rows[0].LatencyMS != 50 || rows[0].LatencyCount != 2 || rows[0].Upstream {
 		t.Fatal(rows)
@@ -33,16 +33,16 @@ func TestDoHObservationRoundsAndFallbacks(t *testing.T) {
 		dohRound{At: 663, ChangedAt: 663, State: "fallback"},
 		dohRound{At: 670, ChangedAt: 670, State: "running", Check: true, Successes: 1, LatencyMS: 12},
 	)
-	s, rows = h.sample(680, s, nil)
+	s, rows = h.sample(680, s, nil, "")
 	if len(rows) != 2 || rows[0].At != 600 || rows[0].Checks != 2 || rows[0].Healthy != 0 || rows[0].Fallbacks != 1 ||
 		rows[0].FallbackSeconds != 20 || rows[1].At != 660 || rows[1].Checks != 1 || rows[1].Healthy != 1 ||
 		rows[1].Fallbacks != 1 || rows[1].FallbackSeconds != 8 || rows[1].LatencyMS != 12 || rows[1].LatencyCount != 1 {
 		t.Fatal(rows)
 	}
-	if _, rows := h.sample(680, s, nil); len(rows) != 0 {
+	if _, rows := h.sample(680, s, nil, ""); len(rows) != 0 {
 		t.Fatal("repeated sample", rows)
 	}
-	if _, rows := h.sample(690, s, nil); len(rows) != 1 || rows[0].Checks != 0 || rows[0].Fallbacks != 0 || rows[0].FallbackSeconds != 0 {
+	if _, rows := h.sample(690, s, nil, ""); len(rows) != 1 || rows[0].Checks != 0 || rows[0].Fallbacks != 0 || rows[0].FallbackSeconds != 0 {
 		t.Fatal("recounted recent checks", rows)
 	}
 }
@@ -50,10 +50,10 @@ func TestDoHObservationRoundsAndFallbacks(t *testing.T) {
 func TestDoHUpstreamContinuity(t *testing.T) {
 	h := dohHistory{Health: doh.Health{State: "running", Generation: "v1", CheckedAt: 600, ChangedAt: 400}}
 	counters := []model.DoHCounter{{Queries: 10, Errors: 5}, {Queries: 200, Errors: 1}}
-	first, _ := h.sample(602, model.DoHState{}, counters)
+	first, _ := h.sample(602, model.DoHState{}, counters, "")
 	current := []model.DoHCounter{{Queries: 18, Errors: 6}, {Queries: 300, Errors: 1}}
 	h.CheckedAt = 659
-	_, rows := h.sample(662, first, current)
+	_, rows := h.sample(662, first, current, "")
 	if len(rows) != 1 || rows[0].At != 600 || !rows[0].Upstream || rows[0].Requests != 108 || rows[0].Failures != 1 {
 		t.Fatal(rows)
 	}
@@ -71,7 +71,7 @@ func TestDoHUpstreamContinuity(t *testing.T) {
 		{662, dohHistory{Health: h.Health, Epoch: 620}, current},
 		{662, dohHistory{Health: doh.Health{Generation: "v2", State: "running", CheckedAt: 655}}, current},
 	} {
-		next, rows := change.h.sample(change.ns, first, change.q)
+		next, rows := change.h.sample(change.ns, first, change.q, "")
 		for _, row := range rows {
 			if row.Upstream || row.Requests != 0 || row.Failures != 0 {
 				t.Fatal(change, row)

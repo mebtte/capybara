@@ -126,7 +126,9 @@ func (c *Client) dohStatus(ctx context.Context) (doh.Status, error) {
 			break
 		}
 		status.State, status.Health = health.State, health
-		c.dohMetrics(ctx, settings.Providers, health.Results)
+		if health.State == "running" {
+			_, status.StatsUpdate = c.upstreamMetrics(ctx, settings, health.Results)
+		}
 	}
 	return status, nil
 }

@@ -12,8 +12,6 @@ import (
 	"capybara/internal/tasks"
 )
 
-const ruleSyncHour = "0 * * * *"
-
 type syncCommand string
 
 const (
@@ -24,7 +22,7 @@ const (
 	updateDNSCommand   syncCommand = "update-dns"
 )
 
-// 命令入口, 中断恢复和时区重载共用同一组每小时计划.
+// 命令入口, 中断恢复和时区重载共用同一组受管计划.
 var syncCommands = [...]syncCommand{rulesCommand, hostsCommand, feedsCommand, backupTasksCommand, updateDNSCommand}
 
 func IsSyncCommand(name string) bool {
@@ -33,7 +31,7 @@ func IsSyncCommand(name string) bool {
 
 func hasSyncSchedule(body string) bool {
 	for _, cmd := range syncCommands {
-		if present, _ := cmd.present(body); present {
+		if line, _ := cmd.match(body); line != "" {
 			return true
 		}
 	}
@@ -47,16 +45,26 @@ func syncCommandFor(hosts bool) syncCommand {
 	return rulesCommand
 }
 
+// 写入和下次运行预览共用路由器本地时间. 每日任务错开执行, 订阅仍按小时检查.
 func (cmd syncCommand) expression() string {
-	// 任务备份错开整点重启和规则同步, 预览与 crond 读取同一表达式.
-	if cmd == backupTasksCommand {
-		return "7 * * * *"
+	switch cmd {
+	case rulesCommand:
+		return "0 0 * * *"
+	case hostsCommand:
+		return "3 0 * * *"
+	case backupTasksCommand:
+		return "7 0 * * *"
+	default:
+		return "0 * * * *"
 	}
-	return ruleSyncHour
 }
 
 func (cmd syncCommand) line() string {
-	return cmd.expression() + " " + layout.Bin + " " + string(cmd) + " # capybara-" + string(cmd) + "-v1"
+	return cmd.lineAt(cmd.expression())
+}
+
+func (cmd syncCommand) lineAt(expression string) string {
+	return expression + " " + layout.Bin + " " + string(cmd) + " # capybara-" + string(cmd) + "-v1"
 }
 
 var (
@@ -71,27 +79,27 @@ type RuleSyncSchedule struct {
 	NextAt   int64  `json:"nextAt"`
 }
 
-// 启用状态以实际任务表中的完整命令为准. 修改过的计划和重复条目留给管理员核对.
-func (cmd syncCommand) present(body string) (bool, error) {
-	found := false
+// 新旧版本都只识别唯一的完整受管行, 重复条目和管理员修改留给用户核对.
+func (cmd syncCommand) match(body string) (string, error) {
+	var found string
 	for line := range strings.SplitSeq(body, "\n") {
 		if strings.Contains(line, "# capybara-"+string(cmd)) || strings.Contains(line, layout.Bin+" "+string(cmd)) {
-			if found || line != cmd.line() {
-				return false, ErrCronConflict
+			if found != "" || line != cmd.line() && line != cmd.previousLine() {
+				return "", ErrCronConflict
 			}
-			found = true
+			found = line
 		}
 	}
 	return found, nil
 }
 
-func (m cronManager) readRuleSync(cmd syncCommand) (cronFile, bool, error) {
+func (m cronManager) readRuleSync(cmd syncCommand) (cronFile, string, error) {
 	file, err := readCronFile(m.path)
 	if err != nil {
-		return file, false, err
+		return file, "", err
 	}
-	enabled, err := cmd.present(file.body)
-	return file, enabled, err
+	line, err := cmd.match(file.body)
+	return file, line, err
 }
 
 // 独立执行器在同步锁内核对当前任务. 中断或停用后的旧 cron 触发保持现场.
@@ -100,13 +108,15 @@ func (c *Client) RuleSyncEnabled(hosts bool) (bool, error) {
 }
 func (c *Client) syncEnabled(cmd syncCommand) (bool, error) {
 	m := cronManager{c, c.timezoneCronPath}
-	if r, phase, err := m.ruleSyncRecord(); err != nil {
+	r, _, err := m.ruleSyncRecord()
+	if err != nil {
 		return false, err
-	} else if phase != "" && r.Command == cmd {
+	}
+	_, line, err := m.readRuleSync(cmd)
+	if r.pending(cmd, line) {
 		return false, ErrRuleSyncPending
 	}
-	_, enabled, err := m.readRuleSync(cmd)
-	return enabled, err
+	return line != "", err
 }
 
 func (c *Client) RuleSyncSchedule(ctx context.Context, hosts bool) (RuleSyncSchedule, error) {
@@ -133,7 +143,7 @@ func (c *Client) syncSchedule(ctx context.Context, cmd syncCommand) (RuleSyncSch
 }
 
 func (cmd syncCommand) next(now time.Time) int64 {
-	next, err := tasks.Preview([]tasks.Plan{{Kind: "hour", Enabled: true, Cron: cmd.expression()}}, now)
+	next, err := tasks.Preview([]tasks.Plan{{Kind: "cron", Enabled: true, Cron: cmd.expression()}}, now)
 	if err != nil || len(next) == 0 {
 		return 0
 	}
@@ -141,19 +151,19 @@ func (cmd syncCommand) next(now time.Time) int64 {
 }
 
 func (m cronManager) inspectRuleSync(ctx context.Context, cmd syncCommand) (RuleSyncSchedule, cronFile, cronState, error) {
-	file, enabled, err := m.readRuleSync(cmd)
+	file, line, err := m.readRuleSync(cmd)
 	if err != nil {
 		return RuleSyncSchedule{}, file, cronState{}, err
 	}
-	s := RuleSyncSchedule{Enabled: enabled}
-	r, phase, err := m.ruleSyncRecord()
+	s := RuleSyncSchedule{Enabled: line != ""}
+	r, _, err := m.ruleSyncRecord()
 	if err != nil {
 		return s, file, cronState{}, err
 	}
 	state, err := m.state(ctx)
 	exe, probeErr := m.client.stat(layout.Bin)
 	switch {
-	case phase != "" && r.Command == cmd:
+	case r.pending(cmd, line):
 		s.Cron = "pending"
 	case err != nil && !errors.Is(err, ErrCronMissing):
 		return s, file, state, err
@@ -163,7 +173,7 @@ func (m cronManager) inspectRuleSync(ctx context.Context, cmd syncCommand) (Rule
 		s.Cron = "stopped"
 	}
 	// 版本只覆盖受管命令及服务状态, 无关的任务表变化和下次运行时间独立于开关.
-	s.Revision = Revision([]any{cmd, s.Enabled, s.Cron, state.running, state.enabled})
+	s.Revision = Revision([]any{cmd, line, s.Cron, state.running, state.enabled})
 	return s, file, state, nil
 }
 
@@ -190,6 +200,9 @@ func (c *Client) setSyncSchedule(ctx context.Context, cmd syncCommand, enabled b
 	}
 	if expected != s.Revision {
 		return ErrRuleSyncChanged
+	}
+	if s.Cron == "pending" {
+		return ErrRuleSyncPending
 	}
 	if enabled && s.Cron == "missing" {
 		return ErrCronMissing

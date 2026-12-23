@@ -43,11 +43,12 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
       if (command.revision !== current.revision) task.state = "changed";
       else if (task.failInstall) {
         task.state = "failed";
-        task.reason = "install";
+        task.reason = command.action === "install" ? "install" : "config";
       } else {
         current.revision = writes.length.toString(16).padStart(32, "0");
         current.config = command.config;
         current.state = command.config.enabled ? "running" : "disabled";
+        delete current.statsUpdate;
         delete current.health;
         task.state = "success";
       }
@@ -107,6 +108,55 @@ test("首次安装预填全部服务商并开启回退, 仅确认后安装, 失�
 });
 
 for (const [width, height] of [[320, 568], [1280, 800]]) {
+  test(width + "px 代理上游统计按已保存的配置更新, 编辑时暂停, 失败可重试", async t => {
+    const { open, current, writes, proxy, task } = router(t, "running");
+    current.statsUpdate = true;
+    current.config.providers = [{ ...presets[3], target: proxy.subscriptions[0].id }];
+    const command = { action: "repair", revision: current.revision, config: current.config };
+    const { page, card, button, toggle, strategy } = await open(width, height, true);
+    const update = card.locator("button").filter({ hasText: "更新统计组件" });
+    const prompt = card.getByText(/更新时将重启 DoH 服务/);
+    await card.getByRole("slider").waitFor();
+    assert.ok(await prompt.evaluate(el => {
+      const row = el.parentElement!;
+      const b = row.querySelector("button")!.getBoundingClientRect();
+      const p = el.getBoundingClientRect();
+      return row.scrollWidth <= row.clientWidth + 1 && b.right <= innerWidth && b.left >= 0
+        && (b.top >= p.bottom || (b.left >= p.right && Math.abs(b.y + b.height / 2 - p.y - p.height / 2) <= 1));
+    }));
+    await strategy("并发查询");
+    assert.ok(await update.isDisabled());
+    await button("放弃更改").tap();
+    const modal = page.getByRole("dialog", { name: /停用 DoH|编辑服务商/ });
+    for (const show of [() => toggle("启用 DoH"), () => button("编辑 Cloudflare").tap()]) {
+      await show();
+      await modal.waitFor();
+      assert.ok(await update.isDisabled());
+      await modal.getByText("取消", { exact: true }).tap();
+      await modal.waitFor({ state: "hidden" });
+    }
+    assert.equal(writes.length, 0);
+    task.failInstall = true;
+    const refreshed = page.waitForResponse(res => res.url().endsWith("/api/session/doh") && writes.length === 1);
+    await update.tap();
+    await refreshed;
+    await card.getByRole("alert").filter({ hasText: "应用 DNS 配置失败" }).waitFor();
+    assert.deepEqual(writes, [command]);
+    task.failInstall = false;
+    current.revision = "b".repeat(32);
+    current.config = { ...current.config, strategy: "ordered" };
+    await update.tap();
+    await card.getByRole("alert").filter({ hasText: "核对最新配置" }).waitFor();
+    await card.locator(".select__trigger").getByText("故障转移").waitFor();
+    assert.deepEqual(writes, [command, command]);
+    const latest = { action: "repair", revision: current.revision, config: current.config };
+    await update.tap();
+    await card.getByText(/更新时将重启 DoH 服务|正在更新统计组件/).waitFor({ state: "hidden" });
+    await card.getByText("运行正常").waitFor();
+    assert.equal(await update.count(), 0);
+    assert.deepEqual(writes, [command, command, latest]);
+  });
+
   test(width + "px 展开统计和全部预设时可直接确认停用, 取消保留策略草稿", async t => {
     const { open, current, writes } = router(t, "running");
     const { page, card, dialog, toggle, strategy } = await open(width, height, true);

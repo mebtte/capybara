@@ -23,12 +23,21 @@ function validAnswer(q, reply) {
         substr(reply, 4, 2) === chr(0, 1) && substr(reply, 12, length(q)-12) === substr(q, 12);
 }
 
+// 代理探测使用独立的回环源地址, 转发器据此区分健康检查和 dnsmasq 查询.
+function probeSocket(socket, addr, target) {
+    if (!target) return socket.connect(addr[0], addr[1], {socktype: socket.SOCK_DGRAM});
+    let s = socket.create(socket.AF_INET, socket.SOCK_DGRAM);
+    if (!s) return null;
+    if (s.bind("127.0.3.1", 0) && s.connect(addr[0], addr[1])) return s;
+    s.close();
+    return null;
+}
+
 function probe(providers) {
     let socket = require("socket"), pending = [], results = [], q = question();
     let start = nowMs();
     for (let i = 0; i < length(providers); i++) {
-        let addr = endpoint(providers, i);
-        let s = socket.connect(addr[0], addr[1], {socktype: socket.SOCK_DGRAM});
+        let s = probeSocket(socket, endpoint(providers, i), providers[i].target);
         if (s && s.send(q) === length(q)) {
             push(pending, [s, socket.POLLIN, i]);
             push(results, { latencyMs: 0, reason: "timeout" });

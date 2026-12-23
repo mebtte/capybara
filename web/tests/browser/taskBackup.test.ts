@@ -20,7 +20,7 @@ const preset: RemoteTask = {
 };
 const idle: SyncStatus = { configured: true, enabled: false, running: false, revision: "3".repeat(32), lastAt: 0, nextAt: 0 };
 const enabled = { ...idle, revision: "4".repeat(32), deleteRevision: "a".repeat(32),
-  enabled: true, lastAt: 1800000000, nextAt: 1800003600 };
+  enabled: true, lastAt: 1800000000, nextAt: Date.parse("2027-01-16T00:07:00+08:00") / 1000 };
 
 async function open(t: TestContext, width: number) {
   const page = await browser.newPage({ viewport: { width, height: width === 320 ? 568 : 860 },
@@ -105,12 +105,14 @@ for (const width of [320, 1280]) {
     assert.equal(await page.getByText("仅手动", { exact: true }).count(), 2);
     await toggle.tap();
     await dialog.getByText(/脚本以明文保存/).waitFor();
+    await dialog.getByText(/每天自动备份一次, 任务变更后立即备份/).waitFor();
     await fits(page);
     await dialog.getByText("取消", { exact: true }).tap();
     assert.equal(state.requests.length, 3);
     await toggle.tap();
     await button("确认开启").tap();
     await panel.getByText("上次备份").waitFor();
+    await panel.getByText(/每天自动备份一次.*脚本以明文保存/).waitFor();
     await fits(page);
     await button("立即备份").tap();
     await button("删除 检查磁盘").tap();

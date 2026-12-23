@@ -53,6 +53,8 @@ func serve(ctx context.Context, addr string, resolve func(context.Context, netip
 			return err
 		}
 		defer s.nodes.close()
+		stopStats := providers.serveStats()
+		defer stopStats()
 	}
 	return s.run(ctx)
 }
@@ -100,7 +102,7 @@ func (s *relayServer) answer(ctx context.Context, peer, dst netip.Addr, query []
 		return s.nodes.query(ctx, query)
 	}
 	if i := providerIndex(peer, dst.Unmap()); i >= 0 && s.providers != nil {
-		return s.providers.query(ctx, i, query)
+		return s.providers.query(ctx, peer, i, query)
 	}
 	return s.resolve(ctx, peer, query)
 }

@@ -109,3 +109,14 @@ test("按服务商核对结果数量和故障类型, 响应异常或会话过期
   assert.equal(await setupDoh(command), null);
   assert.equal(await testDoh({ providers: [provider] }), null);
 });
+
+test("统计组件更新标记兼容旧响应, 仅接受布尔值", async t => {
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json(snapshot));
+  assert.equal((await loadDoh())?.statsUpdate, undefined);
+  for (const statsUpdate of [true, false]) {
+    api.mock.mockImplementation(async () => Response.json({ ...snapshot, statsUpdate }));
+    assert.equal((await loadDoh())?.statsUpdate, statsUpdate);
+  }
+  api.mock.mockImplementation(async () => Response.json({ ...snapshot, statsUpdate: "true" }));
+  await assert.rejects(loadDoh(), SessionError);
+});

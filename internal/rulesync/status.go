@@ -121,7 +121,7 @@ func (j Job) Start(ctx context.Context, cmd Command) (func(context.Context) erro
 	handedOff = true
 	return func(ctx context.Context) error {
 		defer release()
-		// 先停用整点任务, 断网时仅将旧锁的清理交给共用恢复调度器.
+		// 先停用定时任务, 断网时仅将旧锁的清理交给共用恢复调度器.
 		if cmd.Action == "disable" {
 			return j.recoverLocked(ctx)
 		}

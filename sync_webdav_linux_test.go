@@ -79,6 +79,11 @@ func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 			t.Fatal("requires isolated root")
 		}
 		switch task {
+		case "recover-schedules":
+			if err := openwrt.New().RecoverRuleSyncSchedule(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			return
 		case "create-backup-task", "delete-backup-task", "restore-backup-task":
 			editStandaloneTask(t, task)
 			return
@@ -133,14 +138,18 @@ func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 		}
 	}
 	put("/etc/init.d/dnsmasq", []byte("#!/bin/sh\necho \"$1\" >> /tmp/dns-events\n"), 0700)
+	put("/etc/init.d/cron", []byte("#!/bin/sh\ncase \"$1\" in running|enabled) exit 0;; reload) echo reload >> /tmp/cron-events;; *) exit 1;; esac\n"), 0700)
+	put("/usr/sbin/crond", nil, 0700)
 	put("/bin/ubus", []byte("#!/bin/sh\necho \"$@\" >> /tmp/reboots\n"), 0700)
 	put("/dev/null", nil, 0600)
 	put("/etc/hosts", []byte("127.0.0.1 localhost\n"), 0600)
 	put("/etc/config/dhcp", []byte("config dnsmasq\n option domain 'lan'\nconfig domain\n option name 'admin.example'\n option ip '192.0.2.8'\n"), 0600)
 	put("/etc/config/system", []byte("config system\n option zonename 'UTC'\n"), 0600)
-	const backupLine = "7 * * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n"
-	put(openwrt.RootCrontabPath, []byte("0 * * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n"+
-		"0 * * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n"+backupLine), 0600)
+	const rules = "/usr/bin/capybara sync-rules # capybara-sync-rules-v1\n"
+	const hosts = "/usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n"
+	const backupCommand = "/usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n"
+	const backupLine = "7 0 * * * " + backupCommand
+	put(openwrt.RootCrontabPath, []byte("0 * * * * "+rules+"0 * * * * "+hosts+"7 * * * * "+backupCommand), 0600)
 	var mu sync.Mutex
 	files := map[string]string{
 		"/proxy-rules.json": `{"version":1,"rules":[{"id":"12345678","mode":"proxy","value":"work.example","remark":"工作"}]}`,
@@ -199,6 +208,13 @@ func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 			t.Fatal(err)
 		}
 		return string(data)
+	}
+	// 重复启动后仅重载一次, 后续各独立命令直接读取迁移后的计划.
+	for range 2 {
+		launch("recover-schedules")
+	}
+	if read(openwrt.RootCrontabPath) != "0 0 * * * "+rules+"3 0 * * * "+hosts+backupLine || read("/tmp/cron-events") != "reload\n" {
+		t.Fatal("daily schedule upgrade failed")
 	}
 	launch("create-backup-task")
 	cron := read(openwrt.RootCrontabPath)

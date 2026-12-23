@@ -78,9 +78,10 @@ func (c *Client) SampleDoH(ctx context.Context, now time.Time, previous model.Do
 	}
 	// 单独读取累计值, 确保只使用本轮来自本机 DNS 的数据.
 	var counters []model.DoHCounter
+	var counterEpoch string
 	if h.State == "running" {
 		results := make([]doh.Result, len(settings.Providers))
-		c.dohMetrics(ctx, settings.Providers, results)
+		counterEpoch, _ = c.upstreamMetrics(ctx, settings, results)
 		for _, r := range results {
 			if r.Queries == nil || r.Errors == nil {
 				counters = nil
@@ -95,6 +96,6 @@ func (c *Client) SampleDoH(ctx context.Context, now time.Time, previous model.Do
 	if current, err := c.dohRead(dohFile); err != nil || current != config || !ready() {
 		return empty, nil, err
 	}
-	next, minutes := h.sample(now.Unix(), previous, counters)
+	next, minutes := h.sample(now.Unix(), previous, counters, counterEpoch)
 	return next, minutes, nil
 }

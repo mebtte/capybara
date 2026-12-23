@@ -50,11 +50,16 @@ func nativeProbe(t *testing.T, ports []string) []string {
 	return reasons
 }
 
-// 真实回环 UDP 应答覆盖乱序返回、超时、错误码和问题字段校验.
-func TestNativeProbe(t *testing.T) {
+func requireNativeSocket(t *testing.T) {
+	t.Helper()
 	if _, err := nativeScript(t, t.TempDir(), `require("socket");`); err != nil && os.Getenv("CAPYBARA_UCODE_LIB") == "" {
 		t.Skip("requires ucode-mod-socket")
 	}
+}
+
+// 真实回环 UDP 应答覆盖乱序返回、超时、错误码和问题字段校验.
+func TestNativeProbe(t *testing.T) {
+	requireNativeSocket(t)
 	var ports []string
 	for _, mode := range []string{"timeout", "ok", "nxdomain", "servfail", "different", "truncated"} {
 		conn, port := udpListener(t)

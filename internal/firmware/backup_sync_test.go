@@ -38,9 +38,9 @@ func TestBuildBackupSync(t *testing.T) {
 			dnsDir + "/rules":                       "manifest",
 			proxyConfig:                             `{"rules":{"direct":["example.com"]}}`,
 			openwrt.RootCrontabPath: "15 0 * * * echo keep\n" +
-				"0 * * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n" +
-				"0 * * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n" +
-				"7 * * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n",
+				"0 0 * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n" +
+				"3 0 * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n" +
+				"7 0 * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n",
 		}
 		for path, body := range want {
 			writeSyncFixture(t, root, path, body)

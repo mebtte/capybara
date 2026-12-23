@@ -27,14 +27,21 @@ func (s dohSettings) valid() bool {
 	return s.Generation == Revision(s.Config) && s.Config.Valid() && (!s.Enabled || s.Original.supported())
 }
 
-// 上一版支持代理, 可从最近一轮健康结果采样. 更早版本仅适用全直连配置.
+const dohMonitor = dohDir + "/monitor.uc"
+
+var dohMonitorRevision = Revision(service.Assets[dohMonitor])
+
+// 旧版代理探测与普通查询共用源地址, 可继续使用 dnsmasq 原生计数.
 // 下次保存时在同一事务内更新脚本和上游.
 func (s dohSettings) compatibleAsset(path, body string) bool {
 	if body == "" {
 		return false
 	}
-	if path == dohDir+"/monitor.uc" && Revision(body) == "0877603dafe06e9b9b74d10fc0ef003e" {
-		return true
+	if path == dohMonitor {
+		switch Revision(body) {
+		case "bb57d7992eff842190e0d5be32fc473a", "0877603dafe06e9b9b74d10fc0ef003e":
+			return true
+		}
 	}
 	if len(dohTargets(s.Providers)) != 0 {
 		return false

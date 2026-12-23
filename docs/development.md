@@ -98,7 +98,7 @@ capybara config -session-ttl 72h
 CAPYBARA_TEST_WEBDAV=1 ./webdav-openwrt.test -test.run '^TestWebDAVStandaloneOpenWrt$' -test.timeout=60s -test.v
 ```
 
-[集成测试](../sync_webdav_linux_test.go)为每次调用创建独立进程, 在临时根目录读取计划命令和私有连接设置. 通过回环 WebDAV 服务和真实 UCI 验证下载, 重复执行, 保留管理员记录及上传本机修改. 测试用 dnsmasq 脚本记录重载次数. 任务备份用例验证独立进程间的上传, 删除回执, 停用后保留副本及逐条恢复. 恢复重启预设后检查原 ID, 关闭的计划, root 任务表和 ubus 调用记录.
+[集成测试](../sync_webdav_linux_test.go)为每次调用创建独立进程, 在临时根目录将旧版每小时计划迁移到每日计划, 重复启动后检查 cron 只重载一次. 通过回环 WebDAV 服务和真实 UCI 验证下载, 重复执行, 保留管理员记录及上传本机修改. 测试用 cron 和 dnsmasq 脚本记录重载次数. 任务备份用例验证独立进程间的上传, 删除回执, 停用后保留副本及逐条恢复. 恢复重启预设后检查原 ID, 关闭的计划, root 任务表和 ubus 调用记录.
 
 ### 代理集成测试
 

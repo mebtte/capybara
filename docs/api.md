@@ -61,7 +61,9 @@ SQLite 文件通过 `/etc/capybara/capybara.db` 访问, 安装后实际位于 `/
 
 `target` 缺省或为空字符串时直连, `bootstrap` 要求 1-4 个公网 DNS 地址. 选择代理时, `target` 提交已有订阅或分组的 ID, `bootstrap` 可传 `[]` 或保留直连地址. 服务端在代理锁内核对出口, 为各出口生成本机凭据. 代理服务不可用时返回 `proxy` 原因, 启用时发现出口已移除则返回 `changed`.
 
-服务运行时 `state` 为 `running` (加密解析), `fallback` (使用系统 DNS, 查询可能以明文传输) 或 `failed` (加密上游不可用). `health` 提供最近检查时间 `checkedAt` 和状态切换时间 `changedAt` (Unix 秒), `results` 按服务商顺序返回延迟 `latencyMs` 和故障原因 `reason`. 支持 `servers.bind` 统计的 dnsmasq 还会提供各上游累计的 `queries` 和 `errors`. 配置操作中断后可在[系统恢复](#服务设置与恢复)中查看 `doh` 任务.
+服务运行时 `state` 为 `running` (加密解析), `fallback` (使用系统 DNS, 查询可能以明文传输) 或 `failed` (加密上游不可用). `health` 提供最近检查时间 `checkedAt` 和状态切换时间 `changedAt` (Unix 秒), `results` 按服务商顺序返回延迟 `latencyMs` 和故障原因 `reason`. 配置操作中断后可在[系统恢复](#服务设置与恢复)中查看 `doh` 任务.
+
+运行中的上游按计数可用性返回累计的 `queries` 和 `errors`. 优先使用 dnsmasq 的 `servers.bind`, 代理计数缺失时从本机代理 DNS 转发器读取. 旧监测脚本需要更新才能区分代理健康检查时, 顶层返回 `statsUpdate: true`. 用户确认后以当前 `revision` 和已保存的 `config` 提交 `repair`, 更新脚本并验证服务.
 
 日志接口返回 `dns` 模块的故障, 回退和恢复事件. `dns.fallback` 表示切换至系统 DNS, `dns.upstream` 的 `failed` 和 `recovered` 分别表示加密解析失败和恢复.
 
