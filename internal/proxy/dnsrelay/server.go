@@ -22,15 +22,21 @@ const (
 )
 
 type relayServer struct {
-	tcp     *net.TCPListener
-	udp     *net.UDPConn
-	resolve func(context.Context, netip.Addr, []byte) []byte
-	jobs    sync.WaitGroup
+	tcp       *net.TCPListener
+	udp       *net.UDPConn
+	resolve   func(context.Context, netip.Addr, []byte) []byte
+	providers *dohRuntime
+	nodes     *nodeRuntime
+	jobs      sync.WaitGroup
 }
 
 // Serve 同时监听 TCP 和 UDP. 防火墙只将已配置设备的查询转到这里.
 // resolve 接收原始 DNS 报文, 并在上下文取消时结束上游请求.
 func Serve(ctx context.Context, addr string, resolve func(context.Context, netip.Addr, []byte) []byte) error {
+	return serve(ctx, addr, resolve, nil)
+}
+
+func serve(ctx context.Context, addr string, resolve func(context.Context, netip.Addr, []byte) []byte, providers *dohRuntime) error {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -38,7 +44,16 @@ func Serve(ctx context.Context, addr string, resolve func(context.Context, netip
 	if err != nil {
 		return err
 	}
-	s.resolve = resolve
+	s.resolve, s.providers = resolve, providers
+	if providers != nil {
+		s.nodes = &nodeRuntime{dir: providers.dir}
+		if err := s.nodes.ready(); err != nil {
+			s.tcp.Close()
+			s.udp.Close()
+			return err
+		}
+		defer s.nodes.close()
+	}
 	return s.run(ctx)
 }
 
@@ -77,10 +92,17 @@ func (s *relayServer) run(parent context.Context) error {
 	return err
 }
 
-func (s *relayServer) answer(ctx context.Context, peer netip.Addr, query []byte) []byte {
+func (s *relayServer) answer(ctx context.Context, peer, dst netip.Addr, query []byte) []byte {
 	ctx, cancel := context.WithTimeout(ctx, relayTimeout)
 	defer cancel()
-	return s.resolve(ctx, peer.Unmap().WithZone(""), query)
+	peer = peer.Unmap().WithZone("")
+	if peer.IsLoopback() && dst.Unmap() == nodeAddress && s.nodes != nil {
+		return s.nodes.query(ctx, query)
+	}
+	if i := providerIndex(peer, dst.Unmap()); i >= 0 && s.providers != nil {
+		return s.providers.query(ctx, i, query)
+	}
+	return s.resolve(ctx, peer, query)
 }
 
 func (s *relayServer) serveUDP(ctx context.Context) error {
@@ -108,10 +130,10 @@ func (s *relayServer) serveUDP(ctx context.Context) error {
 			continue
 		}
 		query := bytes.Clone(buf[:n])
-		src := udpSource(peer.Addr(), control[:cn])
+		src, dst := udpSource(peer.Addr(), control[:cn])
 		s.jobs.Go(func() {
 			defer func() { <-slots }()
-			reply := s.answer(ctx, peer.Addr(), query)
+			reply := s.answer(ctx, peer.Addr(), dst, query)
 			if packet := udpReply(query, reply); len(packet) > 0 {
 				s.udp.WriteMsgUDPAddrPort(packet, src, peer)
 			}
@@ -120,19 +142,21 @@ func (s *relayServer) serveUDP(ctx context.Context) error {
 }
 
 // 同一网桥可能有多个地址. 用重定向后的目的地址回包, 让连接跟踪匹配原 DNS 查询.
-func udpSource(peer netip.Addr, control []byte) []byte {
+func udpSource(peer netip.Addr, control []byte) ([]byte, netip.Addr) {
 	if peer.Unmap().Is4() {
 		var cm ipv4.ControlMessage
 		if cm.Parse(control) == nil && cm.Dst != nil {
-			return (&ipv4.ControlMessage{Src: cm.Dst}).Marshal()
+			dst, _ := netip.AddrFromSlice(cm.Dst)
+			return (&ipv4.ControlMessage{Src: cm.Dst}).Marshal(), dst
 		}
 	} else {
 		var cm ipv6.ControlMessage
 		if cm.Parse(control) == nil && cm.Dst != nil {
-			return (&ipv6.ControlMessage{Src: cm.Dst, IfIndex: cm.IfIndex}).Marshal()
+			dst, _ := netip.AddrFromSlice(cm.Dst)
+			return (&ipv6.ControlMessage{Src: cm.Dst, IfIndex: cm.IfIndex}).Marshal(), dst
 		}
 	}
-	return nil
+	return nil, netip.Addr{}
 }
 
 // 按 EDNS 声明的容量和 IPv6 最小 MTU 限制回复. 过长时保留完整问题并置 TC,
@@ -198,6 +222,7 @@ func (s *relayServer) stream(ctx context.Context, conn *net.TCPConn) {
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()
+	dst := conn.LocalAddr().(*net.TCPAddr).AddrPort().Addr()
 	var size [2]byte
 	for {
 		conn.SetReadDeadline(time.Now().Add(relayTimeout))
@@ -212,7 +237,7 @@ func (s *relayServer) stream(ctx context.Context, conn *net.TCPConn) {
 		if _, err := io.ReadFull(conn, query); err != nil {
 			return
 		}
-		reply := s.answer(ctx, peer, query)
+		reply := s.answer(ctx, peer, dst, query)
 		if len(reply) == 0 || len(reply) > 65535 {
 			return
 		}

@@ -41,7 +41,7 @@ function route(cfg, outage) {
         if (cfg.fallback) servers = originalServers(cfg.original);
     } else {
         for (let i = 0; i < length(cfg.providers); i++)
-            push(servers, "127.0.0.1#" + (19553 + i));
+            push(servers, join("#", endpoint(cfg.providers, i)));
     }
     return {
         state: !outage ? "running" : length(servers) ? "fallback" : "failed",

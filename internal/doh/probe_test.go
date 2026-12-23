@@ -44,6 +44,33 @@ func TestConfigValidation(t *testing.T) {
 	}
 }
 
+func TestProviderTarget(t *testing.T) {
+	for _, tc := range []struct {
+		target    string
+		bootstrap []string
+		valid     bool
+	}{
+		{"", []string{"1.1.1.1"}, true},
+		{"", []string{}, false},
+		{"s0123456789abcdef", []string{}, true},
+		{"g0123456789abcdef", []string{"1.1.1.1"}, true},
+		{"g0123456789abcdef", nil, false},
+		{"g0123456789abcdef", []string{"127.0.0.1"}, false},
+		{"g0123456789abcdef", []string{"1.1.1.1", "1.1.1.1"}, false},
+		{"g0123456789abcdef", []string{"1.1.1.1", "1.1.1.2", "1.1.1.3", "1.1.1.4", "1.1.1.5"}, false},
+		{"g0123456789abcde", []string{"1.1.1.1"}, false},
+		{"g0123456789abcdeF", []string{"1.1.1.1"}, false},
+		{"x0123456789abcdef", []string{"1.1.1.1"}, false},
+		{"http://127.0.0.1:9000", []string{"1.1.1.1"}, false},
+	} {
+		c := Default()
+		c.Providers[0].Target, c.Providers[0].Bootstrap = tc.target, tc.bootstrap
+		if c.Valid() != tc.valid || (TestRequest{Providers: c.Providers}).Valid() != tc.valid {
+			t.Errorf("target %q bootstrap %#v, want valid=%v", tc.target, tc.bootstrap, tc.valid)
+		}
+	}
+}
+
 // 独立 TLS 服务模拟真实 DoH, 核对请求格式、证书和返回问题. 全程使用回环地址.
 func TestEncryptedQuery(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

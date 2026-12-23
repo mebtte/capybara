@@ -2,10 +2,11 @@ package diagnostics
 
 // 动作和原因使用固定代码. 展示文本由服务端生成, 读取系统日志时也使用相同的白名单.
 var actions = map[string]string{
+	"tasks.backup": "管理定时任务备份", "tasks.remote": "查看远程任务", "tasks.restore": "恢复远程任务",
 	"tasks.read": "读取定时任务", "tasks.preview": "预览运行计划", "tasks.save": "保存定时任务", "tasks.delete": "删除定时任务",
 	"tasks.run": "手动运行任务", "tasks.repair": "修复定时任务服务", "tasks.history": "查看任务运行记录",
 	"proxy.read": "读取代理状态", "proxy.edit": "管理代理", "proxy.upload": "上传代理内核", "proxy.task": "代理后台操作",
-	"service.webdav": "管理 WebDAV 连接", "proxy.sync": "同步分流规则", "hosts.sync": "同步域名映射",
+	"service.webdav": "管理 WebDAV 连接", "proxy.sync": "同步分流规则", "hosts.sync": "同步域名规则",
 	"service.settings": "读取服务设置", "service.port": "修改运行端口",
 	"service.updates": "查询更新进度", "service.update": "更新服务", "service.check": "检查更新",
 	"service.download": "下载更新", "service.restart": "重启服务",
@@ -42,7 +43,7 @@ var actions = map[string]string{
 	"wifi.journal": "保存 WiFi 操作进度", "wifi.recover": "恢复中断的 WiFi 配置", "wifi.retain": "保留已有 WiFi 网段", "wifi.cleanup": "清理未引用的 WiFi 网段",
 	"dns.read": "读取加密 DNS", "dns.test": "测试 DNS 服务商", "dns.setup": "设置加密 DNS", "dns.recovery": "恢复加密 DNS 配置",
 	"dns.upstream": "加密 DNS 解析", "dns.fallback": "回退到系统 DNS ",
-	"hosts.list": "读取自定义 Host", "hosts.save": "保存自定义 Host", "hosts.confirm": "核对 Host 写入结果",
+	"hosts.list": "读取域名规则", "hosts.save": "保存域名规则", "hosts.confirm": "核对 Host 写入结果",
 	"hosts.reload": "重载 DNS", "hosts.rollback": "回滚 Host 配置",
 	"traffic.read": "读取流量统计", "traffic.status": "查询流量服务状态", "traffic.setup": "安装并启用流量服务",
 	"traffic.archive": "读取历史流量", "traffic.reset": "重置设备流量统计", "traffic.baseline": "读取设备流量重置基准",
@@ -70,6 +71,7 @@ var reasons = map[string]string{
 	"busy":       "系统忙",
 	"no_release": "暂无公开版本", "rate_limit": "GitHub 请求次数过多", "release": "发布文件无效",
 	"verification": "更新文件校验失败", "storage": "写入更新文件失败", "network": "连接 GitHub 失败", "restart": "新版本启动失败",
+	"proxy":         "通过代理连接 GitHub 失败",
 	"space":         "在线升级所需存储空间不足",
 	"management":    "管理端口防火墙安装或核验失败",
 	"not_installed": "流量服务未安装", "stopped": "流量服务未运行", "daily": "流量统计周期需要调整",

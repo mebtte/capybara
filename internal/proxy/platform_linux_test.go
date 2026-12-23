@@ -135,3 +135,35 @@ proxyRoutes(false);
 	}
 	platformNetTest(t, dir, "ip link set lo up\nucode test.uc")
 }
+
+// 单独验证 netifd 的多出口选择. PPP 优先使用三层设备, 链路本地地址按出口区分.
+func TestPlatformNodeDNSWAN(t *testing.T) {
+	if _, err := exec.LookPath("ucode"); err != nil {
+		t.Skip("requires OpenWrt ucode")
+	}
+	program := script("devices.uc") + `
+let cfg = {foreach:function(pkg, kind, fn) {
+    if (kind === "zone") fn({name:"wan",network:["fiber","backup"]});
+}};
+let nets = [
+    {interface:"lan",device:"br-lan",up:true,"dns-server":["192.168.1.1"]},
+    {interface:"fiber",device:"eth1",l3_device:"pppoe-fiber",up:true,
+        "dns-server":["192.0.2.53","invalid","2001:0db8::53","fe80::1"]},
+    {interface:"backup",device:"eth2",up:false,"dns-server":["192.0.2.54"]},
+    {interface:"wan6",device:"eth3",up:true,"dns-server":["2001:db8::53","fe80::1"]},
+    {interface:"mobile",device:"wwan0",up:true,route:[{mask:0}],"dns-server":["192.0.2.53","192.0.2.55"]},
+    {interface:"wan_local",device:"lo",up:true,"dns-server":["192.0.2.56"]},
+    {interface:"wan_missing",up:true,"dns-server":["192.0.2.57"]}
+];
+let wan = proxyDevices(cfg,nets).wan;
+if (length(wanDNS(nets, []))) die("unexpected DNS without any uplink");
+print(join(",",wanDNS(nets,wan)));
+`
+	cmd := exec.CommandContext(t.Context(), "ucode", "-")
+	cmd.Stdin = strings.NewReader(program)
+	got, err := cmd.CombinedOutput()
+	const want = "192.0.2.53,2001:db8::53,fe80::1%pppoe-fiber,fe80::1%eth3,192.0.2.55"
+	if err != nil || string(got) != want {
+		t.Fatalf("WAN DNS got %q want %q: %v", got, want, err)
+	}
+}

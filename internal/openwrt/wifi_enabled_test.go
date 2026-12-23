@@ -103,7 +103,8 @@ func TestWiFiEnabledUCI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 每次重新读取正式配置, 检查双频分组、设备数和共用射频上的另一个热点.
+	// 双频增减, 启停和回滚后都沿用初始热点的统计身份.
+	var trafficKey string
 	check := func(off bool, secondary string, radioOff bool) WiFiRef {
 		t.Helper()
 		cfg, err := c.WiFi(ctx)
@@ -111,6 +112,11 @@ func TestWiFiEnabledUCI(t *testing.T) {
 			t.Fatalf("networks: %+v err=%v", cfg, err)
 		}
 		n := cfg.Networks[1]
+		key := cfg.Traffic[n.ID].Key
+		if key == "" || (trafficKey != "" && key != trafficKey) {
+			t.Fatalf("hotspot traffic key changed: %q -> %q", trafficKey, key)
+		}
+		trafficKey = key
 		if len(cfg.Radios) != 2 || cfg.Radios[1].Disabled != radioOff || n.SSID != input.SSID || n.Radio != input.Radio || n.Secondary != secondary || n.Disabled != off ||
 			n.Gateway != "192.168.240.1" || n.Internet || n.LAN || n.Admin || !n.CanChangeBands ||
 			(off && (n.Connected == nil || *n.Connected != 0)) {

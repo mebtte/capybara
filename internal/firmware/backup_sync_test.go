@@ -27,24 +27,31 @@ func TestBuildBackupSync(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		root, db, base := backupFixture(t, legacy)
 		want := map[string]string{
-			base + "/webdav.json":       `{"config":{"username":"user","password":"secret"}}`,
-			base + "/webdav-rules.json": `{"base":[{"value":"example.com"}]}`,
-			base + "/webdav-hosts.json": `{"base":[{"name":"router.home"}]}`,
-			proxyConfig:                 `{"rules":{"direct":["example.com"]}}`,
+			base + "/webdav.json":                   `{"config":{"username":"user","password":"secret"}}`,
+			base + "/webdav-rules.json":             `{"base":[{"value":"example.com"}]}`,
+			base + "/webdav-hosts.json":             `{"base":[{"name":"router.home"}]}`,
+			base + "/webdav-dns-subscriptions.json": `{"base":[]}`,
+			base + "/webdav-tasks.json":             `{"lastAt":1000}`,
+			base + "/webdav-task-deletions.json":    `[{"id":"0123456789abcdef0123456789abcdef","endpoint":"11111111111111111111111111111111","token":"22222222222222222222222222222222"}]`,
+			dnsConfig:                               `{"Rules":[]}`,
+			dnsDir + "/enhanced":                    "0123456789abcdef0123456789abcdef",
+			dnsDir + "/rules":                       "manifest",
+			proxyConfig:                             `{"rules":{"direct":["example.com"]}}`,
 			openwrt.RootCrontabPath: "15 0 * * * echo keep\n" +
 				"0 * * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n" +
-				"0 * * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n",
+				"0 * * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n" +
+				"7 * * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n",
 		}
 		for path, body := range want {
 			writeSyncFixture(t, root, path, body)
 		}
 		old := []string{
 			layout.Data + "/webdav.json.lock", layout.DataLink + "/webdav-hosts.json.lock",
-			base + "/webdav-rules.json.lock", base + "/.webdav-1234",
+			base + "/webdav-rules.json.lock", base + "/.webdav-1234", base + "/webdav-tasks.json.lock",
 			"/etc/crontabs/.capybara-sync-rules.pending", "/etc/crontabs/.capybara-sync-rules.cleanup",
 			"/etc/crontabs/.capybara-12345",
 		}
-		for _, path := range old[:4] {
+		for _, path := range old[:5] {
 			writeSyncFixture(t, root, path, "transient")
 		}
 		// 覆盖 sysupgrade 未登记代理目录以及原生清单包含重复副本两种情况.
@@ -79,7 +86,12 @@ func TestBuildBackupSync(t *testing.T) {
 			if legacy {
 				other = layout.Data
 			}
-			if files[other+"/webdav.json"] != nil || string(files[base+"/webdav-notes"]) != "old" ||
+			for _, name := range webDAVFiles {
+				if files[other+"/"+name] != nil {
+					t.Fatal("duplicated sync file", name)
+				}
+			}
+			if string(files[base+"/webdav-notes"]) != "old" ||
 				registered && string(files[proxyDir+"/template.json"]) != "old" {
 				t.Fatal("incorrect native entries")
 			}
@@ -105,7 +117,7 @@ func TestBuildBackupSyncPending(t *testing.T) {
 }
 
 func TestBuildBackupSyncUnsafe(t *testing.T) {
-	for _, kind := range []string{"linked", "hardlink", "public", "proxy-public", "proxy-link", "proxy-dir"} {
+	for _, kind := range []string{"linked", "hardlink", "public", "tasks-public", "deletions-link", "proxy-public", "proxy-link", "proxy-dir"} {
 		t.Run(kind, func(t *testing.T) {
 			root, db, data := backupFixture(t, false)
 			source := writeSyncFixture(t, root, data+"/other", "private")
@@ -117,6 +129,10 @@ func TestBuildBackupSyncUnsafe(t *testing.T) {
 				err = os.Link(source, filepath.Join(root, data, "webdav-rules.json"))
 			case "public":
 				err = os.Chmod(writeSyncFixture(t, root, data+"/webdav-hosts.json", "private"), 0644)
+			case "tasks-public":
+				err = os.Chmod(writeSyncFixture(t, root, data+"/webdav-tasks.json", "private"), 0644)
+			case "deletions-link":
+				err = os.Symlink(source, filepath.Join(root, data, "webdav-task-deletions.json"))
 			case "proxy-public":
 				err = os.Chmod(writeSyncFixture(t, root, proxyConfig, "private"), 0644)
 			case "proxy-link":

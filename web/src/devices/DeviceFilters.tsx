@@ -1,5 +1,6 @@
-import { Button, InputGroup, TextField } from "@heroui/react";
+import { Button, TextField } from "@heroui/react";
 import { Icon } from "../components/Icon";
+import { SearchInput } from "../components/SearchInput";
 import type { filterDevices, Filters } from "./filters";
 
 interface Props {
@@ -35,10 +36,7 @@ export function DeviceFilters({ value, result, onChange }: Props) {
       </div>
       <TextField aria-label="搜索设备" className="device-search" value={value.search}
         onChange={search => onChange({ ...value, search })}>
-        <InputGroup fullWidth>
-          <InputGroup.Prefix><Icon name="search" /></InputGroup.Prefix>
-          <InputGroup.Input type="search" placeholder="搜索设备" title="别名, 设备名, IP, MAC" autoComplete="off" />
-        </InputGroup>
+        <SearchInput placeholder="搜索设备" title="别名, 设备名, IP, MAC" />
       </TextField>
       <TrafficSort value={value} onChange={onChange} />
     </div>

@@ -56,8 +56,8 @@ export function TrafficResetDialog({ device, onClose, onRefresh, onMismatch, onC
             {phase === "pending" && <p>已收到重置请求. 当天数据损坏, 将在下一次有效采样保存成功后重新计数.</p>}
             {!finished && (
               <>
-                <p>卡皮巴拉将按此 MAC 地址重新统计每日流量和各时段汇总. 重置后无法撤销.</p>
-                <p className="text-sm text-muted">其他设备的统计和 OpenWrt 原始归档(含损坏记录)均保留.</p>
+                <p>此 MAC 地址的总流量, 公网和局域网流量将一起重新起算. 重置后无法撤销.</p>
+                <p className="text-sm text-muted">代理流量, 其他设备的统计和 OpenWrt 原始归档(含损坏记录)均保留.</p>
               </>
             )}
             {(loadError || error) && <p role="alert" className="text-danger">{loadError || error}</p>}

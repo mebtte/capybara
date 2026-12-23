@@ -23,7 +23,7 @@ func (c *Client) Download(ctx context.Context, r Release, open openPayload, prog
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	target := "https://github.com/mebtte/capybara/releases/download/" + r.Version + "/" + assetName(r.Version)
+	target := "https://" + releaseHost + "/mebtte/capybara/releases/download/" + r.Version + "/" + assetName(r.Version)
 	res, err := c.get(ctx, target)
 	if err != nil {
 		return err

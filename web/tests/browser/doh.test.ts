@@ -1,8 +1,9 @@
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
-import type { DohCommand, DohState } from "../../src/api/doh.ts";
+import type { DohCommand, DohState, DohTest } from "../../src/api/doh.ts";
 import { presets } from "../../src/api/dohProviders.ts";
+import { proxyState } from "../proxyFixture.ts";
 import { openRouter } from "./router.ts";
 
 let browser: Browser;
@@ -15,6 +16,12 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
     config: { enabled: !["missing", "disabled"].includes(initial), fallback: true, strategy: "auto", providers: presets },
   };
   const writes: DohCommand[] = [];
+  const probes: DohTest[] = [];
+  const proxy = proxyState();
+  proxy.subscriptions[0].id = "s0123456789abcdef";
+  proxy.groups[0].id = "gfedcba9876543210";
+  proxy.groups[0].members = [{ subscription: proxy.subscriptions[0].id, all: true }];
+  proxy.groups[1].id = "g0123456789abcdef";
   const task = { state: "idle", reason: "", failInstall: false };
   async function open(width = 1280, height = 800) {
     const page = await browser.newPage({
@@ -23,6 +30,7 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
     t.after(() => page.close());
     page.setDefaultTimeout(6000);
     await openRouter(page);
+    await page.route("**/api/session/proxy", route => route.fulfill({ json: proxy }));
     await page.route("**/api/session/doh", route => route.fulfill({ json: current }));
     await page.route("**/api/session/doh/setup", route => {
       const req = route.request();
@@ -45,6 +53,7 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
     });
     await page.route("**/api/session/doh/test", route => {
       const req = route.request().postDataJSON();
+      probes.push(req);
       const results = req.providers.map((_: unknown, i: number) =>
         i ? { latencyMs: 0, reason: "timeout" } : { latencyMs: 12, reason: "", addresses: req.domain ? ["192.0.2.1"] : [] });
       return route.fulfill({ json: { results } });
@@ -61,7 +70,7 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
     await card.locator(".chip").waitFor();
     return { page, card, button, dialog, toggle, strategy };
   }
-  return { open, current, writes, task };
+  return { open, current, writes, task, probes, proxy };
 }
 
 test("首次安装预填全部服务商并开启回退, 仅确认后安装, 失败可重试, 启用后可停用并恢复原上游", async t => {
@@ -116,7 +125,7 @@ test("全部预设已添加时可以填写自定义服务商, 删除预设并保
   const reopened = await open();
   assert.deepEqual(await reopened.card.locator(".doh-provider bdi").allTextContents(), writes[0].config.providers.map(p => p.name));
   await reopened.button("添加服务商").tap();
-  await reopened.dialog.locator(".select__trigger").tap();
+  await reopened.dialog.getByRole("button", { name: /服务商/ }).tap();
   await reopened.page.getByRole("option", { name: "Quad9" }).waitFor();
   assert.equal(await reopened.page.getByRole("option").count(), 2);
 });
@@ -126,7 +135,7 @@ test("窄屏添加预设, 测试和修改自定义服务商, 调整顺序和切�
   current.config.providers = presets.slice(0, 2);
   const { page, card, button, dialog, strategy, toggle } = await open(320, 568);
   await button("添加服务商").tap();
-  await dialog.locator(".select__trigger").tap();
+  await dialog.getByRole("button", { name: /服务商/ }).tap();
   await page.getByRole("option", { name: "Quad9" }).tap();
   assert.equal(await dialog.getByLabel("DoH 地址").inputValue(), "https://dns.quad9.net/dns-query");
   await dialog.getByText(/过滤已知恶意域名/).waitFor();
@@ -155,6 +164,96 @@ test("窄屏添加预设, 测试和修改自定义服务商, 调整顺序和切�
   ] });
 });
 
+test("预置和自定义服务商单独选择出口, 连接测试、批量查询和保存使用同一出口", async t => {
+  const { open, current, probes, proxy } = router(t, "running");
+  current.config.providers = [presets[3]];
+  const { page, button, card, dialog } = await open(320, 568);
+  const select = dialog.getByRole("button", { name: /请求出口/ });
+  const via = async (name: string) => {
+    await select.tap();
+    await page.getByRole("option", { name, exact: true }).tap();
+  };
+  await button("编辑 Cloudflare").tap();
+  await via("分组 · 工作");
+  await dialog.getByText(/通过所选代理/).waitFor();
+  assert.equal(await dialog.getByLabel("引导 DNS (Bootstrap)").count(), 0);
+  await button("测试连接").tap();
+  await dialog.getByText(/连接成功/).waitFor();
+  assert.deepEqual(probes[0].providers, [{ ...presets[3], target: proxy.groups[0].id }]);
+  await via("直连");
+  assert.equal(await dialog.getByLabel("引导 DNS (Bootstrap)").inputValue(), presets[3].bootstrap.join(", "));
+  assert.equal(await dialog.getByText(/连接成功/).count(), 0);
+  assert.ok(await button("确定").isDisabled());
+  await via("分组 · 工作");
+  await button("确定").tap();
+  await card.getByText(/全部服务商通过代理/).waitFor();
+  await button("添加服务商").tap();
+  await via("分组 · 已失效");
+  await dialog.getByText(/分组为空/).waitFor();
+  await via("订阅 · 订阅 A");
+  await dialog.getByRole("button", { name: /服务商/ }).tap();
+  await page.getByRole("option", { name: "Quad9" }).tap();
+  await select.getByText("订阅 · 订阅 A").waitFor();
+  await dialog.getByRole("button", { name: /服务商/ }).tap();
+  await page.getByRole("option", { name: "自定义" }).tap();
+  await dialog.getByLabel("名称", { exact: true }).fill("自定义");
+  await dialog.getByLabel("DoH 地址").fill("https://resolver.example/dns-query");
+  await button("确定").tap();
+  await card.getByLabel("测试域名").fill("example.org");
+  await button("测试解析").tap();
+  await card.getByText("192.0.2.1").waitFor();
+  await button("保存并应用").tap();
+  await button("保存并应用").waitFor({ state: "hidden" });
+  assert.deepEqual(current.config.providers.map(p => p.target), [proxy.groups[0].id, proxy.subscriptions[0].id]);
+  assert.deepEqual(current.config.providers[1].bootstrap, []);
+  assert.deepEqual(probes[1], { providers: current.config.providers, domain: "example.org" });
+  assert.equal(current.config.fallback, true);
+  proxy.subscriptions[0].name = "a".repeat(40);
+  for (const [width, height] of [[320, 568], [1280, 800]]) {
+    const reopened = await open(width, height);
+    await reopened.card.getByText("分组 · 工作").waitFor();
+    await reopened.card.getByText("订阅 · " + proxy.subscriptions[0].name).waitFor();
+    assert.ok(await reopened.card.locator(".doh-provider").evaluateAll(rows => rows.every(el => el.scrollWidth <= el.clientWidth + 1)));
+    await reopened.button("编辑 自定义").tap();
+    assert.ok(await reopened.dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await reopened.dialog.getByText("取消", { exact: true }).tap();
+  }
+});
+
+test("代理停用、缺失和读取失败时保留原代理出口, 仍可改用直连并测试", async t => {
+  const { open, current, probes, proxy } = router(t, "running");
+  current.config.providers = [{ ...presets[3], target: proxy.subscriptions[0].id }];
+  proxy.service.running = false;
+  const stopped = await open();
+  await stopped.card.getByText(/订阅 · 订阅 A · Mihomo 未运行/).waitFor();
+  await stopped.button("编辑 Cloudflare").tap();
+  await stopped.dialog.getByRole("link", { name: "查看代理概览" }).waitFor();
+  assert.ok(await stopped.button("测试连接").isDisabled());
+  await stopped.dialog.getByRole("button", { name: /请求出口/ }).tap();
+  await stopped.page.getByRole("option", { name: "直连" }).tap();
+  await stopped.button("确定").tap();
+  await stopped.card.locator(".doh-route").getByText("直连").waitFor();
+  proxy.service.installed = false;
+  const missing = await open();
+  await missing.card.getByText(/Mihomo 未安装/).waitFor();
+  current.config.providers = [presets[3]];
+  const { page, dialog, button } = await open();
+  await page.route("**/api/session/proxy", route => route.fulfill({ status: 503 }), { times: 1 });
+  await button("编辑 Cloudflare").tap();
+  await dialog.getByText(/读取代理出口失败/).waitFor();
+  await button("测试连接").tap();
+  await dialog.getByText(/连接成功/).waitFor();
+  assert.deepEqual(probes[0].providers, [presets[3]]);
+  await button("重试").tap();
+  await dialog.getByText(/Mihomo 未安装/).waitFor();
+  proxy.service.installed = proxy.service.running = true;
+  proxy.subscriptions = [];
+  proxy.groups = [];
+  const empty = await open();
+  await empty.button("添加服务商").tap();
+  await empty.dialog.getByRole("link", { name: "添加订阅" }).waitFor();
+});
+
 test("多端同时编辑, 过期配置被拒绝, 另一端核对最新策略后重新确认", async t => {
   const { open, current, writes } = router(t, "running");
   const desktop = await open();
@@ -175,7 +274,7 @@ test("多端同时编辑, 过期配置被拒绝, 另一端核对最新策略后�
   assert.notEqual(writes[2].revision, writes[1].revision);
 });
 
-test("缺少组件仍可停用, 已安装可修复, UCI 待处理时域名映射保持独立可用", async t => {
+test("缺少组件仍可停用, 已安装可修复, UCI 待处理时域名规则保持独立可用", async t => {
   const { open, current, writes } = router(t);
   current.config.enabled = true;
   const missing = await open();
@@ -192,7 +291,7 @@ test("缺少组件仍可停用, 已安装可修复, UCI 待处理时域名映射
   current.state = "pending";
   const pending = await open();
   await pending.card.getByText(/待应用的 DHCP/).waitFor();
-  await pending.button("添加 host").tap();
+  await pending.button("添加规则").tap();
   await pending.dialog.getByPlaceholder("nas.lan").waitFor();
 });
 
@@ -209,7 +308,7 @@ test("返回前台自动同步故障和恢复状态, 仅查看页面时保留配
   assert.equal(writes.length, 0);
 });
 
-test("重开页面接续后台任务, DoH 状态读取失败时仍可打开域名映射", async t => {
+test("重开页面接续后台任务, DoH 状态读取失败时仍可打开域名规则", async t => {
   const page = await browser.newPage({ reducedMotion: "reduce", locale: "zh-CN" });
   t.after(() => page.close());
   page.setDefaultTimeout(6000);
@@ -228,7 +327,7 @@ test("重开页面接续后台任务, DoH 状态读取失败时仍可打开域�
   state = "success";
   await card.getByText(/服务繁忙/).waitFor();
   assert.ok(requests >= 2);
-  await page.getByText("添加 host", { exact: true }).click();
+  await page.getByText("添加规则", { exact: true }).click();
   await page.getByRole("dialog").getByText("取消").click();
   await card.getByText("重新检查").click();
   await card.getByText("安装并启用").waitFor();

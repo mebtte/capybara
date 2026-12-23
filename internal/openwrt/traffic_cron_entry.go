@@ -11,8 +11,9 @@ type trafficCommand struct {
 }
 
 var (
-	archiveCommand = trafficCommand{"15 3", "archive-traffic", "# capybara-traffic"}
-	sampleCommand  = trafficCommand{"0 *", "sample-traffic", "# capybara-sample"}
+	archiveCommand   = trafficCommand{"15 3", "archive-traffic", "# capybara-traffic"}
+	dnsSampleCommand = trafficCommand{"* *", "sample-dns", "# capybara-dns-sample"}
+	sampleCommand    = trafficCommand{"0 *", "sample-traffic", "# capybara-sample"}
 )
 
 // cron 以 root 运行. 路径允许普通文件名和空格, 并作为单个带引号的参数传给独立命令.
@@ -23,7 +24,12 @@ func validTrafficPath(path string) bool {
 }
 
 func (c trafficCommand) line(path string) string {
-	return c.schedule + " * * * /usr/bin/capybara -db '" + path + "' " + c.name +
+	guard := ""
+	// DNS 服务停用且末次汇总已归档时, shell 直接结束, 只在有数据时启动采样进程.
+	if c == dnsSampleCommand {
+		guard = "{ [ -S /var/run/capybara-dns/lookup.sock ] || [ -f /var/run/capybara-doh/health.json ] || [ -f /var/run/capybara-dns-stats/pending ]; } && "
+	}
+	return c.schedule + " * * * " + guard + "/usr/bin/capybara -db '" + path + "' " + c.name +
 		` 2>&1 | /usr/bin/logger -p user.info -t "capybara[$$]" ` + c.marker + "-v1"
 }
 
@@ -54,11 +60,11 @@ func (c trafficCommand) present(body string) bool {
 	return validTrafficPath(path) && lines[0] == c.line(path)
 }
 
-// 采样使用每小时整点. 只有受管 nlbwmon 目录额外部署每日清理.
+// WAN 每小时采样, DNS 每分钟采样. 只有受管 nlbwmon 目录额外部署每日清理.
 // 自管或已卸载时只撤销当前库的原版清理命令, 保留管理员修改.
 func (t archiveTarget) plan(body string) (string, []string, error) {
 	var current []string
-	for _, cmd := range []trafficCommand{archiveCommand, sampleCommand} {
+	for _, cmd := range []trafficCommand{archiveCommand, sampleCommand, dnsSampleCommand} {
 		if cmd == archiveCommand && t.PreserveArchive {
 			continue
 		}

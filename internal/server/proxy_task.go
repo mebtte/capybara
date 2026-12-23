@@ -92,6 +92,9 @@ func (a *api) runProxy(ctx context.Context, q proxy.Command, body io.ReadCloser,
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	t := &a.proxyTask
+	if q.Action == "uninstall" {
+		a.sampleProxyUsage(ctx)
+	}
 	err := a.proxy.Execute(ctx, q, body, func(p proxy.Progress) {
 		t.mu.Lock()
 		t.task.Progress, t.task.Downloaded = p.Message, p.Downloaded
@@ -104,6 +107,10 @@ func (a *api) runProxy(ctx context.Context, q proxy.Command, body io.ReadCloser,
 		result.Reason = proxyMessage(err)
 		diagnostics.Error(ctx, "proxy.task", "failed", diagnostics.Reason("unavailable"))
 	} else {
+		switch q.Action {
+		case "install", "upload", "start", "repair", "stop", "update", "rollback", "uninstall":
+			a.sampleProxyUsage(ctx)
+		}
 		diagnostics.Info(ctx, "proxy.task", "success")
 	}
 	t.mu.Lock()
@@ -115,6 +122,7 @@ func (a *api) runProxy(ctx context.Context, q proxy.Command, body io.ReadCloser,
 }
 
 func (a *api) proxyResult(err error) {
+	a.proxyReads.clear()
 	if a.proxy.Pending() || a.proxyBlocked.Load() {
 		if errors.Is(err, proxy.ErrConflict) {
 			a.proxyBlocked.Store(true)

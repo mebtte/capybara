@@ -67,13 +67,13 @@ func migrate(tx *sql.Tx) error {
 		return fmt.Errorf("unsupported schema version %d, expected %d or %d", version, legacySchemaVersion, schemaVersion)
 	}
 	// 新库和已有的 10/11 版库在启动事务内一并初始化连接历史, 设备别名和待恢复的清理任务.
-	if _, err := tx.Exec(deviceHistorySchema + deviceAliasSchema + deviceCleanupSchema); err != nil {
+	if _, err := tx.Exec(deviceHistorySchema + deviceAliasSchema + deviceCleanupSchema + deviceMeterSchema); err != nil {
 		return err
 	}
 	if err := migrateTrafficArchive(tx); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(wanSchema); err != nil {
+	if _, err := tx.Exec(wanSchema + wifiTrafficSchema + proxyTrafficSchema + dnsHistorySchema); err != nil {
 		return err
 	}
 	// 只在待清理任务中记录设备代理的原版本, 代理配置由独立服务持有.

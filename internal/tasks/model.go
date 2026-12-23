@@ -37,10 +37,14 @@ func InterpreterPath(key string) string {
 	return ""
 }
 
+func ValidName(name string) bool {
+	return utf8.ValidString(name) && strings.TrimSpace(name) != "" &&
+		utf8.RuneCountInString(name) <= 80 && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
 func (d Definition) Validate() error {
 	switch {
-	case !utf8.ValidString(d.Name) || strings.TrimSpace(d.Name) == "" ||
-		utf8.RuneCountInString(d.Name) > 80 || strings.IndexFunc(d.Name, unicode.IsControl) >= 0:
+	case !ValidName(d.Name):
 		return errors.New("请填写 1 到 80 个字符的任务名称")
 	case d.Action != "":
 		// 内置动作由执行器固定实现. 原脚本保持原有的序列化格式和版本.

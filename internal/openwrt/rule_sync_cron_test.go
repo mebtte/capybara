@@ -205,7 +205,7 @@ func TestRuleSyncScheduleAfterServiceRemoval(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	now := time.Date(2026, 12, 22, 23, 47, 0, 0, time.FixedZone("UTC+05:45", 345*60))
-	if got := nextRuleSync(now); got != now.Add(13*time.Minute).Unix() {
+	if got := rulesCommand.next(now); got != now.Add(13*time.Minute).Unix() {
 		t.Fatal(got)
 	}
 }

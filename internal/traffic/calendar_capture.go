@@ -112,9 +112,13 @@ func readClosingCycle(ctx context.Context, src Source, date string) (map[string]
 
 // 先按原生周期扣掉用户重置前的计数, 再统一按自然日分段. 未出现的设备占用零行.
 func closeCalendarDay(prev *store.TrafficCalendarDay, now time.Time, past, current map[string]openwrt.Traffic, resets map[string]store.TrafficReset) store.TrafficCalendarDay {
+	return calendarIncrements(prev, now, past, current, resets, midnight(now).Unix())
+}
+
+func calendarIncrements(prev *store.TrafficCalendarDay, now time.Time, past, current map[string]openwrt.Traffic, resets map[string]store.TrafficReset, end int64) store.TrafficCalendarDay {
 	closed := store.TrafficCalendarDay{Complete: true, Rows: make(map[string]store.TrafficCounts), Missing: make(map[string]bool)}
 	first, last := cycleDate(prev.At), cycleDate(now)
-	end := midnight(now).Unix()
+
 	add := func(mac string) {
 		reset := resets[mac]
 		if reset.Pending || reset.At >= end {

@@ -46,7 +46,7 @@ export function DevicesPage({ list, onChange }: { list: DeviceList; onChange: Se
   const device = selected ? list.rows?.find(row => row.mac === selected) : undefined;
   if (selected && !device) setSelected(undefined);
   const [editing, setEditing] = useState<{ device: Device; field: DeviceAction }>();
-  const rates = useDeviceRates(!!list.online?.length && !device && !editing && !list.offlineOpen && !list.blockTarget, onChange);
+  const rates = useDeviceRates(!!list.online?.length && !device && !editing && !list.offlineOpen && !list.blockTarget, onChange, list.scope);
   function backToList() {
     setEditing(undefined);
     setSelected(undefined);

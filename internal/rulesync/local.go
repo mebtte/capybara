@@ -31,6 +31,9 @@ func rulesOf(rows []item) []proxy.SyncRule {
 }
 
 func (j Job) validate(rows []item) error {
+	if j.extended() {
+		return j.validateDNS(rows)
+	}
 	if rows == nil {
 		return errFormat
 	}
@@ -57,7 +60,10 @@ func (j Job) validate(rows []item) error {
 	return nil
 }
 
-func (j Job) local(ctx context.Context) ([]item, string, error) {
+func (j Job) local(ctx context.Context, history *saved) ([]item, string, error) {
+	if j.extended() {
+		return j.localDNS(ctx, history)
+	}
 	if j.hosts {
 		raw, err := j.device.Hosts(ctx)
 		if err != nil {
@@ -91,6 +97,9 @@ func (j Job) local(ctx context.Context) ([]item, string, error) {
 var errHosts = errors.New("请检查本机域名映射及 dnsmasq 服务")
 
 func (j Job) apply(ctx context.Context, revision string, rows []item) error {
+	if j.extended() {
+		return j.applyDNS(ctx, revision, rows)
+	}
 	if !j.hosts {
 		err := j.rules.ApplyRules(ctx, revision, rulesOf(rows))
 		if errors.Is(err, proxy.ErrChanged) {

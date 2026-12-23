@@ -14,8 +14,9 @@ const names = {
   installation: "安装目录迁移",
   tasks: "定时任务",
   proxy: "代理服务",
-  "rules-sync": "WebDAV 同步",
+  "rules-sync": "WebDAV 同步与备份",
   doh: "加密 DNS",
+  "dns-rules": "域名规则",
 };
 
 function description({ id, state, reason, path }: RecoveryTask) {
@@ -29,7 +30,7 @@ function description({ id, state, reason, path }: RecoveryTask) {
   }
   if (id === "reboot" && state === "blocked") return "重启计划迁移已暂停, 请核对 cron 中的卡皮巴拉重启任务后重新检查.";
   if (id === "tasks" && state === "blocked") return "请核对任务文件和 cron 中的卡皮巴拉任务, 再重新检查.";
-  if (id === "rules-sync" && state === "blocked") return "请核对 WebDAV 配置和 cron 中的同步计划, 再重新检查.";
+  if (id === "rules-sync" && state === "blocked") return "请核对 WebDAV 配置和 cron 中的同步与备份计划, 再重新检查.";
   if (id === "device-ip" && state === "blocked") return "请核对 OpenWrt 的 DHCP 静态租约和固定 IP 恢复记录, 再重新检查.";
   if (id === "device-hostname" && state === "blocked") return "请核对 OpenWrt 中待应用的 DHCP 配置和主机名恢复记录, 再重新检查.";
   if (id === "update" && state === "blocked") return "更新文件或恢复记录已变化, 已暂停清理. 请核对数据库快照和临时文件后重新检查.";
@@ -38,9 +39,10 @@ function description({ id, state, reason, path }: RecoveryTask) {
   if (state === "running") return "正在核对并恢复配置.";
   switch (id) {
     case "wifi": return "无线网络配置尚未完成, 请查看 WiFi 日志.";
+    case "dns-rules": return "域名规则与 DNS 服务状态仍待核对.";
     case "doh": return "正在核对 DNS 上游和加密 DNS 服务配置.";
     case "proxy": return "代理配置仍待核对, 可在代理概览查看服务状态.";
-    case "rules-sync": return "WebDAV 配置和每小时的同步计划仍待恢复.";
+    case "rules-sync": return "WebDAV 配置和每小时的同步与备份计划仍待恢复.";
     case "timezone": return "时区或定时任务服务仍待恢复.";
     case "limits": return "限速规则尚未确认生效.";
     case "device-hostname": return "正在等待确认 DHCP 主机名配置和 DNS 服务状态.";

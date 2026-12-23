@@ -37,7 +37,11 @@ sha256sum /etc/init.d/capybara
 
 [设备代理](proxy.md)单独部署在 `/opt/capybara-proxy`. `/etc/init.d/capybara-proxy` 通过 procd 管理 Mihomo, 独立 DNS 转发程序 `dnsrelay-<摘要>` 和监控进程. fw4 的 `capybara_proxy` include 和接口, DHCP 热插拔脚本负责重载. `config.json` 和 `template.json` 保存设置和内核模板, `data/` 保存订阅与规则缓存. `/var/run/capybara-proxy/` 中的 `config.json` 和 `dns.json` 包含当前设备地址, 出口映射和控制口令. `/lib/upgrade/keep.d/capybara-proxy` 登记升级保留项. 这些配置和备份含有私密信息, 应限制读取权限.
 
-[WebDAV 双向同步](webdav.md)使用两份独立的整点计划, 由 cron 调用同步命令. 连接信息和同步快照随固件配置备份保留.
+[WebDAV 双向同步](webdav.md)使用独立的整点计划, 由 cron 调用同步命令. 连接信息和同步快照随固件配置备份保留.
+
+[域名规则](dns-runtime.md)在 `/opt/capybara-dns` 中保存 `config.json`, 已发布的 `rules` 和按内容摘要命名的订阅文件. 启用定时更新后, cron 每小时调用 `/usr/bin/capybara update-dns`. 跨 UCI, 服务和计划的变更先保存 `transaction.json`, 提交后清理. 重启时恢复未完成的切换, 管理员修改过的冲突现场保留供核对.
+
+[DNS 统计](dns-runtime.md#dns-统计)复用采样计划的安装和恢复流程. 检测到规则服务套接字, DoH 健康快照或待归档数据时, cron 每分钟调用 `/usr/bin/capybara -db '<数据库路径>' sample-dns`. Web 服务停止后采样仍由 crond 调用. `/opt/capybara-dns/enhanced` 保存增强统计开关和版本, 随固件配置备份保留.
 
 ## 启动检查与恢复调度
 
@@ -86,6 +90,10 @@ sha256sum /etc/init.d/capybara
 - `/opt/capybara/data/task-runs.db` 独立保存各任务最近 100 条记录, 首页汇总显示最近 30 条. 标准输出和错误输出合并保留最多 32 KiB. 路由器重启后, 下次读取时将失去执行器的记录标为 "已中断". 删除任务时清理对应的任务文件, 计划和运行历史.
 - 从系统页升级固件时, 备份包含当前任务表, 生效版本的任务文件和历史库的一致快照. 脚本和输出可能含有敏感信息, 请妥善保管备份.
 
+### WebDAV 自动备份
+
+定时任务页提供[自动备份与逐条恢复](webdav.md#定时任务备份). 本机脚本和重启预设按 ID 更新到明文文件 `tasks.json`. 自动备份开启时, 删除本机任务也会删除对应的远程副本. 重装后点击 "查看远程", 逐条核对并恢复需要的任务, 再按需开启各条计划.
+
 ### 定时重启
 
 选择 "重启路由器" 后默认提供一条已关闭的每天 04:00 计划. 按需修改时间和星期, 打开启用开关后保存. 可为同一任务添加多条计划. 点击任务的 "立即重启" 后, 确认时会再次核对任务版本. "最近运行" 中的成功表示系统已受理重启请求.
@@ -101,6 +109,8 @@ sha256sum /etc/init.d/capybara
 ## Capybara 版本切换
 
 [程序更新](../internal/update)按三段数字比较 GitHub Release 版本. 正式版支持通过 `/usr/bin/capybara` 入口更新 Linux ARM64 程序, 程序属主需与运行用户一致. 可用 `ls -lnL /usr/bin/capybara` 核对实际文件的 UID. UTM 开发版通过 `make deploy-dev` 更新.
+
+在 "设置" 的 "版本更新" 中点击 "更换出口", 可选择直连或已有的 [Mihomo 订阅或分组](proxy.md). 检查版本和下载更新包都使用保存的出口. 开发版也可预先设置出口. 正式版仅支持下载并安装更高版本, 更新流程如下.
 
 1. 按 [GitHub Release 的大小和 SHA-256 摘要](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)校验压缩包, 提取 `capybara`.
 2. 重新校验程序内容和构建版本, 等待当前请求结束, 保存 SQLite 快照, 再以原有参数启动候选版本.

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -20,8 +21,9 @@ import (
 const TestDomain = "example.com"
 const mimeDNS = "application/dns-message"
 
-// 在用户指定的引导 DNS 上解析服务主机, 并直接连接已核对的 IP. TLS 仍按原域名校验证书.
-func dialResolver(servers []string) func(context.Context, string, string) (net.Conn, error) {
+// DirectDialer 供连接测试和独立转发器使用. 仅通过指定的引导 DNS 解析服务商,
+// 连接已核对的公网 IP, TLS 仍按服务商原域名校验证书.
+func DirectDialer(servers []string) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -84,8 +86,11 @@ func probe(ctx context.Context, p Provider, domain string, client *http.Client) 
 	resp, err := client.Do(req)
 	if err != nil {
 		var verify *tls.CertificateVerificationError
+		var op *net.OpError
 		var timeout net.Error
 		switch {
+		case errors.Is(err, ErrProxy), errors.As(err, &op) && op.Op == "proxyconnect":
+			return Result{Reason: "proxy"}
 		case errors.Is(err, errBootstrap):
 			return Result{Reason: "bootstrap"}
 		case errors.As(err, &verify):
@@ -119,8 +124,42 @@ func probe(ctx context.Context, p Provider, domain string, client *http.Client) 
 	return result
 }
 
-// Test 直接向候选服务发起 RFC 8484 查询, 不触碰路由器现有的 DNS 配置.
+// 每个服务商独立建立连接. 直连使用引导 DNS, CONNECT 将原域名交给指定出口解析.
+func probeClient(p Provider, endpoint *url.URL) *http.Client {
+	tr := &http.Transport{ForceAttemptHTTP2: true, DisableCompression: true, MaxResponseHeaderBytes: 16384}
+	if p.Target == "" {
+		tr.DialContext = DirectDialer(p.Bootstrap)
+	} else {
+		// 仅接受服务端生成的本机认证入口. 出口缺失时该项立即失败.
+		if endpoint == nil || endpoint.Scheme != "http" || endpoint.Port() == "" || endpoint.User.Username() == "" {
+			return nil
+		}
+		addr, err := netip.ParseAddr(endpoint.Hostname())
+		password, _ := endpoint.User.Password()
+		if err != nil || !addr.IsLoopback() || password == "" {
+			return nil
+		}
+		tr.Proxy = http.ProxyURL(endpoint)
+		tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
+			if resp.StatusCode != http.StatusOK {
+				return ErrProxy
+			}
+			return nil
+		}
+	}
+	return &http.Client{
+		Timeout: 7 * time.Second, Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// Test 独立测试直连服务商. 需要代理的服务商报告出口不可用.
 func Test(ctx context.Context, req TestRequest) ([]Result, error) {
+	return TestWithProxies(ctx, req, nil)
+}
+
+// TestWithProxies 按订阅或分组 ID 选取本机 HTTP 代理, 每项独立报告结果.
+func TestWithProxies(ctx context.Context, req TestRequest, proxies map[string]*url.URL) ([]Result, error) {
 	if !req.Valid() {
 		return nil, ErrInvalid
 	}
@@ -131,9 +170,12 @@ func Test(ctx context.Context, req TestRequest) ([]Result, error) {
 	var group sync.WaitGroup
 	for i, p := range req.Providers {
 		group.Go(func() {
-			tr := &http.Transport{DialContext: dialResolver(p.Bootstrap), ForceAttemptHTTP2: true, DisableCompression: true, MaxResponseHeaderBytes: 16384}
-			defer tr.CloseIdleConnections()
-			client := &http.Client{Timeout: 7 * time.Second, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			client := probeClient(p, proxies[p.Target])
+			if client == nil {
+				results[i] = Result{Reason: "proxy"}
+				return
+			}
+			defer client.CloseIdleConnections()
 			results[i] = probe(ctx, p, req.Domain, client)
 		})
 	}

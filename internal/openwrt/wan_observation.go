@@ -77,15 +77,24 @@ func WANStatusObservation(at time.Time, wan Interface) (WANObservation, error) {
 	return o, nil
 }
 
-func wanIdentity(root fs.FS, at time.Time, wan Interface) (WANObservation, error) {
+func readBootID(root fs.FS) (string, error) {
 	raw, err := fs.ReadFile(root, "proc/sys/kernel/random/boot_id")
 	if err != nil {
-		return WANObservation{}, errUnavailable
+		return "", errUnavailable
 	}
-	o := WANObservation{At: at, BootID: strings.TrimSpace(string(raw)), Up: wan.Up}
-	if !bootIDPattern.MatchString(o.BootID) {
-		return WANObservation{}, errResponse
+	id := strings.TrimSpace(string(raw))
+	if !bootIDPattern.MatchString(id) {
+		return "", errResponse
 	}
+	return id, nil
+}
+
+func wanIdentity(root fs.FS, at time.Time, wan Interface) (WANObservation, error) {
+	boot, err := readBootID(root)
+	if err != nil {
+		return WANObservation{}, err
+	}
+	o := WANObservation{At: at, BootID: boot, Up: wan.Up}
 	if wan.Up {
 		o.Device = wan.Device
 		o.IfIndex, err = wanIndex(root, wan.Device)

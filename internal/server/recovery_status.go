@@ -48,6 +48,9 @@ func (a *api) recoveryStatus() recoveryReport {
 	if a.proxyBlocked.Load() && states[recoverProxy] == "" {
 		states[recoverProxy] = "blocked"
 	}
+	if a.dnsBlocked.Load() && states[recoverDNS] == "" {
+		states[recoverDNS] = "blocked"
+	}
 	if a.davBlocked.Load() && states[recoverSync] == "" {
 		states[recoverSync] = "blocked"
 	}

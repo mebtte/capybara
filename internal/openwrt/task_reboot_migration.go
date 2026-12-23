@@ -47,6 +47,6 @@ func (m *TaskManager) MigrateReboot(ctx context.Context) error {
 		body, rev := taskScript(next.Definition)
 		next.Revision = rev
 		e.ID, e.start, e.end = next.ID, section.start, section.end
-		return m.commitTask(ctx, h, old, e, next, body)
+		return m.commitTask(ctx, h, old, e, next, body, TaskChange{})
 	})
 }

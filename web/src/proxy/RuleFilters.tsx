@@ -1,7 +1,8 @@
-import { Button, Chip, InputGroup, ListBox, Select, Tabs, TextField } from "@heroui/react";
+import { Button, Chip, ListBox, Select, Tabs, TextField } from "@heroui/react";
 import { useState, type ReactNode } from "react";
 import type { ProxyRules, RuleEntry } from "../api/proxy";
 import { Icon } from "../components/Icon";
+import { SearchInput } from "../components/SearchInput";
 import { labels, modeIcons, modes, types, visibleRules, type RuleTab, type RuleType } from "./ruleRows";
 
 interface Props {
@@ -37,10 +38,7 @@ export function RuleFilters({ rules, tab, setTab, children }: Props) {
         </Tabs.ListContainer>
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_7rem] items-center gap-2">
           <TextField fullWidth aria-label="筛选规则" value={query} onChange={setQuery} className="min-w-0">
-            <InputGroup fullWidth className="min-h-10">
-              <InputGroup.Prefix className="text-muted"><Icon name="search" /></InputGroup.Prefix>
-              <InputGroup.Input type="search" placeholder="地址或备注" autoComplete="off" spellCheck={false} />
-            </InputGroup>
+            <SearchInput placeholder="地址或备注" />
           </TextField>
           <Select aria-label="规则类型" value={type} onChange={key => {
             if (typeof key === "string" && Object.hasOwn(types, key)) setType(key as RuleType);

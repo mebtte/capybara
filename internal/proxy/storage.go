@@ -27,6 +27,11 @@ var (
 	keyPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 )
 
+// ValidOutletID 校验订阅或本地分组的稳定 ID, 是否存在由管理器持锁核对.
+func ValidOutletID(id string) bool {
+	return idPattern.MatchString(id)
+}
+
 func (m *Manager) path(name string) string { return filepath.Join(m.root, name) }
 func directory(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
@@ -139,6 +144,9 @@ func loadConfig(data []byte) (Config, error) {
 	if c.Relay != "" && (c.Version == "" || !keyPattern.MatchString(c.Relay)) {
 		return c, ErrConflict
 	}
+	if c.NodeDNS != nil && (c.NodeDNS.Revision != "" || c.NodeDNS.LastResult != "" || !c.NodeDNS.Valid()) {
+		return c, ErrConflict
+	}
 	if !loadKernel(c.Version, &c.Kernel) || !loadKernel(c.Previous, &c.PreviousKernel) ||
 		c.Previous != "" && (c.Version == "" || c.Previous == c.Version) {
 		return c, ErrConflict
@@ -149,12 +157,12 @@ func loadConfig(data []byte) (Config, error) {
 		if !validUpdateHours(s.UpdateHours) || s.AutoUpdate != (s.UpdateHours > 0) {
 			return c, ErrConflict
 		}
-		if _, err := parseSubscriptionURL(s.URL); err != nil || !idPattern.MatchString(s.ID) {
+		if _, err := parseSubscriptionURL(s.URL); err != nil || !ValidOutletID(s.ID) {
 			return c, ErrConflict
 		}
 	}
 	for _, g := range c.Groups {
-		if !idPattern.MatchString(g.ID) || c.checkMembers(g.Members) != nil {
+		if !ValidOutletID(g.ID) || c.checkMembers(g.Members) != nil {
 			return c, ErrConflict
 		}
 	}
@@ -164,8 +172,10 @@ func loadConfig(data []byte) (Config, error) {
 	if c.GroupOrder != nil && orderedOutlets(c.Groups, c.GroupOrder) == nil {
 		return c, ErrConflict
 	}
-	if id := c.Rules.UpdateTarget; id != "" && !c.hasOutlet(id) {
-		return c, ErrConflict
+	for _, id := range []string{c.Rules.UpdateTarget, c.ProgramUpdateTarget} {
+		if id != "" && !c.hasOutlet(id) {
+			return c, ErrConflict
+		}
 	}
 	if len(c.RuleIDs) > 0 {
 		if len(c.RuleIDs) != len(c.Rules.Direct)+len(c.Rules.Proxy) || ValidateSyncRules(c.syncRules()) != nil {
@@ -184,7 +194,7 @@ func loadConfig(data []byte) (Config, error) {
 		}
 	}
 	for _, d := range c.Devices {
-		if !idPattern.MatchString(d.Target) {
+		if !ValidOutletID(d.Target) {
 			return c, ErrConflict
 		}
 	}

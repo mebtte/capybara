@@ -35,7 +35,7 @@ wan_route() {
 
 start_service() {
     local config=/opt/capybara-doh/config.json monitor=/opt/capybara-doh/monitor.uc
-    local ids id url bootstrap route port=19553
+    local ids id url bootstrap target route port=19553
     umask 022
     mkdir -p /var/run/capybara-doh || return 1
     if [ "$1" != network ]; then
@@ -47,6 +47,13 @@ start_service() {
     json_get_keys ids
     for id in $ids; do
         json_select "$id" || return 1
+        # 由独立的代理 DNS 转发器接管选定的行. 保留列表序号供探测与统计使用.
+        json_get_var target target ""
+        if [ -n "$target" ]; then
+            json_select ..
+            port=$((port + 1))
+            continue
+        fi
         json_get_var url url || return 1
         json_get_values bootstrap bootstrap || return 1
         # 每个实例只监听回环, 将完整 URL 作为一个参数传给 procd.

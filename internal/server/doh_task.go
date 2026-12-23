@@ -112,6 +112,8 @@ func dohFailure(err error) (reason, logReason string) {
 		return "timeout", "timeout"
 	case errors.Is(err, doh.ErrInstall):
 		return "install", "install"
+	case errors.Is(err, doh.ErrProxy):
+		return "proxy", "unavailable"
 	case errors.Is(err, doh.ErrConfig), errors.Is(err, doh.ErrInvalid):
 		return "config", "config"
 	case errors.Is(err, doh.ErrStart):

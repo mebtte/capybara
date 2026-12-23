@@ -1,116 +1,66 @@
-import { Button, Form, Input, Label, Modal, Spinner, TextField } from "@heroui/react";
-import { useState, type FormEvent } from "react";
-import { hostError, normalizeHost, type Host } from "../api/hosts";
-import { message, SessionError } from "../api/session";
+import { Input, Label, TextField } from "@heroui/react";
+import { useState } from "react";
+import { actions, matches, normalizeRule, ruleError, type DnsRule } from "../api/dnsConfig";
+import { EditDialog, type EditorActions } from "./EditDialog";
+import { Choice, Toggle } from "./RuleControls";
 
-export type Edit = { kind: "add" } | { kind: "edit" | "delete"; original: Host };
-
-interface Props {
-  edit: Edit;
-  hosts: Host[];
-  onClose: () => void;
-  onReload: () => Promise<void>;
-  onSave: (hosts: Host[]) => Promise<void>;
+export interface RuleEdit { original?: DnsRule; deleting?: boolean }
+interface Props extends EditorActions, RuleEdit {
+  rules: DnsRule[];
+  onSave: (rules: DnsRule[]) => Promise<void>;
 }
 
-export function HostEditor({ edit, hosts, onClose, onReload, onSave }: Props) {
-  // 重新加载后行号可能变化. 只有原域名和地址都匹配时才能继续编辑或删除.
-  const original = edit.kind === "add" ? undefined : edit.original;
-  const index = original ? hosts.findIndex(h => h.name === original.name && h.ip === original.ip) : hosts.length;
-  const missing = index < 0;
-  const deleting = edit.kind === "delete";
-  const [draft, setDraft] = useState<Host>(original ?? { name: "", ip: "" });
-  const [busy, setBusy] = useState(false);
-  const [stale, setStale] = useState(false);
-  const [error, setError] = useState("");
-  const host = normalizeHost(draft);
-  const invalid = hostError(draft, hosts.filter((_, i) => i !== index));
-  const unchanged = host.name === original?.name && host.ip === original?.ip;
-  const disabled = missing || (!deleting && (!!invalid || unchanged));
-  const showInvalid = !!draft.name && (!host.name || !!draft.ip);
-  const title = deleting ? "删除 host" : original ? "编辑 host" : "添加 host";
+const empty: DnsRule = { name: "", match: "exact", action: "map", ipv4: "", ipv6: "", remark: "", enabled: true };
+const inputProps = { autoComplete: "off", autoCapitalize: "none", spellCheck: false };
 
-  function change(patch: Partial<Host>) {
-    setDraft({ ...draft, ...patch });
-    setError("");
-  }
+function equal(a: DnsRule, b: DnsRule) {
+  return Object.keys(empty).every(key => a[key as keyof DnsRule] === b[key as keyof DnsRule]);
+}
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || stale || disabled) return;
-    setBusy(true);
-    setError("");
-    try {
-      // 保存成功后再替换页面记录, 失败时保留输入供修正.
-      const next = hosts.slice();
-      if (deleting) next.splice(index, 1);
-      else next[index] = host;
-      await onSave(next);
-      onClose();
-    } catch (cause) {
-      setStale(cause instanceof SessionError && cause.status === 412);
-      setError(message(cause));
-      setBusy(false);
-    }
-  }
-
-  async function reload() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      // 只更新列表和版本. 保留弹窗草稿, 由用户再次确认提交.
-      await onReload();
-      setStale(false);
-      setError("");
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
-
+export function HostEditor({ rules, original, deleting = false, onSave, ...props }: Props) {
+  const [draft, setDraft] = useState(original ?? empty);
+  const change = (patch: Partial<DnsRule>) => setDraft({ ...draft, ...patch });
+  // 重新加载可能改变列表顺序. 按打开时的完整原值定位, 保护其它客户端对同名规则的修改.
+  const index = original ? rules.findIndex(r => equal(r, original)) : rules.length;
+  const rule = normalizeRule(draft);
+  const invalid = ruleError(draft, rules.filter((_, i) => i !== index));
+  const showError = draft.name && (draft.action !== "map" || draft.ipv4 || draft.ipv6 || !rule.name || !!draft.remark);
+  const title = deleting ? "删除规则" : original ? "编辑规则" : "添加规则";
+  const save = () => {
+    const next = rules.slice();
+    if (deleting) next.splice(index, 1);
+    else next[index] = rule;
+    return onSave(next);
+  };
   return (
-    <Modal.Backdrop isOpen isDismissable={!busy} isKeyboardDismissDisabled={busy}
-      onOpenChange={open => { if (!open && !busy) onClose(); }}>
-      <Modal.Container placement="center" size="md">
-        <Modal.Dialog>
-          <Form onSubmit={submit}>
-            <Modal.Header><Modal.Heading>{title}</Modal.Heading></Modal.Header>
-            <Modal.Body className="flex flex-col gap-4">
-              {deleting ? !missing && (
-                <p className="wrap-anywhere">确认删除 {draft.name} 到 {draft.ip} 的映射?</p>
-              ) : (
-                <>
-                  <TextField fullWidth autoFocus value={draft.name} isReadOnly={busy || stale || missing}
-                    onChange={name => change({ name })}>
-                    <Label>域名</Label>
-                    <Input autoCapitalize="none" autoComplete="off" spellCheck="false" placeholder="nas.lan" />
-                  </TextField>
-                  <TextField fullWidth value={draft.ip} isReadOnly={busy || stale || missing} onChange={ip => change({ ip })}>
-                    <Label>IP 地址</Label>
-                    <Input autoCapitalize="none" autoComplete="off" spellCheck="false" placeholder="IPv4 或 IPv6" />
-                  </TextField>
-                  {!missing && showInvalid && invalid && <p className="text-sm text-danger">{invalid}</p>}
-                </>
-              )}
-              {missing && <p className="text-sm text-danger">原记录已被修改或删除, 请关闭弹窗后核对最新列表.</p>}
-              {error && <p className="text-sm text-danger">{error}</p>}
-            </Modal.Body>
-            <Modal.Footer>
-              <Button type="button" variant="secondary" isDisabled={busy} onPress={onClose}>{missing ? "关闭" : "取消"}</Button>
-              {stale ? (
-                <Button type="button" onPress={reload} isPending={busy}>
-                  {busy && <Spinner size="sm" color="current" />}重新加载
-                </Button>
-              ) : !missing && (
-                <Button type="submit" variant={deleting ? "danger" : "primary"} isDisabled={disabled} isPending={busy}>
-                  {busy && <Spinner size="sm" color="current" />}{deleting ? "确认删除" : "保存并应用"}
-                </Button>
-              )}
-            </Modal.Footer>
-          </Form>
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
+    <EditDialog {...props} title={title} deleting={deleting} onSave={save} changed={index < 0}
+      disabled={!deleting && (!!invalid || (!!original && equal(rule, original)))}>
+      {locked => deleting ? (
+        <p>确认删除 <bdi className="font-semibold">{draft.name}</bdi> 的{actions[draft.action]}规则 ({matches[draft.match]})?</p>
+      ) : <>
+        <TextField fullWidth autoFocus value={draft.name} isReadOnly={locked} onChange={name => change({ name })}>
+          <Label>域名</Label>
+          <Input {...inputProps} placeholder="nas.lan" />
+        </TextField>
+        <Choice label="匹配方式" options={matches} value={draft.match} disabled={locked} onChange={match => change({ match })} />
+        <Choice label="处理方式" options={actions} value={draft.action} disabled={locked} onChange={action => change({ action })} />
+        {draft.action === "map" ? <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField fullWidth value={draft.ipv4} isReadOnly={locked} onChange={ipv4 => change({ ipv4 })}>
+              <Label>IPv4 地址</Label><Input {...inputProps} placeholder="192.168.1.10" />
+            </TextField>
+            <TextField fullWidth value={draft.ipv6} isReadOnly={locked} onChange={ipv6 => change({ ipv6 })}>
+              <Label>IPv6 地址</Label><Input {...inputProps} placeholder="fd00::10" />
+            </TextField>
+          </div>
+          <p className="text-muted">至少填写一个 IP 地址.</p>
+        </> : <p className="text-muted">{draft.action === "block" ? "匹配时返回域名不存在 (NXDOMAIN)." : "匹配时使用正常的 DNS 解析路径."}</p>}
+        <TextField fullWidth value={draft.remark} isReadOnly={locked} onChange={remark => change({ remark })}>
+          <Label>备注</Label><Input autoComplete="off" placeholder="选填, 最多 128 个字符" />
+        </TextField>
+        <Toggle enabled={draft.enabled} disabled={locked} onChange={enabled => change({ enabled })} />
+        {showError && invalid && <p role="alert" className="text-danger">{invalid}</p>}
+      </>}
+    </EditDialog>
   );
 }

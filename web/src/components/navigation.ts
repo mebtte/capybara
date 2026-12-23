@@ -28,9 +28,11 @@ export const pages = {
 export type Page = keyof typeof pages;
 const narrowScreen = window.matchMedia("(max-width: 980px)");
 const oldPlanHash = "#reboot-plan";
+const oldTraffic = /^#proxy-traffic(?:\?|$)/;
 
 function currentPage(): Page {
   if (location.hash === oldPlanHash) return "tasks";
+  if (location.hash.startsWith("#proxy?") || oldTraffic.test(location.hash)) return "proxy";
   const name = location.hash.slice(1);
   return Object.hasOwn(pages, name) ? name as Page : "status";
 }
@@ -51,11 +53,16 @@ export function useNavigation() {
       const next = currentPage();
       // 旧书签和站内跳转共用新入口, 替换当前位置以保留返回路径.
       if (location.hash === oldPlanHash) history.replaceState(history.state, "", "#" + next);
+      if (oldTraffic.test(location.hash)) {
+        const query = location.hash.split("?")[1] || "days=7";
+        history.replaceState(history.state, "", "#proxy?" + query);
+      }
       setPage(next);
       setDrawer(false);
-      window.scrollTo({ top: 0 });
+      // 带筛选的代理概览由流量卡片在数据载入后定位.
+      if (!location.hash.startsWith("#proxy?")) window.scrollTo({ top: 0 });
     }
-    if (location.hash === oldPlanHash) navigate();
+    if (location.hash === oldPlanHash || oldTraffic.test(location.hash)) navigate();
     narrowScreen.addEventListener("change", resize);
     window.addEventListener("hashchange", navigate);
     return () => {
@@ -66,7 +73,7 @@ export function useNavigation() {
 
   function select(next: Page) {
     setDrawer(false);
-    if (next === page) window.scrollTo({ top: 0 });
+    if (next === page && !location.hash.startsWith("#proxy?")) window.scrollTo({ top: 0 });
     else location.hash = next;
   }
 

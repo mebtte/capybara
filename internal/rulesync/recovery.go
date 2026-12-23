@@ -23,13 +23,13 @@ func (j Job) recoverLocal(ctx context.Context, s *saved) error {
 	if p == nil {
 		return nil
 	}
-	current, rev, err := j.local(ctx)
+	current, rev, err := j.local(ctx, s)
 	if err != nil {
 		return err
 	}
-	if equalRules(current, p.Target) {
+	if j.equalRules(current, p.Target) {
 		// UCI 原子提交后可能还没重载 dnsmasq, 原有 SetHosts 重试会补做此步.
-		if j.hosts {
+		if j.hosts && !j.extended() {
 			if err := j.apply(ctx, p.Before, p.Target); err != nil {
 				return err
 			}
@@ -55,8 +55,16 @@ func (j Job) recoverPending(ctx context.Context, c settings, s *saved) error {
 	return j.save(*s)
 }
 
-// 停用计划后仍可重试上次写入的清理, 两个资源分别获取进程锁.
-func (m *Manager) Recover(ctx context.Context) error {
+// 面板启动时先恢复本地配置. 任务备份的网络重试留给后台调度器.
+func (m *Manager) RecoverOnStart(ctx context.Context) error { return m.recover(ctx, true) }
+func (m *Manager) Recover(ctx context.Context) error        { return m.recover(ctx, false) }
+
+func (j Job) pendingBackup(s saved) bool {
+	// 本地事务可能刚提交删除, 还没来得及启动异步上传.
+	return j.backup && (s.TaskRetry || s.Error == "" && j.tasks.PendingTaskDeletions() && j.Enabled())
+}
+
+func (m *Manager) recover(ctx context.Context, startup bool) error {
 	if err := m.device.RecoverRuleSyncSchedule(ctx); err != nil {
 		return err
 	}
@@ -65,11 +73,14 @@ func (m *Manager) Recover(ctx context.Context) error {
 		return err
 	}
 	var result error
-	for _, hosts := range []bool{false, true} {
-		j := m.For(hosts)
+	for _, j := range m.jobs() {
 		if s, err := j.state(c); err != nil {
 			result = errors.Join(result, err)
-		} else if s.Pending != nil || s.Owner != "" {
+		} else if s.Pending != nil || s.Owner != "" || j.pendingBackup(s) {
+			if j.backup && startup {
+				result = errors.Join(result, ErrBusy)
+				continue
+			}
 			result = errors.Join(result, j.recover(ctx))
 		}
 	}
@@ -93,6 +104,20 @@ func (j Job) recoverLocked(ctx context.Context) error {
 	s, err := j.state(c)
 	if err != nil {
 		return err
+	}
+	if j.pendingBackup(s) {
+		on, err := j.enabled()
+		if err != nil {
+			return err
+		}
+		if on {
+			// 和 cron 及手动重试共用进程锁与单向合并, 总是读取最新任务和待删除记录.
+			return j.run(ctx, Command{})
+		}
+		s.TaskRetry = false
+		if err := j.save(s); err != nil {
+			return err
+		}
 	}
 	return j.recoverPending(ctx, c, &s)
 }

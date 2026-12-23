@@ -12,6 +12,7 @@ const reasons = {
   space: "存储空间不足, 请清理后重新检查更新",
   storage: "无法保存更新文件, 请检查剩余空间和目录权限",
   network: "连接 GitHub 失败, 请检查路由器网络后重试",
+  proxy: "更新出口不可用, 请检查 Mihomo 服务与节点或更换出口后重试",
   restart: "服务重启失败, 请检查系统日志后重试",
   timeout: "更新超时, 请检查路由器网络后重试",
   rollback: "更新中断, 已自动恢复原版本",
@@ -25,7 +26,8 @@ interface UpdateSpace {
   availableBytes: number;
 }
 
-export type UpdateCommand = { action: "check" } | { action: "download" | "restart"; version: string };
+export type UpdateCommand = { action: "check"; target?: string } | { action: "download"; version: string; target?: string }
+  | { action: "restart"; version: string };
 export interface UpdateStatus {
   current: string;
   supported: boolean;
@@ -69,13 +71,20 @@ function validStatus(data: UpdateStatus) {
     && data.downloaded >= 0 && data.size !== undefined && data.downloaded <= data.size);
 }
 
-// 仅提交操作和用户确认的版本号. 发布源和下载地址由路由器确定.
+// 检查和下载绑定用户看到的出口 ID. 重启只确认已校验的本地版本.
 export async function updateStatus(command?: UpdateCommand, signal?: AbortSignal): Promise<UpdateStatus | null> {
   let body: UpdateCommand | undefined;
-  if (command?.action === "check") body = { action: "check" };
-  else if (command) {
-    if (!["download", "restart"].includes(command.action) || !version(command.version)) throw new SessionError(400, "update");
-    body = { action: command.action, version: command.version };
+  if (command) {
+    const { action } = command;
+    if (action !== "check" && (!["download", "restart"].includes(action) || !version(command.version))) {
+      throw new SessionError(400, "update");
+    }
+    if (action === "restart") body = { action, version: command.version };
+    else {
+      const target = command.target || undefined;
+      if (command.target !== undefined && typeof command.target !== "string") throw new SessionError(400, "update");
+      body = action === "check" ? { action, target } : { action, version: command.version, target };
+    }
   }
   const response = await request(endpoint, body ? "POST" : "GET", body, signal);
   if (response.status === 401) return null;

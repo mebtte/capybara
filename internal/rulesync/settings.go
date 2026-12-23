@@ -3,7 +3,9 @@ package rulesync
 import (
 	"context"
 	"errors"
+	"sync"
 
+	"capybara/internal/dnsconfig"
 	"capybara/internal/openwrt"
 	"capybara/internal/proxy"
 	"capybara/internal/webdav"
@@ -31,18 +33,24 @@ type Manager struct {
 	root   string
 	device Device
 	rules  Rules
+	dns    *dnsconfig.Manager
+	tasks  TaskStore
+	// 仅串行化任务备份设置的本地提交和删除确认. 上传期间仍可编辑或删除任务.
+	taskSettings sync.Mutex
 }
 
 func New(root string, device Device, rules Rules) *Manager {
-	return &Manager{root, device, rules}
+	return &Manager{root: root, device: device, rules: rules}
 }
 
 type Job struct {
 	*Manager
-	hosts bool
+	hosts  bool
+	feeds  bool
+	backup bool
 }
 
-func (m *Manager) For(hosts bool) Job { return Job{m, hosts} }
+func (m *Manager) For(hosts bool) Job { return Job{Manager: m, hosts: hosts} }
 
 type Settings struct {
 	Revision    string `json:"revision"`
@@ -61,8 +69,8 @@ func (m *Manager) Settings() (Settings, error) {
 }
 
 func (m *Manager) Configure(ctx context.Context, action, revision string, cfg webdav.Config) (Settings, error) {
-	for _, hosts := range []bool{false, true} {
-		release, err := m.For(hosts).lock()
+	for _, j := range m.jobs() {
+		release, err := j.lock()
 		if err != nil {
 			return Settings{}, err
 		}
@@ -99,20 +107,29 @@ func (m *Manager) Configure(ctx context.Context, action, revision string, cfg we
 		return s.settings(), nil
 	}
 	if cfg.Address != s.Config.Address || cfg.Username != s.Config.Username {
+		// 任务备份含明文脚本. 变更目标时由用户在新目录明确开启.
+		if m.tasks != nil {
+			on, err := m.Job(webdav.Tasks).enabled()
+			if err != nil {
+				return Settings{}, err
+			}
+			if on {
+				return Settings{}, errors.New("请先关闭定时任务的 WebDAV 自动备份, 再更换目录或账号")
+			}
+		}
 		if action == "clear" {
-			for _, hosts := range []bool{false, true} {
-				enabled, err := m.device.RuleSyncEnabled(hosts)
+			for _, j := range m.jobs() {
+				enabled, err := j.enabled()
 				if err != nil {
 					return Settings{}, err
 				}
 				if enabled {
-					return Settings{}, errors.New("请先关闭分流规则和域名映射的 WebDAV 同步")
+					return Settings{}, errors.New("请先关闭分流规则, 域名规则和订阅的 WebDAV 同步")
 				}
 			}
 		}
 		// 更换目录或账号前清理旧目录的锁. 仅更新密码时保留端点, 可用新凭据重试清理.
-		for _, hosts := range []bool{false, true} {
-			j := m.For(hosts)
+		for _, j := range m.jobs() {
 			prev, err := j.state(s)
 			if err != nil {
 				return Settings{}, err
@@ -124,5 +141,7 @@ func (m *Manager) Configure(ctx context.Context, action, revision string, cfg we
 		s.Endpoint = newRevision()
 	}
 	s.Revision, s.Config = newRevision(), cfg
+	m.taskSettings.Lock()
+	defer m.taskSettings.Unlock()
 	return s.settings(), m.write(filename, s)
 }

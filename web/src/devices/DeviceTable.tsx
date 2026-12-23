@@ -5,6 +5,7 @@ import type { Bytes } from "../api/traffic";
 import { Icon } from "../components/Icon";
 import { DeviceFilters, TrafficSort } from "./DeviceFilters";
 import { DeviceRow } from "./DeviceRow";
+import { DeviceTrafficFilter } from "./DeviceTrafficFilter";
 import { allDevices, filterDevices } from "./filters";
 import type { DeviceList } from "./useDeviceList";
 
@@ -18,7 +19,7 @@ interface Props {
 
 export function DeviceTable({ list, rows, offline, rates, onOpen }: Props) {
   const [filters, setFilters] = useState(allDevices);
-  const result = rows && filterDevices(rows, filters);
+  const result = rows && filterDevices(rows, filters, list.scope);
   if (result && result.connection !== filters.connection) {
     setFilters({ ...filters, connection: result.connection });
   }
@@ -27,6 +28,7 @@ export function DeviceTable({ list, rows, offline, rates, onOpen }: Props) {
       {!rows && !list.error && <Spinner className="mx-auto my-10" />}
       {list.error && <p className="text-danger">{list.error}</p>}
       {result && <DeviceFilters value={filters} result={result} onChange={setFilters} />}
+      {result && !!rows?.length && <DeviceTrafficFilter scope={list.scope} setScope={list.setScope} />}
       {result && (result.visible.length ? (
         <div className={offline ? "device-rows" : "device-rows online-rows"}>
           <div className="device-columns device-line">

@@ -32,18 +32,19 @@ type settings struct {
 }
 
 type saved struct {
-	Endpoint string      `json:"endpoint"`
-	Verified string      `json:"verified"`
-	UseMove  bool        `json:"useMove,omitempty"`
-	Owner    string      `json:"owner,omitempty"`
-	Base     []item      `json:"base"`
-	LastAt   int64       `json:"lastAt"`
-	Error    string      `json:"error,omitempty"`
-	Missing  string      `json:"missing,omitempty"`
-	Conflict *comparison `json:"conflict,omitempty"`
-	Review   bool        `json:"review,omitempty"`
-	Upload   []item      `json:"upload"`
-	Pending  *pending    `json:"pending,omitempty"`
+	TaskRetry bool        `json:"taskRetry,omitempty"`
+	Endpoint  string      `json:"endpoint"`
+	Verified  string      `json:"verified"`
+	UseMove   bool        `json:"useMove,omitempty"`
+	Owner     string      `json:"owner,omitempty"`
+	Base      []item      `json:"base"`
+	LastAt    int64       `json:"lastAt"`
+	Error     string      `json:"error,omitempty"`
+	Missing   string      `json:"missing,omitempty"`
+	Conflict  *comparison `json:"conflict,omitempty"`
+	Review    bool        `json:"review,omitempty"`
+	Upload    []item      `json:"upload"`
+	Pending   *pending    `json:"pending,omitempty"`
 }
 
 type comparison struct {
@@ -96,6 +97,12 @@ func (j Job) running() bool {
 }
 
 func (j Job) file() string {
+	if j.backup {
+		return "webdav-tasks.json"
+	}
+	if j.feeds {
+		return "webdav-dns-subscriptions.json"
+	}
 	if j.hosts {
 		return "webdav-hosts.json"
 	}
@@ -125,6 +132,21 @@ func (j Job) state(c settings) (saved, error) {
 	}
 	if s.Owner != "" && (!s.UseMove || !openwrt.ValidRevision(s.Owner)) {
 		return saved{}, ErrStorage
+	}
+	// 单向备份只持久化写锁和状态. 双向同步的本地应用日志仅供规则资源使用.
+	if j.backup {
+		if s.Pending != nil || s.Base != nil || s.Upload != nil || s.Conflict != nil || s.Missing != "" || s.Review {
+			return saved{}, ErrStorage
+		}
+		return s, nil
+	}
+	if j.hosts && j.extended() {
+		s.Base = upgradeHosts(s.Base)
+		s.Upload = upgradeHosts(s.Upload)
+		if s.Pending != nil {
+			s.Pending.Target = upgradeHosts(s.Pending.Target)
+			s.Pending.Remote = upgradeHosts(s.Pending.Remote)
+		}
 	}
 	if (s.Base != nil && j.validate(s.Base) != nil) || (s.Upload != nil && j.validate(s.Upload) != nil) || (s.Pending != nil && !j.validPending(s.Pending)) {
 		return saved{}, ErrStorage

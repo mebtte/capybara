@@ -16,7 +16,7 @@ func TestTrafficCronUpgrade(t *testing.T) {
 	target := archiveTarget{Path: store.DefaultPath, Dir: testDirectory}
 	const other = "1 2 * * * /usr/bin/other\n"
 	archive := archiveCommand.line(target.Path)
-	sample := sampleCommand.line(target.Path)
+	sample := sampleCommand.line(target.Path) + "\n" + dnsSampleCommand.line(target.Path)
 	if err := os.WriteFile(s.path, []byte(other+archive), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestTrafficCronUpgrade(t *testing.T) {
 			t.Fatal(file, err, s.changes)
 		}
 	}
-	// 旧版任务表只追加整点采样. 配置暂时不可读时保留原任务, 恢复后再决定清理.
+	// 旧版任务表追加 WAN 和 DNS 采样. 配置暂时不可读时保留原任务, 恢复后再决定清理.
 	check(other+archive+"\n"+sample+"\n", 1)
 	target.Dir, target.PreserveArchive = "", true
 	check(other+archive+"\n"+sample+"\n", 1)
@@ -55,7 +55,7 @@ func TestTrafficCronInterruptedReload(t *testing.T) {
 	s.running, s.enabled = true, true
 	target := archiveTarget{Path: store.DefaultPath}
 	// 对应已原子替换, 尚未完成重载的现场. 管理员又追加了其它命令.
-	body := sampleCommand.line(target.Path) + "\n0 1 * * * /usr/bin/other\n"
+	body := sampleCommand.line(target.Path) + "\n" + dnsSampleCommand.line(target.Path) + "\n0 1 * * * /usr/bin/other\n"
 	if err := os.WriteFile(s.path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}

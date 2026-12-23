@@ -1,4 +1,5 @@
 import { validMAC } from "./devices.ts";
+import { validDohConfig, type DohConfig } from "./doh.ts";
 import { isRevision } from "./revision.ts";
 import { logRequestId, readJSON, request, responseError, SessionError, withRequestId } from "./session.ts";
 
@@ -55,6 +56,15 @@ export interface ProxyRules {
   updatedAt?: number;
   error?: string;
 }
+
+export interface NodeDNS extends DohConfig {
+  revision: string;
+}
+
+export interface NodeDNSState extends NodeDNS {
+  lastResult?: "doh" | "wan" | "failed";
+}
+
 export interface ProxyState {
   service: ProxyService;
   task: {
@@ -70,12 +80,16 @@ export interface ProxyState {
   groupOrderRevision: string;
   devices: DeviceProxy[];
   rules: ProxyRules;
+  nodeDNS?: NodeDNSState;
+  programUpdateTarget?: string;
+  programUpdateRevision?: string;
 }
 
 export type ServiceAction = "install" | "check-update" | "update" | "start" | "stop" | "repair" | "rollback" | "uninstall";
 export type OrderAction = "subscription-order" | "group-order";
 export type ProxyCommand = { revision: string } & (
   | { action: ServiceAction | "refresh-rules" }
+  | ({ action: "node-dns" } & NodeDNS)
   | { action: "subscription"; id?: string; name: string; updateHours: UpdateHours; url?: string }
   | { action: "group"; id?: string; name: string; strategy: Group["strategy"]; members: Member[] }
   | { action: OrderAction; ids: string[] }
@@ -83,7 +97,7 @@ export type ProxyCommand = { revision: string } & (
   | { action: "device"; mac: string; mode: DeviceProxy["mode"] | "direct"; target: string }
   | ({ action: "rule"; original?: RuleEntry } & RuleEntry)
   | { action: "delete-rule"; original: RuleEntry }
-  | { action: "rule-update-target"; target: string }
+  | { action: "rule-update-target" | "program-update-target"; target: string }
 );
 export type ProxyChange = ProxyCommand | { action: "upload"; revision: string; file: File };
 
@@ -118,11 +132,19 @@ function validRemarks({ direct, proxy, remarks }: ProxyRules) {
     && text(note) && !!note && note.trim() === note && validRuleRemark(note));
 }
 
+// 节点和订阅的域名需要在代理建立前完成解析, 这组服务商始终使用直连.
+function validNodeDNS(dns: NodeDNS) {
+  return isRevision(dns?.revision) && validDohConfig(dns) && dns.providers.every(p => p.target === undefined);
+}
+
 // Go 的空切片可能编码为 null. 校验写入时要引用的 ID 和版本, 以及主动打开的下载地址.
 function valid(data: ProxyState) {
   const { service, rules, task } = data ?? {};
   if (!service || !rules || !task || !isRevision(service.revision) || !isRevision(rules.revision)
     || !isRevision(rules.updateRevision) || !isRevision(data.subscriptionOrderRevision) || !isRevision(data.groupOrderRevision)
+    || ((data.programUpdateRevision !== undefined || data.programUpdateTarget) && !isRevision(data.programUpdateRevision))
+    || (data.nodeDNS !== undefined && (!validNodeDNS(data.nodeDNS) || (data.nodeDNS.lastResult !== undefined
+      && !["doh", "wan", "failed"].includes(data.nodeDNS.lastResult))))
     || (service.packageRevision !== undefined && !isRevision(service.packageRevision))
     || !["idle", "running", "failed", "success"].includes(task.state)
     || (task.downloaded !== undefined && (!Number.isSafeInteger(task.downloaded)
@@ -155,8 +177,8 @@ function valid(data: ProxyState) {
       if (sub.nodes === null) sub.nodes = [];
       return Array.isArray(sub.nodes) && sub.nodes.every(n => text(n?.name) && typeof n.alive === "boolean" && count(n.delay));
     })
-    && (rules.updateTarget === undefined || rules.updateTarget === ""
-      || data.groups.some(g => g.id === rules.updateTarget) || data.subscriptions.some(s => s.id === rules.updateTarget));
+    && [rules.updateTarget, data.programUpdateTarget].every(target => target === undefined || target === ""
+      || data.groups.some(g => g.id === target) || data.subscriptions.some(s => s.id === target));
 }
 
 async function read(response: Response): Promise<ProxyState | null> {
@@ -179,6 +201,7 @@ export async function loadProxy(signal?: AbortSignal) {
 }
 
 export async function changeProxy(command: ProxyChange) {
+  if (command.action === "node-dns" && !validNodeDNS(command)) throw new SessionError(400, "proxy");
   if (command.action !== "upload") {
     return read(await request(endpoint, "POST", command, AbortSignal.timeout(60_000)));
   }

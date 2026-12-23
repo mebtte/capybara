@@ -151,3 +151,39 @@ func TestPlatformBaseFirmware(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 模拟 procd 并行启动. 用临时内核记录首次运行时转发器的状态,
+// 在发布 ready 前验证订阅下载进程还在等待.
+func TestNodeDNSStartup(t *testing.T) {
+	dir := t.TempDir()
+	asset := strings.NewReplacer(runDir, "./run", "/usr/bin/ucode", "true", Root, "./proxy").Replace(script("service"))
+	cmd := exec.CommandContext(t.Context(), "/bin/sh")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader("set -eu\n" + asset + `
+mkdir -p run proxy
+echo 1 >run/relay
+echo '{}' >run/node-dns.json
+cat >proxy/mihomo <<'CORE'
+#!/bin/sh
+test -s run/dns.ready && test "$1" = -d && test "$4" = ./run/config.json
+CORE
+chmod 700 proxy/mihomo
+procd_open_instance() { name="$1"; }
+procd_close_instance() { :; }
+procd_set_param() {
+    if [ "$name" = core ] && [ "$1" = command ]; then
+        shift
+        "$@" &
+        pid=$!
+    fi
+}
+start_service
+sleep 0.1
+kill -0 "$pid"
+echo 1 >run/dns.ready
+wait "$pid"
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("转发器启动顺序异常: %v %s", err, out)
+	}
+}

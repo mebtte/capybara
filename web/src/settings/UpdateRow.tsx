@@ -2,6 +2,8 @@ import { Button, Card, Modal, Spinner } from "@heroui/react";
 import { useState } from "react";
 import { updateError, type UpdateStatus } from "../api/update";
 import { Icon } from "../components/Icon";
+import { UpdateOutlet } from "../proxy/UpdateOutlet";
+import { useProxy } from "../proxy/useProxy";
 import { useUpdate } from "./useUpdate";
 
 function Progress({ status }: { status: UpdateStatus }) {
@@ -20,7 +22,7 @@ function Progress({ status }: { status: UpdateStatus }) {
   return <>
     {state === "ready" ? "已下载并校验" : "可更新至"} {latest}
     {size && ` · ${(size / 1024 / 1024).toFixed(1)} MiB`} · {" "}
-    <a className="text-accent underline" href={`https://github.com/mebtte/capybara/releases/tag/${latest}`}
+    <a className="whitespace-nowrap text-accent underline" href={`https://github.com/mebtte/capybara/releases/tag/${latest}`}
       target="_blank" rel="noreferrer">发布说明</a>
     {!supported && <><br />在线更新需要安装在 /usr/bin/capybara 的 Linux ARM64 程序.</>}
   </>;
@@ -47,7 +49,7 @@ function Restart({ version, onConfirm }: { version: string; onConfirm: () => voi
   );
 }
 
-function Action({ status, busy, error, run }: ReturnType<typeof useUpdate>) {
+function Action({ status, busy, error, run, target }: ReturnType<typeof useUpdate> & { target?: string }) {
   if (error) return <Button variant="secondary" size="sm" onPress={() => run()}>重新加载</Button>;
   if (!status || busy) return <Spinner size="sm" aria-label="正在获取更新状态" className="justify-self-end" />;
   const version = status.latest;
@@ -55,39 +57,52 @@ function Action({ status, busy, error, run }: ReturnType<typeof useUpdate>) {
     const ready = status.state === "ready";
     return (
       <div className="update-actions">
-        <Button size="sm" variant="secondary" onPress={() => run({ action: "check" })}>
+        <Button size="sm" variant="secondary" onPress={() => run({ action: "check", target })}>
           {ready ? "清除并重新检查" : "重新检查"}
         </Button>
         {ready ? <Restart version={version} onConfirm={() => run({ action: "restart", version })} /> : (
-          <Button size="sm" onPress={() => run({ action: "download", version })}><Icon name="download" />下载更新</Button>
+          <Button size="sm" onPress={() => run({ action: "download", version, target })}><Icon name="download" />下载更新</Button>
         )}
       </div>
     );
   }
   return (
-    <Button size="sm" variant="secondary" onPress={() => run({ action: "check" })}>
+    <Button size="sm" variant="secondary" onPress={() => run({ action: "check", target })}>
       <Icon name="refresh" />{status.state === "failed" ? "重新检查" : "检查更新"}
     </Button>
   );
 }
 
 export function UpdateRow({ onChange }: { onChange: (session: null) => void }) {
-  const update = useUpdate(onChange);
-  const { status, error } = update;
+  const { panel, error: outletError, reset } = useProxy(onChange, 0);
+  const update = useUpdate(onChange, reset);
+  const { status, error, notice } = update;
   // 以路由器实际运行的版本为准, 兼容旧服务返回的已下载状态.
   const development = status?.current === "";
-  const failure = error || (status && updateError(status));
+  const failure = error || notice || (status && updateError(status));
   return (
     <div className="system-row">
       <Card.Title><Icon name="refresh" />版本更新</Card.Title>
       <p role="status" className="flex flex-col gap-1">
         {status && (status.current || "开发版")}
         {development && <span className="text-muted">在线更新仅适用于正式版</span>}
-        {failure ? <span className="text-danger">{failure}</span> : status && !development && status.state !== "idle" && (
+        {!error && status && !development && status.state !== "idle" && status.state !== "failed" && (
           <span className="text-muted"><Progress status={status} /></span>
         )}
+        {failure && <span role="alert" className="text-danger">{failure}</span>}
       </p>
-      {!development && <Action {...update} />}
+      {!development && <Action {...update} busy={update.busy || (!panel && !outletError)} target={panel?.state.programUpdateTarget} />}
+      {(panel?.state.programUpdateRevision || outletError) && (
+        <div className="program-outlet">
+          {panel && <UpdateOutlet panel={panel} purpose="program" disabled={update.busy} />}
+          {outletError && (
+            <div className="proxy-line justify-between">
+              <span className="flex-1 text-danger" role="alert">{!panel && "读取更新出口失败. "}{outletError}</span>
+              <Button size="sm" variant="secondary" onPress={reset}>重新加载出口</Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

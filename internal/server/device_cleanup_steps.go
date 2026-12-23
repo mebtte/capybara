@@ -36,6 +36,10 @@ func (a *api) runDeviceCleanup(ctx context.Context, job store.DeviceCleanup) err
 		if err := a.clearDeviceField(ctx, job, committed); err != nil {
 			return err
 		}
+		if job.ProxyRevision != "" {
+			// 先结算本小时的代理用量, 让最终删除事务能为首日使用的设备保留显示名.
+			a.sampleProxyUsage(ctx)
+		}
 		if err := cleanupResult(a.db.AdvanceDeviceCleanup(ctx, job, next)); err != nil {
 			return err
 		}

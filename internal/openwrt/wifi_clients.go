@@ -55,18 +55,19 @@ function sampleBand(bus, status, section, report, seen) {
     let iface = apInterface(status, section);
     if (!iface) { report.mismatch = true; return false; }
     let dev = iface.ifname;
-    if (!dev) { report.missing = true; return false; }
+    if (type(dev) !== "string" || !dev) { report.missing = true; return false; }
     let ap = null;
     try { ap = bus.call("hostapd." + dev, "get_status", {}); } catch (e) {}
     // 重载期间接口名可能被重新分配. 校验实际 SSID 后再读取状态和关联表.
     if (ap?.ssid != null && ap.ssid !== section.ssid) { report.mismatch = true; return false; }
     if (type(ap?.status) === "string") report.status = ap.status;
     report.cac = !!ap?.dfs?.cac_active;
-    if (!report.status && !report.cac && !report.setupFailed) report.ifname = dev;
-    return collectClients(bus, dev, seen);
+    // 先保留已核对的接口. 关联表查询失败时仍可读取该接口的流量.
+    report.ifname = dev;
+    return seen == null || collectClients(bus, dev, seen);
 }
-function sampleNetwork(entry, wireless) {
-    let seen = {}, complete = true, reports = {};
+function sampleNetwork(entry, wireless, trafficOnly) {
+    let seen = trafficOnly ? null : {}, complete = true, reports = {};
     for (let section in groups[entry.id]) {
         // 单个接口重载或 ubus 查询出错时继续采集其他频段.
         let report = {};
@@ -78,15 +79,23 @@ function sampleNetwork(entry, wireless) {
         }
     }
     // 任一频段在重载或无法查询时返回空值, 下次刷新重新采样.
-    entry.connected = complete ? length(seen) : null;
+    entry.connected = complete && !trafficOnly ? length(seen) : null;
     return {reports, seen};
 }
-function addRuntime(config, wireless) {
+function addRuntime(config, wireless, trafficOnly) {
     config.runtime = {};
+    config.identities = {};
     for (let entry in config.networks) {
+        // 命名段沿用 UCI 段名. 匿名段按配置识别, 保持其它段调整顺序后的统计归属.
+        let members = groups[entry.id] || [], tag = members[0]?.capybara_group;
+        let sections = map(members, s => s[".anonymous"] ?
+            sprintf("%J", [s.device, s.network, s.ssid]) : s[".name"]);
+        config.identities[entry.id] = {
+            group: type(tag) === "string" ? tag : "", sections: sprintf("%J", sort(sections))
+        };
         entry.connected = entry.disabled ? 0 : null;
         if (entry.disabled) continue;
-        config.runtime[entry.id] = sampleNetwork(entry, wireless).reports;
+        config.runtime[entry.id] = sampleNetwork(entry, wireless, trafficOnly).reports;
     }
 }
 `

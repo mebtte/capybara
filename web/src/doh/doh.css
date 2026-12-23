@@ -18,6 +18,8 @@
 }
 .doh-provider:first-child { border-top: 1px solid var(--separator); }
 .doh-provider[draggable="true"] { cursor: grab; }
+.doh-route { display: inline-flex; align-items: start; gap: 4px; min-width: 0; font-size: 13px; }
+.doh-route svg { width: 1.15em; height: 1lh; flex-shrink: 0; }
 .doh-result { display: flex; flex-direction: column; gap: 4px; }
 .doh-actions { display: flex; align-items: center; gap: 4px; }
 .doh-actions .button:not(.button--icon-only) { padding-inline: 10px; }

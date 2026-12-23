@@ -22,12 +22,14 @@ var (
 	ErrConfig   = errors.New("doh: configuration unavailable")
 	ErrStart    = errors.New("doh: service unavailable")
 	ErrProbe    = errors.New("doh: upstream verification failed")
+	ErrProxy    = errors.New("doh: proxy unavailable")
 )
 
 type Provider struct {
 	Name      string   `json:"name"`
 	URL       string   `json:"url"`
 	Bootstrap []string `json:"bootstrap"`
+	Target    string   `json:"target,omitempty"`
 }
 
 type Config struct {
@@ -74,18 +76,19 @@ type Result struct {
 // 首次配置预填所有预设并开启回退. 每份草稿独立持有服务商和引导地址.
 func Default() Config {
 	return Config{Fallback: true, Strategy: "auto", Providers: []Provider{
-		{"阿里 DNS", "https://dns.alidns.com/dns-query", []string{"223.5.5.5", "223.6.6.6"}},
-		{"腾讯 DNSPod", "https://doh.pub/dns-query", []string{"119.29.29.29"}},
-		{"360 安全 DNS", "https://doh.360.cn/dns-query", []string{"101.226.4.6", "218.30.118.6"}},
-		{"Cloudflare", "https://cloudflare-dns.com/dns-query", []string{"1.1.1.1", "1.0.0.1"}},
-		{"Google", "https://dns.google/dns-query", []string{"8.8.8.8", "8.8.4.4"}},
-		{"Quad9", "https://dns.quad9.net/dns-query", []string{"9.9.9.9", "149.112.112.112"}},
-		{"AdGuard DNS", "https://dns.adguard-dns.com/dns-query", []string{"94.140.14.14", "94.140.15.15"}},
+		{Name: "阿里 DNS", URL: "https://dns.alidns.com/dns-query", Bootstrap: []string{"223.5.5.5", "223.6.6.6"}},
+		{Name: "腾讯 DNSPod", URL: "https://doh.pub/dns-query", Bootstrap: []string{"119.29.29.29"}},
+		{Name: "360 安全 DNS", URL: "https://doh.360.cn/dns-query", Bootstrap: []string{"101.226.4.6", "218.30.118.6"}},
+		{Name: "Cloudflare", URL: "https://cloudflare-dns.com/dns-query", Bootstrap: []string{"1.1.1.1", "1.0.0.1"}},
+		{Name: "Google", URL: "https://dns.google/dns-query", Bootstrap: []string{"8.8.8.8", "8.8.4.4"}},
+		{Name: "Quad9", URL: "https://dns.quad9.net/dns-query", Bootstrap: []string{"9.9.9.9", "149.112.112.112"}},
+		{Name: "AdGuard DNS", URL: "https://dns.adguard-dns.com/dns-query", Bootstrap: []string{"94.140.14.14", "94.140.15.15"}},
 	}}
 }
 
 var (
 	revision = regexp.MustCompile("^[a-f0-9]{32}$")
+	targetID = regexp.MustCompile("^[sg][0-9a-f]{16}$")
 	label    = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
 )
 
@@ -133,8 +136,12 @@ func validProviders(list []Provider) bool {
 	for _, p := range list {
 		name := strings.ToLower(p.Name)
 		if name == "" || strings.TrimSpace(name) != name || utf8.RuneCountInString(name) > 40 ||
-			strings.IndexFunc(name, unicode.IsControl) >= 0 || names[name] || urls[p.URL] || !validURL(p.URL) ||
-			len(p.Bootstrap) < 1 || len(p.Bootstrap) > 4 {
+			strings.IndexFunc(name, unicode.IsControl) >= 0 || names[name] || urls[p.URL] || !validURL(p.URL) {
+			return false
+		}
+		// 代理出口解析服务商域名. 保留的引导地址供切回直连时使用.
+		if p.Bootstrap == nil || len(p.Bootstrap) > 4 || (p.Target == "" && len(p.Bootstrap) == 0) ||
+			(p.Target != "" && !targetID.MatchString(p.Target)) {
 			return false
 		}
 		names[name], urls[p.URL] = true, true

@@ -14,7 +14,7 @@ import (
 
 // 支持 CHAOS 统计的 dnsmasq 可通过本机 TXT 查询返回各上游的累计计数.
 // 部分 OpenWrt 构建仅提供全局计数, 此时省略统计, 保留独立探测结果.
-func (c *Client) dohMetrics(ctx context.Context, results []doh.Result) {
+func (c *Client) dohMetrics(ctx context.Context, providers []doh.Provider, results []doh.Result) {
 	if c.dohRoot != "" || len(results) == 0 || ctx.Err() != nil {
 		return
 	}
@@ -26,10 +26,10 @@ func (c *Client) dohMetrics(ctx context.Context, results []doh.Result) {
 	}
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
-	readDoHMetrics(conn, results)
+	readDoHMetrics(conn, providers, results)
 }
 
-func readDoHMetrics(conn net.Conn, results []doh.Result) {
+func readDoHMetrics(conn net.Conn, providers []doh.Provider, results []doh.Result) {
 	q := dnsmessage.Question{Name: dnsmessage.MustNewName("servers.bind."), Type: dnsmessage.TypeTXT, Class: dnsmessage.ClassCHAOS}
 	query := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(rand.Uint32())}, Questions: []dnsmessage.Question{q}}
 	packet, err := query.Pack()
@@ -49,15 +49,18 @@ func readDoHMetrics(conn net.Conn, results []doh.Result) {
 	for _, answer := range reply.Answers {
 		text, ok := answer.Body.(*dnsmessage.TXTResource)
 		if ok && answer.Header.Class == q.Class && answer.Header.Name == q.Name {
-			applyDoHMetrics(text.TXT, results)
+			applyDoHMetrics(text.TXT, providers, results)
 		}
 	}
 }
 
-// 每条 TXT 为 "地址#端口 查询数 失败数". 按本机实例端口匹配, 跳过分域上游.
-func applyDoHMetrics(rows []string, results []doh.Result) {
+// 每条 TXT 为 "地址#端口 查询数 失败数". 按本机实例地址和端口匹配, 跳过分域上游.
+func applyDoHMetrics(rows []string, providers []doh.Provider, results []doh.Result) {
 	for i := range results {
 		want := "127.0.0.1#" + strconv.Itoa(19553+i)
+		if providers[i].Target != "" {
+			want = "127.0.1." + strconv.Itoa(i+1) + "#19053"
+		}
 		for _, row := range rows {
 			server, counts, ok := strings.Cut(row, " ")
 			if !ok || server != want {

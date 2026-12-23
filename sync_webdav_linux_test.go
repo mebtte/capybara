@@ -21,14 +21,70 @@ import (
 	"capybara/internal/proxy"
 	"capybara/internal/rulesync"
 	"capybara/internal/store"
+	"capybara/internal/tasks"
 	"capybara/internal/webdav"
 )
+
+// 在独立进程保存和删除任务, 让备份进程只依赖任务表和已持久化的删除记录.
+func editStandaloneTask(t *testing.T, action string) {
+	t.Helper()
+	ctx := t.Context()
+	device := openwrt.New()
+	manager := openwrt.NewTaskManager(device)
+	if action == "create-backup-task" {
+		_, err := manager.Change(ctx, openwrt.TaskChange{Timezone: "UTC", Definition: &tasks.Definition{
+			Name: "磁盘检查", Code: "df -h /", Interpreter: "sh", Timeout: 2,
+			Plans: []tasks.Plan{{Kind: "daily", Cron: "0 8 * * *"}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	m := rulesync.New("/", device, proxy.New())
+	m.BindTasks(manager)
+	if action == "restore-backup-task" {
+		// 自动备份已关闭. 用户核对后恢复原 ID, 保留时间规则并验证本机计划已停用.
+		remote, err := m.RemoteTasks(ctx)
+		if err != nil || len(remote) != 1 || remote[0].Local || remote[0].Action != tasks.ActionReboot {
+			t.Fatal("expected remote reboot preset", err)
+		}
+		if err := m.RestoreTask(ctx, remote[0].ID, remote[0].Revision, "UTC"); err != nil {
+			t.Fatal(err)
+		}
+		rows, _, err := manager.BackupSnapshot(ctx)
+		if err != nil || len(rows) != 2 || rows[1].ID != remote[0].ID || rows[1].Action != tasks.ActionReboot ||
+			len(rows[1].Plans) != 1 || rows[1].Plans[0] != (tasks.Plan{Kind: "daily", Cron: "0 4 * * *"}) {
+			t.Fatal("unexpected restored task", err)
+		}
+		return
+	}
+	rows, _, err := manager.BackupSnapshot(ctx)
+	if err != nil || len(rows) != 1 || rows[0].Name != "磁盘检查" {
+		t.Fatal("expected a single local task", err)
+	}
+	s, err := m.Job(webdav.Tasks).Status(ctx)
+	if err != nil || !s.Enabled {
+		t.Fatal(s, err)
+	}
+	if err := m.DeleteTask(ctx, rows[0].ID, rows[0].Revision, s.DeleteRevision); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // 在 OpenWrt 调试机的隔离根目录中运行真实命令和 UCI. dnsmasq 替身只记录重载次数.
 func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 	if task := os.Getenv("CAPYBARA_TEST_DAV_WORKER"); task != "" {
-		if _, err := os.Stat("/standalone.test"); err != nil || (task != "sync-hosts" && task != "sync-rules") {
+		if _, err := os.Stat("/standalone.test"); err != nil {
 			t.Fatal("requires isolated root")
+		}
+		switch task {
+		case "create-backup-task", "delete-backup-task", "restore-backup-task":
+			editStandaloneTask(t, task)
+			return
+		case "sync-hosts", "sync-rules", "backup-tasks":
+		default:
+			t.Fatal("unexpected standalone test command")
 		}
 		if err := run("", store.DefaultPath, []string{task}); err != nil {
 			t.Fatal(err)
@@ -77,14 +133,19 @@ func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 		}
 	}
 	put("/etc/init.d/dnsmasq", []byte("#!/bin/sh\necho \"$1\" >> /tmp/dns-events\n"), 0700)
+	put("/bin/ubus", []byte("#!/bin/sh\necho \"$@\" >> /tmp/reboots\n"), 0700)
 	put("/dev/null", nil, 0600)
 	put("/etc/hosts", []byte("127.0.0.1 localhost\n"), 0600)
 	put("/etc/config/dhcp", []byte("config dnsmasq\n option domain 'lan'\nconfig domain\n option name 'admin.example'\n option ip '192.0.2.8'\n"), 0600)
-	put(openwrt.RootCrontabPath, []byte("0 * * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n0 * * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n"), 0600)
+	put("/etc/config/system", []byte("config system\n option zonename 'UTC'\n"), 0600)
+	const backupLine = "7 * * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n"
+	put(openwrt.RootCrontabPath, []byte("0 * * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n"+
+		"0 * * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n"+backupLine), 0600)
 	var mu sync.Mutex
 	files := map[string]string{
 		"/proxy-rules.json": `{"version":1,"rules":[{"id":"12345678","mode":"proxy","value":"work.example","remark":"工作"}]}`,
 		"/hosts.json":       `{"version":1,"hosts":[{"name":"docs.lan","ip":"192.0.2.9"}]}`,
+		"/tasks.json":       `{"version":1,"tasks":[{"id":"0123456789abcdef0123456789abcdef","name":"重启","action":"reboot","plans":[{"kind":"daily","cron":"0 4 * * *"}]}]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -139,10 +200,13 @@ func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 		}
 		return string(data)
 	}
+	launch("create-backup-task")
+	cron := read(openwrt.RootCrontabPath)
 	for range 2 {
 		launch("sync-hosts")
 		launch("sync-rules")
-		for _, name := range []string{"webdav-hosts.json", "webdav-rules.json"} {
+		launch("backup-tasks")
+		for _, name := range []string{"webdav-hosts.json", "webdav-rules.json", "webdav-tasks.json"} {
 			var status struct {
 				LastAt int64
 				Error  string
@@ -151,6 +215,34 @@ func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 				t.Fatal(status, err)
 			}
 		}
+	}
+	// 远端已有的重启预设只保留在网盘. 本机删除只影响当前脚本.
+	if table := read(openwrt.RootCrontabPath); table != cron || strings.Contains(table, "0123456789abcdef0123456789abcdef") {
+		t.Fatal("backup modified local tasks", table)
+	}
+	mu.Lock()
+	backup := files["/tasks.json"]
+	mu.Unlock()
+	if strings.Count(backup, "df -h /") != 1 || strings.Count(backup, "reboot") != 1 || strings.Contains(backup, "enabled") {
+		t.Fatal("unexpected task backup", backup)
+	}
+	launch("delete-backup-task")
+	queue := filepath.Join(root, layout.DataLink, "webdav-task-deletions.json")
+	if info, err := os.Stat(queue); err != nil || info.Mode() != 0600 {
+		t.Fatal("missing private deletion queue", err)
+	}
+	launch("backup-tasks")
+	if _, err := os.Stat(queue); !os.IsNotExist(err) {
+		t.Fatal("unexpected deletion queue", err)
+	}
+	// 任务备份停用后再次调用保持上次结果.
+	table := strings.Replace(read(openwrt.RootCrontabPath), backupLine, "", 1)
+	put(openwrt.RootCrontabPath, []byte(table), 0600)
+	launch("create-backup-task")
+	launch("backup-tasks")
+	launch("restore-backup-task")
+	if _, err := os.Stat(filepath.Join(root, "/tmp/reboots")); !os.IsNotExist(err) || strings.Contains(read(openwrt.RootCrontabPath), "run-task scheduled") {
+		t.Fatal("restore scheduled or triggered a reboot", err)
 	}
 	dhcp := read("/etc/config/dhcp")
 	if !strings.Contains(dhcp, "admin.example") || !strings.Contains(dhcp, "docs.lan") || !strings.Contains(dhcp, "host-v1") || strings.Count(read("/tmp/dns-events"), "reload") != 1 {
@@ -164,7 +256,10 @@ func TestWebDAVStandaloneOpenWrt(t *testing.T) {
 	launch("sync-hosts")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(files) != 2 || !strings.Contains(files["/hosts.json"], "192.0.2.10") || strings.Contains(files["/hosts.json"], "admin.example") {
+	if backup := files["/tasks.json"]; strings.Contains(backup, "df -h /") || strings.Count(backup, "reboot") != 1 {
+		t.Fatal("unexpected backup after deletion", backup)
+	}
+	if len(files) != 3 || !strings.Contains(files["/hosts.json"], "192.0.2.10") || strings.Contains(files["/hosts.json"], "admin.example") {
 		t.Fatal(files)
 	}
 }

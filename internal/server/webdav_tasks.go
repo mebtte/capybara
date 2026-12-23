@@ -9,30 +9,24 @@ import (
 
 	"capybara/internal/openwrt"
 	"capybara/internal/rulesync"
+	"capybara/internal/webdav"
 )
 
 type syncTasks struct {
-	mu           sync.Mutex
-	stopping     bool
-	wg           sync.WaitGroup
-	rules, hosts syncWorker
+	mu       sync.Mutex
+	stopping bool
+	wg       sync.WaitGroup
+	workers  [webdav.Tasks + 1]syncWorker
 }
 
 type syncWorker struct {
 	active, dirty bool
 }
 
-func (t *syncTasks) worker(hosts bool) *syncWorker {
-	if hosts {
-		return &t.hosts
-	}
-	return &t.rules
-}
-
-func (t *syncTasks) running(hosts bool) bool {
+func (t *syncTasks) running(resource webdav.Resource) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.worker(hosts).active
+	return t.workers[resource].active
 }
 
 func (t *syncTasks) stop() {
@@ -42,20 +36,27 @@ func (t *syncTasks) stop() {
 	t.wg.Wait()
 }
 
-func (a *api) recoverSync(ctx context.Context) bool {
+func (a *api) recoverSync(ctx context.Context, startup bool) bool {
 	if a.dav == nil {
 		return false
 	}
-	err := a.dav.Recover(ctx)
+	recover := a.dav.Recover
+	if startup {
+		recover = a.dav.RecoverOnStart
+	}
+	err := recover(ctx)
+	if errors.Is(err, openwrt.ErrTaskPending) {
+		a.scheduleRecovery(recoverTasks)
+	}
 	blocked := errors.Is(err, openwrt.ErrCronConflict) || errors.Is(err, rulesync.ErrStorage)
 	a.davBlocked.Store(blocked)
 	return err != nil && !blocked
 }
 
-func (a *api) startSync(w http.ResponseWriter, r *http.Request, hosts bool, cmd rulesync.Command) error {
+func (a *api) startSync(w http.ResponseWriter, r *http.Request, resource webdav.Resource, cmd rulesync.Command) error {
 	t := &a.davTasks
 	t.mu.Lock()
-	if t.stopping || t.worker(hosts).active {
+	if t.stopping || t.workers[resource].active {
 		t.mu.Unlock()
 		return rulesync.ErrBusy
 	}
@@ -65,31 +66,38 @@ func (a *api) startSync(w http.ResponseWriter, r *http.Request, hosts bool, cmd 
 		return rulesync.ErrBusy
 	}
 	t.wg.Add(1)
-	t.worker(hosts).active = true
+	t.workers[resource].active = true
 	t.mu.Unlock()
-	work, err := a.dav.For(hosts).Start(r.Context(), cmd)
+	work, err := a.dav.Job(resource).Start(r.Context(), cmd)
 	if errors.Is(err, openwrt.ErrRuleSyncPending) || a.davBlocked.Load() {
 		a.scheduleRecovery(recoverSync)
 	}
 	if work == nil {
 		t.mu.Lock()
-		repeat := t.worker(hosts).dirty
-		*t.worker(hosts) = syncWorker{}
+		repeat := t.workers[resource].dirty
+		t.workers[resource] = syncWorker{}
 		t.mu.Unlock()
 		finish()
 		if repeat {
-			a.syncAfterSave(r.Context(), hosts)
+			a.syncResource(r.Context(), resource)
 		}
 		t.wg.Done()
 		return err
 	}
-	go a.runSync(context.WithoutCancel(r.Context()), hosts, work, finish)
+	go a.runSync(context.WithoutCancel(r.Context()), resource, work, finish)
 	return nil
 }
 
 // 网络请求不占用代理或 DHCP 写锁. 请求在途时有新编辑, 当前轮完成后再读取一次最新配置.
 func (a *api) syncAfterSave(ctx context.Context, hosts bool) {
-	if a.dav == nil || !a.dav.For(hosts).Enabled() {
+	if hosts {
+		a.syncResource(ctx, webdav.Hosts)
+	} else {
+		a.syncResource(ctx, webdav.ProxyRules)
+	}
+}
+func (a *api) syncResource(ctx context.Context, resource webdav.Resource) {
+	if a.dav == nil || !a.dav.Job(resource).Enabled() {
 		return
 	}
 	t := &a.davTasks
@@ -98,7 +106,7 @@ func (a *api) syncAfterSave(ctx context.Context, hosts bool) {
 	if t.stopping {
 		return
 	}
-	worker := t.worker(hosts)
+	worker := &t.workers[resource]
 	if worker.active {
 		worker.dirty = true
 		return
@@ -109,10 +117,10 @@ func (a *api) syncAfterSave(ctx context.Context, hosts bool) {
 	}
 	t.wg.Add(1)
 	worker.active = true
-	go a.runSync(context.WithoutCancel(ctx), hosts, nil, finish)
+	go a.runSync(context.WithoutCancel(ctx), resource, nil, finish)
 }
 
-func (a *api) runSync(ctx context.Context, hosts bool, work func(context.Context) error, finish func()) {
+func (a *api) runSync(ctx context.Context, resource webdav.Resource, work func(context.Context) error, finish func()) {
 	t := &a.davTasks
 	defer t.wg.Done()
 	defer finish()
@@ -125,7 +133,7 @@ func (a *api) runSync(ctx context.Context, hosts bool, work func(context.Context
 		} else {
 			// 整点执行器可能正在等待远端响应. 将此时发生的本地编辑留到它释放文件锁后上传.
 			for {
-				err = a.dav.For(hosts).Auto(run)
+				err = a.dav.Job(resource).Auto(run)
 				if !errors.Is(err, rulesync.ErrBusy) || run.Err() != nil {
 					break
 				}
@@ -133,14 +141,23 @@ func (a *api) runSync(ctx context.Context, hosts bool, work func(context.Context
 			}
 		}
 		cancel()
-		if !hosts {
+		if resource == webdav.Tasks && errors.Is(err, openwrt.ErrTaskPending) {
+			a.scheduleRecovery(recoverTasks)
+		}
+		if resource == webdav.Subscriptions && err == nil {
+			a.startPendingDNS(ctx)
+		}
+		if resource == webdav.ProxyRules {
 			a.proxyResult(err)
+		}
+		if a.dns != nil && a.dns.Pending() {
+			a.scheduleRecovery(recoverDNS)
 		}
 		if err != nil && !errors.Is(err, rulesync.ErrBusy) {
 			a.scheduleRecovery(recoverSync)
 		}
 		t.mu.Lock()
-		worker := t.worker(hosts)
+		worker := &t.workers[resource]
 		repeat := worker.dirty && !t.stopping
 		*worker = syncWorker{active: repeat}
 		t.mu.Unlock()

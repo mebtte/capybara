@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 
+	filter "capybara/internal/dnsrules/runtime"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -22,6 +23,7 @@ type settings struct {
 type exchange func(context.Context, []byte) []byte
 
 type resolver struct {
+	ruleSocket           string
 	clients              map[netip.Addr]string
 	local, direct, proxy map[string]bool
 	system               exchange
@@ -98,6 +100,12 @@ func (r *resolver) resolve(ctx context.Context, src netip.Addr, packet []byte, c
 	}
 	name := strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))
 	local := !strings.Contains(name, ".") || matches(r.local, name)
+	// 本地域名只计数, 始终沿用 dnsmasq. 其他查询在同一次规则匹配中完成统计.
+	if r.ruleSocket != "" {
+		if reply := filter.Proxy(ctx, r.ruleSocket, src, h, q, local); reply != nil {
+			return reply
+		}
+	}
 	if !local && mode == "smart" {
 		local = matches(r.direct, name) || !matches(r.proxy, name) && cn != nil && cn(name)
 	}

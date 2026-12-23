@@ -10,9 +10,7 @@
 .log-list .card__header p { width: 100%; }
 .log-list .button { color: var(--accent); }
 .log-filters { display: grid; grid-template-columns: 140px 162px minmax(0, 1fr); align-items: center; gap: 12px; }
-.log-filters .select__trigger, .log-filters .input-group { min-height: 40px; }
-.log-filters .input-group__prefix { color: var(--muted); }
-.log-filters .input-group__input { padding-inline-start: 12px; }
+.log-filters .select__trigger { min-height: 40px; }
 .log-empty { display: grid; justify-items: center; color: var(--muted); gap: 12px; padding-block: 52px; }
 .log-empty svg { width: 34px; height: 34px; }
 .log-grid {
@@ -62,7 +60,7 @@
   .log-grid.log-row { grid-template-columns: auto minmax(0, 1fr); gap: 6px 8px; }
   .log-row time { grid-column: 1 / -1; }
   .log-row .chip { margin-left: 24px; }
-  .log-filters .select__value, .log-filters .input-group__input::placeholder { font-size: 14px; }
+  .log-filters .select__value { font-size: 14px; }
   .log-filters .select__trigger { padding-inline: 8px 22px; }
 }
 @media (max-width: 750px) {

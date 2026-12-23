@@ -1,5 +1,6 @@
 import { Button, Modal, Radio, RadioGroup, Spinner } from "@heroui/react";
 import { useState } from "react";
+import { actions, formats, matches } from "../api/dnsConfig";
 import type { SyncStatus, SyncCommand, SyncEntry } from "../api/webdav";
 import { labels } from "../proxy/ruleRows";
 import type { useSync } from "./useSync";
@@ -13,6 +14,22 @@ interface Props {
 
 function entry(rule?: SyncEntry) {
   if (!rule) return "已删除";
+  if ("order" in rule) {
+    return <>订阅顺序{rule.order.map(({ id, name }, i) => (
+      <span key={id} className="block"><span className="text-muted tabular-nums">{i + 1}. </span><bdi>{name}</bdi></span>
+    ))}</>;
+  }
+  if ("dnsRule" in rule) {
+    const r = rule.dnsRule;
+    return <><bdi>{r.name}</bdi> · {matches[r.match]} · {actions[r.action]} · {r.enabled ? "启用" : "停用"}
+      {r.ipv4 && <bdi className="block">{r.ipv4}</bdi>}{r.ipv6 && <bdi className="block">{r.ipv6}</bdi>}
+      {r.remark && <span dir="auto" className="block text-muted">{r.remark}</span>}</>;
+  }
+  if ("subscription" in rule) {
+    const s = rule.subscription;
+    return <><bdi>{s.name}</bdi> · {formats[s.format]} · {actions[s.action]} · {s.enabled ? "启用" : "停用"} ·
+      {s.updateHours ? " 每 " + s.updateHours + " 小时" : " 手动更新"}<bdi className="block text-muted">{s.url}</bdi></>;
+  }
   if ("name" in rule) return <><bdi>{rule.name}</bdi> → <bdi>{rule.ip}</bdi></>;
   return <>{labels[rule.mode]} <bdi>{rule.value}</bdi>
     {rule.remark && <span dir="auto" className="block text-muted">{rule.remark}</span>}</>;

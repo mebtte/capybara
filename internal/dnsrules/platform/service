@@ -1,0 +1,29 @@
+#!/bin/sh /etc/rc.common
+START=97
+STOP=11
+USE_PROCD=1
+
+relay=/opt/capybara-dns/relay-@digest@
+
+start_service() {
+    [ -s /opt/capybara-dns/rules ] || return 0
+    umask 077
+    procd_open_instance rules
+    procd_set_param command "$relay" rules
+    procd_set_param respawn 3600 5 0
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+service_triggers() {
+    procd_add_reload_trigger dhcp network firewall
+    procd_add_raw_trigger "interface.*" 1000 /etc/init.d/capybara-dns reload
+}
+
+reload_service() {
+    procd_send_signal capybara-dns rules 1
+}
+
+service_stopped() {
+    "$relay" rules-stop
+}

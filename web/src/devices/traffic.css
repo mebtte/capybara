@@ -29,9 +29,9 @@
   .traffic-reset.button { grid-area: 1 / 2; font-size: 13px; }
   .traffic-caption { grid-column: 1 / -1; min-height: 22px; margin-top: 10px; }
   /* 五档分成两行, 较长的两个范围独占第二行. 旧版四档均分两行. */
-  .traffic-range { @apply col-span-full mt-2.5 w-full flex-wrap gap-1.5; }
-  .traffic-range .button { @apply rounded-full px-1; flex: 1 0 28%; }
-  .traffic-range:has(> :last-child:nth-child(4)) .button { flex-basis: 40%; }
+  .traffic-totals .traffic-range { @apply col-span-full mt-2.5 w-full flex-wrap gap-1.5; }
+  .traffic-totals .traffic-range .button { @apply rounded-full px-1; flex: 1 0 28%; }
+  .traffic-totals .traffic-range:has(> :last-child:nth-child(4)) .button { flex-basis: 40%; }
   .traffic-values { grid-column: 1 / -1; }
 }
 @container (max-width: 345px) {

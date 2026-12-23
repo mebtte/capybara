@@ -1,8 +1,8 @@
 import { Button, ButtonGroup, Chip, Spinner } from "@heroui/react";
 import type { ReactNode } from "react";
-import { formatBytes, type TrafficHistory } from "../api/traffic";
+import { confirmedTraffic, formatBytes, type TrafficHistory } from "../api/traffic";
 import { TrafficDaily } from "./TrafficDaily";
-import { trafficCaption, trafficPeriod } from "./trafficPeriods";
+import { periods, trafficCaption, trafficPeriod } from "./trafficPeriods";
 
 interface Props {
   data: TrafficHistory;
@@ -10,25 +10,38 @@ interface Props {
   selected: number;
   onSelect: (index: number) => void;
   action?: ReactNode;
+  includePartial?: boolean;
 }
 
-// WAN 和设备使用相同的时间范围和图表. 旧周期日值仅供查阅, 汇总以服务端返回的统计口径为准.
-export function TrafficSummary({ data, title, selected, onSelect, action }: Props) {
+export function TrafficRange({ selected, onSelect, options = periods }: Pick<Props, "selected" | "onSelect"> & {
+  options?: readonly { name: string }[];
+}) {
+  return (
+    <ButtonGroup size="sm" aria-label="统计范围" className="traffic-range">
+      {options.map(({ name }, i) => (
+        <Button key={name} variant={i === selected ? "primary" : "secondary"}
+          aria-pressed={i === selected} onPress={() => onSelect(i)}>{name}</Button>
+      ))}
+    </ButtonGroup>
+  );
+}
+
+// WAN, 设备和 WiFi 使用相同的时间范围和图表. 旧周期日值仅供查阅, 汇总以服务端返回的统计口径为准.
+export function TrafficSummary({ data, title, selected, onSelect, action, includePartial = false }: Props) {
   const { options, index, daily, legacyUntil } = trafficPeriod(data, selected);
   const state = data.states[index];
-  const value = state === "ready" ? data.totals[index] : null;
-  const unavailable = daily.some(day => day.state === "unavailable");
+  const value = confirmedTraffic(state, data.totals[index], includePartial);
+  function incompleteReason() {
+    if (value) return "仅展示已确认的用量";
+    if (daily.some(day => day.state === "unavailable")) return "部分日期缺少旧版每日明细";
+    return data.start.slice(11, 19) === "00:00:00" ? "缺少零点快照或部分时段的记录" : "将自动重试";
+  }
   return (
     <>
       <div className="traffic-section traffic-totals">
         <div className="traffic-heading">
           {title}
-          <ButtonGroup size="sm" aria-label="统计范围" className="traffic-range">
-            {options.map(({ name }, i) => (
-              <Button key={name} variant={i === index ? "primary" : "secondary"}
-                aria-pressed={i === index} onPress={() => onSelect(i)}>{name}</Button>
-            ))}
-          </ButtonGroup>
+          <TrafficRange options={options} selected={index} onSelect={onSelect} />
         </div>
         <dl className="traffic-values">
           <div><dt>下载</dt><dd>{value ? formatBytes(value.download) : "—"}</dd></div>
@@ -40,8 +53,7 @@ export function TrafficSummary({ data, title, selected, onSelect, action }: Prop
             {state === "loading" && <><Spinner size="sm" />正在读取历史流量</>}
             {state === "incomplete" && <>
               <Chip color="warning" size="sm" variant="soft">数据不完整</Chip>
-              {unavailable ? "部分日期缺少旧版每日明细" : data.start.slice(11, 19) === "00:00:00"
-                ? "缺少零点快照或部分时段的记录" : "将自动重试"}
+              {incompleteReason()}
             </>}
             {state === "ready" && trafficCaption(data, index)}
           </div>

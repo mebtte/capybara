@@ -49,7 +49,7 @@ type Report struct {
 	ResetAt     *time.Time      `json:"resetAt,omitempty"`
 	Storage     *StorageWarning `json:"storage,omitempty"`
 	Daily       []DailyTraffic  `json:"daily"`
-	// 当天, 近 3 天, 近 7 天, 近 30 天和近 90 天. 仅 ready 对应的字节数可展示.
+	// 当天, 近 3 天, 近 7 天, 近 30 天和近 90 天. ready 为完整用量, 代理和 WiFi 的 incomplete 保留已确认用量.
 	Totals [5]openwrt.Traffic `json:"totals"`
 	States [5]string          `json:"states"`
 }
@@ -60,18 +60,19 @@ type History struct {
 	BeginResetRecovery func() func()
 	resetMu            sync.Mutex
 
-	mu      sync.Mutex
-	cache   *archives
-	done    chan struct{}
-	cancel  context.CancelFunc
-	closed  bool
-	fault   string
-	idle    *time.Timer
-	idleAt  time.Time
-	current map[string]*deviceSample
-	rateMu  sync.Mutex
-	rates   rateSample
-	storage storageMonitor
+	mu         sync.Mutex
+	cache      *archives
+	done       chan struct{}
+	cancel     context.CancelFunc
+	closed     bool
+	fault      string
+	idle       *time.Timer
+	idleAt     time.Time
+	current    map[string]*deviceSample
+	rateMu     sync.Mutex
+	rates      rateSample
+	meterRates meterRates
+	storage    storageMonitor
 }
 
 type sample struct {

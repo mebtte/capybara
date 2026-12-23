@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { message } from "../api/session";
 
 // 设置页共享读取和会话过期处理. 切换菜单时取消该页面的读取.
-export function useSetting<T>(load: (signal: AbortSignal) => Promise<T | null>, onChange: (session: null) => void, refreshMs: number | null = 0) {
+export function useSetting<T>(load: (signal: AbortSignal) => Promise<T | null>, onChange: (session: null) => void,
+  refreshMs: number | null = 0, timeoutMs = 15_000) {
   const [saved, setSaved] = useState<T>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -13,7 +14,7 @@ export function useSetting<T>(load: (signal: AbortSignal) => Promise<T | null>, 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
       try {
         const result = await load(signal);
         if (controller.signal.aborted) return;
@@ -29,7 +30,7 @@ export function useSetting<T>(load: (signal: AbortSignal) => Promise<T | null>, 
     setError("");
     void refresh();
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [load, attempt, onChange, refreshMs]);
+  }, [load, attempt, onChange, refreshMs, timeoutMs]);
 
   function apply(result: T | null) {
     if (result === null) onChange(null);

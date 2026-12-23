@@ -1,7 +1,5 @@
-.traffic-daily {
-  @apply col-span-full min-w-0 tabular-nums;
-  --traffic-line: #425fa5;
-}
+.traffic-daily, .proxy-usage { --traffic-line: #425fa5; }
+.traffic-daily { @apply col-span-full min-w-0 tabular-nums; }
 .traffic-day-heading { @apply flex flex-wrap items-center gap-x-4 gap-y-2 text-sm; }
 .traffic-day-picker { @apply flex items-center gap-1 whitespace-nowrap; }
 .traffic-day-picker .button:first-child svg { @apply rotate-180; }

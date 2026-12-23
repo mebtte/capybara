@@ -6,6 +6,7 @@ import { Editor, type DialogProps } from "../proxy/Editor";
 import { currentNode, inventory } from "../proxy/model";
 import { NodeLabel } from "../proxy/NodeLabel";
 import { OutletSelect } from "../proxy/Outlets";
+import { TrafficEntry } from "../proxy/traffic/TrafficEntry";
 import { useProxy } from "../proxy/useProxy";
 import { DeviceLabel } from "./DeviceLabel";
 import type { SessionExpired } from "./useDeviceList";
@@ -72,6 +73,7 @@ export function DeviceProxyPanel({ device, onChange }: { device: Device; onChang
         )}
       </div>
       {node && <p className="text-muted">当前节点 · <NodeLabel {...node} /></p>}
+      <TrafficEntry source={device.mac} onChange={onChange} />
       {empty && <p className="text-danger">分组为空, 当前使用直连.</p>}
       {!state?.service.running && panel && (
         <p className="text-muted">代理服务{state?.service.installed ? "未运行" : "未安装"}. <a className="text-accent underline" href="#proxy">查看代理概览</a></p>

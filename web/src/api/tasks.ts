@@ -41,7 +41,7 @@ export type Preview = Pick<Snapshot, "time" | "timezone"> & { next: number[] };
 type Requests = {
   detail: { id: string };
   save: TaskUpdate;
-  delete: Target;
+  delete: Target & { backupRevision: string };
   run: Target;
   repair: Target;
   history: { id: string };

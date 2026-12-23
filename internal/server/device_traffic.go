@@ -24,6 +24,12 @@ func (a *api) deviceRates(w http.ResponseWriter, r *http.Request) {
 	if !a.authorized(w, r, sessionID(r)) {
 		return
 	}
+	query := r.URL.Query()
+	scope := query.Get("scope")
+	if len(query) != 0 && (len(query) != 1 || len(query["scope"]) != 1 || scope != "trafficInternet" && scope != "trafficLAN") {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	a.history.mu.Lock()
 	macs := make([]string, 0, len(a.history.recent))
 	for mac, row := range a.history.recent {
@@ -38,7 +44,7 @@ func (a *api) deviceRates(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	rates, err := a.traffic.Rates(ctx, a.router, macs)
+	rates, err := a.traffic.DeviceRates(ctx, a.router, a.db, macs, scope)
 	if err != nil {
 		w.WriteHeader(trafficErrorStatus(err))
 		return
@@ -65,6 +71,18 @@ func (a *api) deviceTraffic(w http.ResponseWriter, r *http.Request) {
 	mac := openwrt.DeviceMAC(query.Get("mac"))
 	if mac == "" || len(query["mac"]) != 1 {
 		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	window, err := traffic.MeterWindow(r.Context(), a.router, a.db, mac)
+	if err != nil {
+		w.WriteHeader(trafficErrorStatus(err))
+		return
+	}
+	if window != nil {
+		writeJSON(w, struct {
+			traffic.DeviceReports
+			ArchiveIssue *archiveIssue `json:"archiveIssue,omitempty"`
+		}{a.traffic.DeviceDetail(r.Context(), a.router, window, mac), a.archiveIssue(r.Context())})
 		return
 	}
 	report, err := a.traffic.Report(r.Context(), a.router, mac)

@@ -84,6 +84,8 @@ type TaskChange struct {
 	ID, Revision, Timezone string
 	Definition             *tasks.Definition
 	Repair                 bool
+	BackupEndpoint         string // 删除确认时由服务端绑定的 WebDAV 端点.
+	restoring              bool
 }
 
 // 迁移与用户写入共用锁和恢复入口. 锁内重新读取任务表, 直到服务核验和清理完成.
@@ -111,20 +113,27 @@ func (m *TaskManager) editTasks(ctx context.Context, edit func(tasks.History, cr
 	return edit(h, old)
 }
 
+func taskToken() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
 func (m *TaskManager) Change(ctx context.Context, change TaskChange) (string, error) {
-	id := change.ID
-	if id == "" && change.Revision == "" && change.Definition != nil {
-		var b [16]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return "", err
-		}
-		id = hex.EncodeToString(b[:])
-	} else if !tasks.ValidID(id) || !tasks.ValidRevision(change.Revision) {
+	if change.BackupEndpoint != "" && (change.Definition != nil || change.Repair || !ValidRevision(change.BackupEndpoint)) {
 		return "", ErrTaskInvalid
 	}
-	change.ID = id
-	err := m.editTasks(ctx, func(h tasks.History, old cronFile) error {
-		e, err := currentTask(h.Dir, old.body, id)
+	if change.ID == "" && change.Revision == "" && change.Definition != nil {
+		change.ID = taskToken()
+	} else if !tasks.ValidID(change.ID) || !tasks.ValidRevision(change.Revision) {
+		return "", ErrTaskInvalid
+	}
+	return change.ID, m.applyTaskChange(ctx, change)
+}
+
+func (m *TaskManager) applyTaskChange(ctx context.Context, change TaskChange) error {
+	return m.editTasks(ctx, func(h tasks.History, old cronFile) error {
+		e, err := currentTask(h.Dir, old.body, change.ID)
 		if err != nil {
 			return err
 		}
@@ -135,9 +144,8 @@ func (m *TaskManager) Change(ctx context.Context, change TaskChange) (string, er
 		if err != nil {
 			return err
 		}
-		return m.commitTask(ctx, h, old, e, next, script)
+		return m.commitTask(ctx, h, old, e, next, script, change)
 	})
-	return id, err
 }
 
 func (m *TaskManager) prepareTask(ctx context.Context, h tasks.History, e tasks.Task, change TaskChange) (tasks.Task, string, error) {
@@ -179,7 +187,7 @@ func (m *TaskManager) prepareTask(ctx context.Context, h tasks.History, e tasks.
 }
 
 // 先发布新定义, 再通过原子替换任务表切换版本. 直到服务核验成功才清理旧文件.
-func (m *TaskManager) commitTask(ctx context.Context, h tasks.History, old cronFile, e taskEntry, next tasks.Task, script string) error {
+func (m *TaskManager) commitTask(ctx context.Context, h tasks.History, old cronFile, e taskEntry, next tasks.Task, script string, change TaskChange) error {
 	if (e.ID == "" || scheduledTask(next)) && !m.actionAvailable(next.Action) {
 		return ErrCronMissing
 	}
@@ -193,6 +201,9 @@ func (m *TaskManager) commitTask(ctx context.Context, h tasks.History, old cronF
 	target := cronFile{exists: true, body: e.replace(old.body, block)}
 	record := taskRecord{ID: id, Before: e.Revision, After: next.Revision,
 		Original: Revision(old.body), Reload: scheduledTask(e.Task) || scheduledTask(next)}
+	if err := record.prepareDeletions(h.Dir, change); err != nil {
+		return err
+	}
 	enable := record.enableCron(next)
 	var state cronState
 	if record.Reload {

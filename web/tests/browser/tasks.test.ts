@@ -29,6 +29,7 @@ async function open(t: TestContext, width: number, existing = false) {
   await page.route("**/api/session/tasks**", async route => {
     const req = route.request();
     const action = new URL(req.url()).pathname.split("/").at(-1)!;
+    if (action === "backup") return route.fallback();
     const { task } = state;
     if (action === "tasks") {
       const snapshot: Snapshot = { ...clock, interpreters: ["sh", "python3"], tasks: task ? [task] : [], cronIssue: state.cronIssue };
@@ -52,6 +53,7 @@ async function open(t: TestContext, width: number, existing = false) {
       return route.fulfill({ json: task.last });
     }
     if (action === "delete") {
+      assert.equal(body.backupRevision, "");
       state.task = undefined;
       state.history = [];
     }

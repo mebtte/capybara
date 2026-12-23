@@ -27,7 +27,7 @@ func (m cronManager) trafficPending() (bool, error) {
 	return err == nil, err
 }
 
-// 两条计划在同一份任务表中原子替换. 先登记待重载, 若进程在替换后退出,
+// 采样和归档计划在同一份任务表中原子替换. 先登记待重载, 若进程在替换后退出,
 // 下次启动核对现有计划再重载 crond, 保留这期间新增的其它任务.
 func (m cronManager) commitTraffic(ctx context.Context, job archiveCron) error {
 	if job.file == job.next && !job.pending {

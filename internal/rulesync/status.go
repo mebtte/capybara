@@ -13,17 +13,18 @@ var (
 )
 
 type Status struct {
-	Revision   string     `json:"revision"`
-	Configured bool       `json:"configured"`
-	Enabled    bool       `json:"enabled"`
-	Running    bool       `json:"running"`
-	Cron       string     `json:"cron,omitempty"`
-	LastAt     int64      `json:"lastAt"`
-	NextAt     int64      `json:"nextAt"`
-	Error      string     `json:"error,omitempty"`
-	Missing    bool       `json:"missing,omitempty"`
-	Conflicts  []Conflict `json:"conflicts,omitempty"`
-	cleanup    bool
+	DeleteRevision string     `json:"deleteRevision,omitempty"`
+	Revision       string     `json:"revision"`
+	Configured     bool       `json:"configured"`
+	Enabled        bool       `json:"enabled"`
+	Running        bool       `json:"running"`
+	Cron           string     `json:"cron,omitempty"`
+	LastAt         int64      `json:"lastAt"`
+	NextAt         int64      `json:"nextAt"`
+	Error          string     `json:"error,omitempty"`
+	Missing        bool       `json:"missing,omitempty"`
+	Conflicts      []Conflict `json:"conflicts,omitempty"`
+	cleanup        bool
 }
 
 func (j Job) Status(ctx context.Context) (Status, error) {
@@ -42,14 +43,17 @@ func (j Job) inspect(ctx context.Context) (Status, string, error) {
 	if err != nil {
 		return Status{}, "", err
 	}
-	cron, err := j.device.RuleSyncSchedule(ctx, j.hosts)
+	cron, err := j.schedule(ctx)
 	if err != nil {
 		return Status{}, "", err
 	}
 	s := Status{Configured: c.Config.Address != "", Enabled: cron.Enabled, Cron: cron.Cron, NextAt: cron.NextAt, LastAt: state.LastAt}
-	s.cleanup = state.Owner != ""
-	s.Revision = openwrt.Revision([]any{c.Revision, j.hosts, cron.Revision, state.Missing, state.Conflict})
+	s.cleanup = state.Owner != "" || j.backup && state.TaskRetry
+	s.Revision = openwrt.Revision([]any{c.Revision, j.Resource(), cron.Revision, state.Missing, state.Conflict})
 	if s.Enabled {
+		if j.backup {
+			s.DeleteRevision = taskDeleteRevision(c)
+		}
 		s.Error = state.Error
 		s.Missing = state.Missing != ""
 		if state.Conflict != nil {
@@ -81,6 +85,9 @@ func (j Job) Start(ctx context.Context, cmd Command) (func(context.Context) erro
 	if !s.Configured && cmd.Action != "disable" {
 		return nil, errUnconfigured
 	}
+	if j.backup && (cmd.Action == "restore" || cmd.Action == "resolve") {
+		return nil, ErrInvalid
+	}
 	if (cmd.Action == "resolve") != (len(cmd.Choices) > 0) {
 		return nil, ErrInvalid
 	}
@@ -90,7 +97,7 @@ func (j Job) Start(ctx context.Context, cmd Command) (func(context.Context) erro
 		if cmd.Action == "enable" && s.Enabled || cmd.Action != "enable" && !s.Enabled {
 			return nil, ErrChanged
 		}
-		err = j.device.SetRuleSyncSchedule(ctx, j.hosts, on, expected)
+		err = j.setSchedule(ctx, on, expected)
 		if err != nil || (!on && !s.cleanup) {
 			return nil, err
 		}
@@ -123,6 +130,6 @@ func (j Job) Start(ctx context.Context, cmd Command) (func(context.Context) erro
 }
 
 func (j Job) Enabled() bool {
-	enabled, err := j.device.RuleSyncEnabled(j.hosts)
+	enabled, err := j.enabled()
 	return err == nil && enabled
 }

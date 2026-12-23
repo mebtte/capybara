@@ -15,17 +15,19 @@ import (
 )
 
 type Manager struct {
-	mu        sync.Mutex
-	verified  verifiedBinary
-	latest    atomic.Pointer[kernelRelease]
-	client    *http.Client
-	deps      func(context.Context) error
-	inspect   func(context.Context, string, string) error
-	root      string
-	apply     func(context.Context, Config, bool) error
-	ready     func(context.Context, Config) bool
-	check     func(Config, bool) error
-	preflight func(context.Context, Config) error
+	mu            sync.Mutex
+	verified      verifiedBinary
+	latest        atomic.Pointer[kernelRelease]
+	client        *http.Client
+	deps          func(context.Context) error
+	inspect       func(context.Context, string, string) error
+	root          string
+	apply         func(context.Context, Config, bool) error
+	ready         func(context.Context, Config) bool
+	check         func(Config, bool) error
+	preflight     func(context.Context, Config) error
+	dohReference  func(string) (bool, error)
+	feedReference func(string) (bool, error)
 }
 
 func New() *Manager {
@@ -78,7 +80,8 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 		Service: svc, Task: Task{State: "idle"},
 		Subscriptions: orderedOutlets(c.Subscriptions, subIDs), SubscriptionOrderRevision: openwrt.Revision(subIDs),
 		Groups: orderedOutlets(c.Groups, groupIDs), GroupOrderRevision: openwrt.Revision(groupIDs),
-		Devices: slices.Clone(c.Devices), Rules: c.Rules,
+		Devices: slices.Clone(c.Devices), Rules: c.Rules, NodeDNS: c.nodeDNSState(),
+		ProgramUpdateTarget: c.ProgramUpdateTarget, ProgramUpdateRevision: openwrt.Revision(c.ProgramUpdateTarget),
 	}
 	if s.Devices == nil {
 		s.Devices = []Device{}
@@ -107,6 +110,9 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
 		readCore(ctx, c, &s)
+		if m.root == Root && s.Service.Running && s.NodeDNS.Enabled {
+			s.NodeDNS.LastResult = readNodeDNSResult(runDir + "/node-dns.result")
+		}
 	}
 	if svc.Installed {
 		if _, err := m.snapshot(c, nil); err != nil {
@@ -183,6 +189,24 @@ func (m *Manager) Execute(ctx context.Context, q Command, upload io.Reader, prog
 	target := targetKernel(c, m.latest.Load())
 	if err := target.check(c, q); err != nil {
 		return err
+	}
+	if q.Action == "delete" && m.dohReference != nil {
+		used, err := m.dohReference(q.ID)
+		if err != nil {
+			return errors.New("读取加密 DNS 配置失败, 请核对后重试")
+		}
+		if used {
+			return errors.New("加密 DNS 正在使用此出口, 请先在 DNS 页面更换出口或停用 DoH")
+		}
+	}
+	if q.Action == "delete" && m.feedReference != nil {
+		used, err := m.feedReference(q.ID)
+		if err != nil {
+			return errors.New("读取域名规则订阅失败, 请核对后重试")
+		}
+		if used {
+			return errors.New("域名规则订阅正在使用此出口, 请先在 DNS 页面更换请求出口")
+		}
 	}
 	if progress == nil {
 		progress = func(Progress) {}
@@ -279,6 +303,7 @@ func changeService(c *Config, action string) error {
 	case "uninstall":
 		c.Enabled, c.Version, c.Previous = false, "", ""
 		c.Kernel, c.PreviousKernel = nil, nil
+		c.ProgramUpdateTarget = ""
 	case "stop":
 		c.Enabled = false
 	case "rollback":

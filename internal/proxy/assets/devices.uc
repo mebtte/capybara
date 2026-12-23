@@ -38,6 +38,23 @@ function proxyDevices(cfg, nets) {
     return {devices, wan};
 }
 
+// 使用 netifd 当前上行接口上的 DNS. 链路本地 IPv6 地址必须带出口设备.
+function wanDNS(nets, wan) {
+    let servers = [];
+    for (let net in nets) {
+        let dev = net.l3_device || net.device;
+        if (!net.up || !dev || dev === "lo" || index(wan, dev) < 0) continue;
+        for (let raw in net["dns-server"] || []) {
+            let ip = iptoarr(raw);
+            if (!ip) continue;
+            let addr = arrtoip(ip);
+            if (match(addr, /^fe[89ab][0-9a-f]:/)) addr += "%" + dev;
+            if (index(servers, addr) < 0) push(servers, addr);
+        }
+    }
+    return servers;
+}
+
 // 仅接受合法的内网邻居. DHCP 为刚接入的设备补齐地址, 已观察到的 MAC 优先于旧租约.
 // 转发时再匹配一次源 MAC 与地址, 避免换网后重复使用旧 IP 的设备继承原策略.
 function proxySources(rows, devices, neighbors, leases, now) {

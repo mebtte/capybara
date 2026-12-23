@@ -8,6 +8,23 @@ const settings = { revision, address: "https://nas.lan/dav/", username: "admin",
 const status = { revision, configured: true, enabled: true, running: false, lastAt: 0, nextAt: 1800000000 };
 const signal = new AbortController().signal;
 
+test("订阅顺序冲突比较两端共同的 ID, 校验上次同步的子集和重复 ID", async t => {
+  const a = { id: revision, name: "一" };
+  const b = { id: "b".repeat(32), name: "二" };
+  const c = { id: "c".repeat(32), name: "三" };
+  const entry = { id: c.id, base: { order: [a] }, local: { order: [a, b] }, remote: { order: [b, a] } };
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json({ ...status, conflicts: [entry] }));
+  assert.deepEqual((await loadSync("subscriptions", signal))?.conflicts, [entry]);
+  await assert.rejects(loadSync("hosts", signal), /响应异常/);
+  for (const bad of [
+    { remote: undefined }, { remote: { order: [a, c] } }, { remote: { order: [a, a] } },
+    { base: { order: [c] } }, { local: { order: [a, null] } }, { local: { order: [a, { ...b, name: "" }] } },
+  ]) {
+    api.mock.mockImplementation(() => Response.json({ ...status, conflicts: [{ ...entry, ...bad }] }));
+    await assert.rejects(loadSync("subscriptions", signal), /响应异常/);
+  }
+});
+
 test("WebDAV 使用同源接口, 测试草稿和保存配置分别提交版本与凭据", async t => {
   for (const address of ["https://user:pass@nas.lan/", "ftp://nas.lan", "https://nas.lan/?token=1", "/dav", "https://nas.lan/#path"]) {
     assert.equal(validAddress(address), false);

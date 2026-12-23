@@ -67,6 +67,25 @@ test("设备列表展示接入点, 信号, 速率, 在线时长和已设置的�
   }
 });
 
+test("设备详情的滚动条贴齐弹窗右侧, 正文保留与标题相同的间距", async t => {
+  const page = await setup(t);
+  await page.evaluate(() => { location.hash = "devices"; });
+  await page.getByRole("button", { name: wifi.hostname, exact: true }).click();
+  await page.locator(".traffic-range").waitFor();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 568 });
+    assert.ok(await page.locator(".device-dialog").evaluate(dialog => {
+      const body = dialog.querySelector(".modal__body")!;
+      const content = dialog.querySelector(".device-details")!.getBoundingClientRect();
+      const header = dialog.querySelector(".modal__header")!.getBoundingClientRect();
+      const box = body.getBoundingClientRect();
+      const scrollbar = box.width - body.clientWidth;
+      return body.scrollHeight > body.clientHeight && Math.abs(box.right - dialog.getBoundingClientRect().right) <= 1
+        && Math.abs(content.right + scrollbar - header.right) <= 1;
+    }), `${width}px`);
+  }
+});
+
 test("速率批量刷新, 打开详情时暂停, 服务异常时保留设备行", async t => {
   const page = await setup(t);
   let polls = 0;

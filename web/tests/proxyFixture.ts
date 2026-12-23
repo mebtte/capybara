@@ -1,4 +1,5 @@
 import type { ProxyState } from "../src/api/proxy.ts";
+import { presets } from "../src/api/dohProviders.ts";
 
 export function proxyState(): ProxyState {
   return {
@@ -23,6 +24,8 @@ export function proxyState(): ProxyState {
       { id: "g1", name: "已失效", revision: "4".repeat(32), strategy: "url-test", members: [{ subscription: "s0", node: "旧节点" }] },
     ],
     devices: [],
+    nodeDNS: { revision: "b".repeat(32), enabled: false, fallback: false, strategy: "ordered", providers: presets.slice(0, 2) },
+    programUpdateRevision: "9".repeat(32),
     rules: { direct: ["example.org"], proxy: ["203.0.113.12"], revision: "5".repeat(32), updateRevision: "6".repeat(32) },
   };
 }

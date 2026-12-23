@@ -7,7 +7,9 @@ import { NodeList } from "./NodeList";
 import { subscriptionRows } from "./nodeRows";
 import { DeleteOutlet, OutletHeader } from "./Outlets";
 import { OutletTabs } from "./OutletTabs";
-import { SubscriptionEditor, updateLabel } from "./SubscriptionEditor";
+import { updateLabel } from "../components/UpdateFrequency";
+import { SubscriptionEditor } from "./SubscriptionEditor";
+import { TrafficEntry } from "./traffic/TrafficEntry";
 import { useOutletOrder } from "./useOutletOrder";
 import type { ProxyPanel } from "./useProxy";
 
@@ -20,8 +22,8 @@ function SubscriptionFacts({ sub }: { sub: Subscription }) {
       <div><dt>上次更新</dt><dd>{date(sub.updatedAt)}</dd></div>
       {sub.autoUpdate && <div><dt>下次更新</dt><dd>{sub.nextAt ? date(sub.nextAt) : "待安排"}</dd></div>}
       {!!sub.expiresAt && <div><dt>到期时间</dt><dd>{date(sub.expiresAt)}</dd></div>}
-      {!!total && <div><dt>剩余流量</dt><dd>{capacity(Math.max(0, total - (used ?? 0)))} / {capacity(total)}</dd></div>}
-      {!total && !!used && <div><dt>已用流量</dt><dd>{capacity(used)}</dd></div>}
+      {!!total && <div><dt>套餐剩余流量</dt><dd>{capacity(Math.max(0, total - (used ?? 0)))} / {capacity(total)}</dd></div>}
+      {!total && !!used && <div><dt>套餐已用流量</dt><dd>{capacity(used)}</dd></div>}
     </dl>
   );
 }
@@ -54,6 +56,7 @@ export function Subscriptions({ panel }: { panel: ProxyPanel }) {
             </div>
           )}>
             {sub && <SubscriptionFacts sub={sub} />}
+            {sub && <TrafficEntry subscription={sub.id} onChange={panel.onChange} />}
             {(sub ? [sub] : subscriptions).map(item => item.error && (
               <p key={item.id} className="text-danger">{!sub && <><bdi>{item.name}</bdi> · </>}{item.error}</p>
             ))}

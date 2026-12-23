@@ -1,6 +1,6 @@
 import { Button, Card, Chip, Spinner } from "@heroui/react";
 import { useState } from "react";
-import { wifiAPI, type WiFiAPI, type WiFiNetwork } from "../api/wifi";
+import { wifiAPI, type WiFiAPI, type WiFiNetwork, type WiFiTrafficScope } from "../api/wifi";
 import { Icon } from "../components/Icon";
 import { useSetting } from "../hooks/useSetting";
 import { RadioDialog } from "./RadioDialog";
@@ -10,6 +10,8 @@ import { WiFiRow } from "./WiFiRow";
 import type { WiFiAction } from "./actions";
 import { WiFiDialog } from "./WiFiDialog";
 import { WiFiHealthDialog } from "./WiFiHealthDialog";
+import { WiFiTraffic } from "./WiFiTraffic";
+import { usageLabel, WiFiTrafficFilter } from "./WiFiTrafficFilter";
 
 interface Props {
   onChange: (session: null) => void;
@@ -20,7 +22,10 @@ type Action = WiFiAction | { kind: "radio"; radio: EditableRadio } | { kind: "he
 
 export function WiFiPage({ onChange, api = wifiAPI }: Props) {
   const [action, setAction] = useState<Action>();
-  // 弹窗期间冻结列表, 让提交结果成为下一次轮询的起点.
+  // 列表和详情共用流量类型, 切换时直接使用本轮快照中的对应统计.
+  const [scope, setScope] = useState<WiFiTrafficScope>("traffic");
+  const filter = { scope, onSelect: setScope };
+  // 编辑和检查期间冻结列表, 让提交结果成为下一次轮询的起点. 流量详情随列表一起刷新.
   const { saved, apply, clear, error, retry } = useSetting(api.loadWiFi, onChange, action ? null : 10_000);
 
   function closeDialog(stale: boolean) {
@@ -44,6 +49,7 @@ export function WiFiPage({ onChange, api = wifiAPI }: Props) {
       <Card className="wifi-list">
         <Card.Header>
           <Card.Title>WiFi 列表 <Chip size="sm" variant="secondary">{networks.length}</Chip></Card.Title>
+          {networks.length > 0 && <WiFiTrafficFilter {...filter} />}
           <Button isDisabled={!radios.length} onPress={() => setAction({ kind: "add" })}>
             <Icon name="plus" />添加 WiFi
           </Button>
@@ -52,10 +58,11 @@ export function WiFiPage({ onChange, api = wifiAPI }: Props) {
           <div>
             <div className="wifi-row wifi-columns">
               <span>名称 / 网段</span><span>频段 / 运行状态</span><span>连接设备</span>
-              <span>加密方式</span><span>访问权限</span><span>操作</span>
+              <span>{usageLabel(scope)}</span><span>加密方式 / 访问权限</span><span>操作</span>
             </div>
             {networks.map(network => (
               <WiFiRow key={network.id} network={network} radios={radios}
+                traffic={<WiFiTraffic network={network} config={saved} filter={filter} />}
                 onCheck={() => setAction({ kind: "health", network })}
                 onEdit={() => setAction({ kind: "edit", network })} />
             ))}

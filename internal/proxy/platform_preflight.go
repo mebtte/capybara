@@ -39,7 +39,7 @@ func platformPreflight(ctx context.Context, c Config) error {
 		return ErrConflict
 	}
 	if c.Version == "" {
-		if err := checkPorts(ctx); err != nil {
+		if err := checkPorts(ctx, servicePorts(c)...); err != nil {
 			return err
 		}
 	}

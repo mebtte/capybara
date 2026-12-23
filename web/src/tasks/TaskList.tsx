@@ -2,6 +2,8 @@ import { Button, Card, Tooltip } from "@heroui/react";
 import { interpreters, type Snapshot, type Summary } from "../api/tasks";
 import { Icon } from "../components/Icon";
 import { RebootNow } from "../reboot/RebootNow";
+import { useSync } from "../webdav/useSync";
+import { BackupPanel } from "./backup/BackupPanel";
 import { describe } from "./plans";
 import { RunStatus } from "./RunStatus";
 import { localTime, RouterTime } from "./Time";
@@ -13,11 +15,14 @@ interface Props {
   refresh: () => void;
   edit: (task: Summary) => void;
   run: (task: Summary) => void;
-  remove: (task: Summary) => void;
+  remove: (task: Summary, backupRevision: string) => void;
 }
 
 export function TaskList({ snapshot, busy, onChange, refresh, edit, run, remove }: Props) {
   const { tasks, timezone, time } = snapshot;
+  const sync = useSync({ resource: "tasks", revision: tasks.map(t => t.revision).join(), busy, onChange });
+  // 删除只绑定打开弹窗时的备份目标, cron 运行状态由备份开关的版本单独核对.
+  const backupRevision = sync.status?.enabled ? sync.status.deleteRevision ?? "" : "";
   return (
     <Card>
       <Card.Header className="task-row">
@@ -73,7 +78,7 @@ export function TaskList({ snapshot, busy, onChange, refresh, edit, run, remove 
                     </Tooltip>
                     <Tooltip delay={400}>
                       <Button size="sm" isIconOnly variant="ghost" aria-label={"删除 " + task.name} className="text-danger"
-                        isDisabled={busy || running} onPress={() => remove(task)}><Icon name="trash" /></Button>
+                        isDisabled={busy || running || !!sync.sending} onPress={() => remove(task, backupRevision)}><Icon name="trash" /></Button>
                       <Tooltip.Content>删除</Tooltip.Content>
                     </Tooltip>
                   </div>
@@ -83,6 +88,7 @@ export function TaskList({ snapshot, busy, onChange, refresh, edit, run, remove 
           })}</tbody>
         </table>
       )}
+      <BackupPanel sync={sync} snapshot={snapshot} onChange={onChange} refresh={refresh} />
     </Card>
   );
 }

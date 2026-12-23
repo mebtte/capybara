@@ -20,7 +20,7 @@
 .wifi-empty svg { width: 36px; height: 36px; stroke-width: 1.4; }
 .wifi-row {
   display: grid;
-  grid-template-columns: minmax(128px, 1.5fr) minmax(132px, 1.1fr) 68px minmax(68px, .7fr) 240px 180px;
+  grid-template-columns: minmax(136px, 1.45fr) minmax(132px, 1fr) 62px 112px minmax(194px, 1.5fr) 180px;
   @apply items-center gap-3 px-3 py-4 wrap-anywhere;
 }
 .wifi-columns { @apply rounded-xl bg-background py-3 text-sm text-muted; }
@@ -35,7 +35,22 @@
 .wifi-band > span:first-child { min-width: 4rem; }
 .wifi-clients { @apply flex items-center gap-1 tabular-nums; }
 .wifi-clients svg { @apply size-4 text-muted; }
-.wifi-policy { display: contents; }
+.wifi-traffic { @apply -ml-2 grid h-auto min-h-9 justify-self-start justify-items-start gap-0 px-2 py-1 text-accent tabular-nums; }
+.wifi-traffic svg { @apply mx-0; }
+.wifi-traffic-label { display: none; }
+.wifi-list .wifi-traffic-filter { @apply mr-auto ml-2; }
+.wifi-traffic-filter .button { @apply gap-1.5; }
+.wifi-traffic-dialog { @apply max-w-2xl; }
+.wifi-traffic-dialog .modal__body { @apply flex flex-col gap-4 tabular-nums; container-type: inline-size; }
+@container (max-width: 540px) {
+  .wifi-list .wifi-traffic-filter { @apply order-last mx-0 mt-1; }
+  .wifi-traffic-filter, .wifi-traffic-dialog .traffic-range { @apply col-span-full w-full; }
+  .wifi-traffic-filter .button { @apply flex-1 px-1; }
+}
+@container (440px < width <= 540px) {
+  .wifi-traffic-dialog .traffic-range .button { @apply flex-1; }
+}
+.wifi-policy { @apply grid gap-1; }
 .wifi-permissions { @apply flex flex-wrap items-center gap-1; }
 .wifi-permissions svg { @apply size-3.5 shrink-0 stroke-2; }
 .wifi-runtime-detail { @apply col-span-full flex flex-wrap items-center gap-2 text-sm text-muted; }
@@ -58,6 +73,9 @@
   .wifi-health { @apply col-span-full mt-1 min-h-10 w-full; }
   .wifi-subnet { grid-area: 2 / 1; margin: 0; }
   .wifi-clients { grid-area: 2 / 2; @apply justify-self-end text-xs text-muted; }
+  .wifi-traffic { grid-template-columns: 1fr auto; @apply col-span-full mx-0 min-h-10 w-full justify-items-end px-0; }
+  .wifi-traffic > :last-child { grid-column: 2; }
+  .wifi-traffic-label { @apply mr-auto flex items-center gap-1 text-muted; }
   .wifi-radio, .wifi-policy { @apply col-span-full flex flex-wrap items-center justify-between gap-2; }
   .wifi-band > span:first-child { min-width: 0; }
   .wifi-policy { @apply mt-1 border-t border-separator pt-3 text-sm; }

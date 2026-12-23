@@ -81,11 +81,26 @@ func scheduledTask(t tasks.Task) bool {
 	return false
 }
 
-// 以完整受管段为唯一生效指针. 只读取本次操作选中的脚本, 保留其余行及管理员的排版.
 func taskEntries(dir, body, only string) ([]taskEntry, error) {
 	var entries []taskEntry
+	err := walkTaskEntries(dir, body, only, func(e taskEntry) error {
+		// 列表和历史只需元数据, 在读取下一条前释放脚本正文.
+		if only == "" {
+			e.Code = ""
+		}
+		entries = append(entries, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// 以完整受管段为唯一生效指针. 只读取本次操作选中的脚本, 保留其余行及管理员的排版.
+func walkTaskEntries(dir, body, only string, visit func(taskEntry) error) error {
 	seen := map[string]bool{}
-	offset := 0
+	offset, end := 0, 0
 	for raw := range strings.SplitAfterSeq(body, "\n") {
 		pos := offset
 		offset += len(raw)
@@ -97,29 +112,28 @@ func taskEntries(dir, body, only string) ([]taskEntry, error) {
 		case strings.HasPrefix(line, taskBegin):
 			id, rev, _ := strings.Cut(strings.TrimPrefix(line, taskBegin), " ")
 			if seen[id] || only != "" && id != only {
-				return nil, ErrCronConflict
+				return ErrCronConflict
 			}
 			t, err := readTask(dir, id, rev)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			block := taskBlock(t)
 			if !strings.HasPrefix(body[pos:], block) {
-				return nil, ErrCronConflict
+				return ErrCronConflict
 			}
-			// 列表、历史和备份只需元数据, 在读取下一条前释放脚本正文.
-			if only == "" {
-				t.Code = ""
+			end = pos + len(block)
+			if err := visit(taskEntry{t, pos, end}); err != nil {
+				return err
 			}
-			entries = append(entries, taskEntry{t, pos, pos + len(block)})
 			seen[id] = true
 		case strings.HasPrefix(line, "# BEGIN capybara-task"), strings.HasPrefix(line, "# END capybara-task"), strings.Contains(line, taskCommand):
-			if len(entries) == 0 || pos >= entries[len(entries)-1].end {
-				return nil, ErrCronConflict
+			if pos >= end {
+				return ErrCronConflict
 			}
 		}
 	}
-	return entries, nil
+	return nil
 }
 
 func currentTask(dir, body, id string) (taskEntry, error) {

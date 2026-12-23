@@ -79,7 +79,7 @@ func replacedBySnapshot(name string) bool {
 		}
 		return taskData.MatchString(base) || webDAVData(base)
 	}
-	return cronTemp.MatchString(name) || slices.Contains(syncJournals, name)
+	return dnsData(name) || cronTemp.MatchString(name) || slices.Contains(syncJournals, name)
 }
 
 func copyNative(ctx context.Context, dst *tar.Writer, root, native string, history historyFiles) error {
@@ -94,8 +94,11 @@ func copyNative(ctx context.Context, dst *tar.Writer, root, native string, histo
 	}
 	defer gz.Close()
 	// 原生清单可能先恢复代理二进制或脚本. 在解包其内容前创建私有目录.
-	if history[proxyConfig] != nil {
-		if err := dst.WriteHeader(&tar.Header{Name: proxyDir[1:] + "/", Typeflag: tar.TypeDir, Mode: 0700}); err != nil {
+	for _, item := range []struct{ dir, config string }{{proxyDir, proxyConfig}, {dnsDir, dnsConfig}} {
+		if history[item.config] == nil {
+			continue
+		}
+		if err := dst.WriteHeader(&tar.Header{Name: item.dir[1:] + "/", Typeflag: tar.TypeDir, Mode: 0700}); err != nil {
 			return err
 		}
 	}
@@ -145,8 +148,8 @@ func checkNative(root string, entries map[string]string) error {
 			return os.ErrInvalid
 		}
 	}
-	// DoH、管理入口和限速脚本已由 keep.d 登记. 新布局还需同时保留链接指向的文件.
-	for _, group := range [][]string{openwrt.DoHAssetPaths, openwrt.AccessAssetPaths, {openwrt.LimitHookPath, openwrt.LimitKeepPath}} {
+	// DoH, 管理入口, WiFi 统计和限速脚本已由 keep.d 登记. 新布局还需同时保留链接指向的文件.
+	for _, group := range [][]string{openwrt.DoHAssetPaths, openwrt.AccessAssetPaths, openwrt.WiFiMeterAssetPaths, {openwrt.LimitHookPath, openwrt.LimitKeepPath}} {
 		for _, name := range group {
 			if _, err := os.Lstat(filepath.Join(root, name)); os.IsNotExist(err) {
 				continue

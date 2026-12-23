@@ -4,6 +4,7 @@ package rulesync
 import (
 	"slices"
 
+	"capybara/internal/dnsrules"
 	"capybara/internal/openwrt"
 )
 
@@ -13,25 +14,33 @@ type item struct {
 }
 
 type Entry struct {
-	Value  string `json:"value,omitempty"`
-	Mode   string `json:"mode,omitempty"`
-	Remark string `json:"remark,omitempty"`
-	Name   string `json:"name,omitempty"`
-	IP     string `json:"ip,omitempty"`
+	DNSRule      dnsrules.Rule         `json:"dnsRule,omitzero"`
+	Subscription dnsrules.Subscription `json:"subscription,omitzero"`
+	Value        string                `json:"value,omitempty"`
+	Mode         string                `json:"mode,omitempty"`
+	Remark       string                `json:"remark,omitempty"`
+	Name         string                `json:"name,omitempty"`
+	IP           string                `json:"ip,omitempty"`
 }
 
 type Conflict struct {
-	ID     string `json:"id"`
-	Base   *Entry `json:"base,omitempty"`
-	Local  *Entry `json:"local,omitempty"`
-	Remote *Entry `json:"remote,omitempty"`
+	ID     string         `json:"id"`
+	Base   *ConflictEntry `json:"base,omitempty"`
+	Local  *ConflictEntry `json:"local,omitempty"`
+	Remote *ConflictEntry `json:"remote,omitempty"`
 }
 
-func entry(r item) *Entry {
+// 顺序作为独立的冲突项展示, 各订阅的内容仍逐条合并.
+type ConflictEntry struct {
+	Entry
+	Order []FeedPosition `json:"order,omitempty"`
+}
+
+func entry(r item) *ConflictEntry {
 	if r.ID == "" {
 		return nil
 	}
-	return &r.Entry
+	return &ConflictEntry{Entry: r.Entry}
 }
 
 func index(rows []item) map[string]item {
@@ -47,13 +56,9 @@ type resolution struct {
 	conflicts []Conflict
 }
 
-func (r *resolution) choose(base, local, remote item) item {
-	id := openwrt.Revision([]item{base, local, remote})
-	r.conflicts = append(r.conflicts, Conflict{id, entry(base), entry(local), entry(remote)})
-	if r.choices[id] == "remote" {
-		return remote
-	}
-	return local
+func (r *resolution) chooseRemote(c Conflict) bool {
+	r.conflicts = append(r.conflicts, c)
+	return r.choices[c.ID] == "remote"
 }
 
 // 两端独立新增同一地址时统一使用远端 ID. 已有记录改名时保留各自身份.
@@ -77,7 +82,7 @@ func alignAdded(base map[string]item, local, remote []item) []item {
 // 对每个稳定 ID 比较三份快照. 零值代表该端没有此条目, 因而可以区分删除与新增.
 func (j Job) merge(base, local, remote []item, choices map[string]string, review bool) ([]item, []Conflict, error) {
 	b := index(base)
-	if !j.hosts {
+	if !j.hosts && !j.feeds {
 		local = alignAdded(b, local, remote)
 	}
 	l, r := index(local), index(remote)
@@ -114,11 +119,18 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 		check(selected[id])
 	}
 	result := resolution{choices: choices}
+	if j.feeds {
+		ids = result.feedOrder(base, local, remote, review)
+	}
 	out := []item{}
 	for _, id := range ids {
 		next := selected[id]
 		if manual[id] {
-			next = result.choose(b[id], l[id], r[id])
+			next = l[id]
+			key := openwrt.Revision([]item{b[id], l[id], r[id]})
+			if result.chooseRemote(Conflict{key, entry(b[id]), entry(l[id]), entry(r[id])}) {
+				next = r[id]
+			}
 		}
 		if next.ID != "" {
 			out = append(out, next)
@@ -139,7 +151,10 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 	if err := j.validate(out); err != nil {
 		return nil, nil, err
 	}
-	// 本机以直连、代理两个列表保存. 同一组内的顺序只影响展示.
+	if j.feeds || j.hosts {
+		return out, nil, nil
+	}
+	// 本机以直连, 代理两个列表保存. 同一组内的顺序只影响展示.
 	slices.SortStableFunc(out, func(a, b item) int {
 		if a.Mode == b.Mode {
 			return 0
@@ -152,7 +167,11 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 	return out, nil, nil
 }
 
-func equalRules(a, b []item) bool {
+func (j Job) equalRules(a, b []item) bool {
+	// 订阅在数组中的位置决定匹配优先级, 写入核验和中断恢复也须核对顺序.
+	if j.feeds {
+		return slices.Equal(a, b)
+	}
 	if len(a) != len(b) {
 		return false
 	}

@@ -3,9 +3,11 @@ package openwrt
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"time"
 
@@ -56,8 +58,16 @@ func (c *Client) activateDoH(ctx context.Context, from, to dohImage, rollback bo
 			return err
 		}
 	}
-	for name, body := range to.Files {
-		if err := c.dohPublish(name, from.Files[name], body); err != nil {
+	// 旧脚本把所有上游视作直连. 升级时先发布能识别出口的脚本,
+	// 回滚到旧版时先恢复原配置, 确保中途断电也能按预期选路.
+	files := slices.Sorted(maps.Keys(dohAssets()))
+	if len(dohTargets(s.Providers)) > 0 {
+		files = append(files, dohFile)
+	} else {
+		files = append([]string{dohFile}, files...)
+	}
+	for _, name := range files {
+		if err := c.dohPublish(name, from.Files[name], to.Files[name]); err != nil {
 			return err
 		}
 	}
@@ -65,11 +75,11 @@ func (c *Client) activateDoH(ctx context.Context, from, to dohImage, rollback bo
 	// 故障期间仍允许用户选择严格加密或允许回退. 这些变更继续由同一批上游的健康检查确认.
 	policyOnly := previous.Enabled && sameDoHResolvers(previous.Config, s.Config) && previous.Fallback != s.Fallback
 	if to.Running {
-		used := 0
+		var used []doh.Provider
 		if from.Running && previous.Enabled {
-			used = len(previous.Providers)
+			used = previous.Providers
 		}
-		if !rollback && !dohPortsFree(used, len(s.Providers)) {
+		if !rollback && !dohPortsFree(used, s.Providers) {
 			return doh.ErrStart
 		}
 		if err := c.startDoH(ctx, to.Boot, s, rollback, policyOnly); err != nil {
@@ -193,8 +203,11 @@ func (c *Client) switchDoHDNS(ctx context.Context, before, next dohUpstream, ver
 	return nil
 }
 
-func dohPortsFree(first, n int) bool {
-	for i := first; i < n; i++ {
+func dohPortsFree(used, next []doh.Provider) bool {
+	for i, provider := range next {
+		if provider.Target != "" || i < len(used) && used[i].Target == "" {
+			continue
+		}
 		addr := "127.0.0.1:" + strconv.Itoa(19553+i)
 		udp, err := net.ListenPacket("udp4", addr)
 		if err != nil {

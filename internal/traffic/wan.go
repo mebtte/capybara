@@ -25,14 +25,14 @@ func captureWAN(ctx context.Context, db *store.Store, o openwrt.WANObservation) 
 		if !o.At.After(h.Base.Observed) || o.At.Format(time.DateOnly) < h.Base.Observed.Format(time.DateOnly) {
 			return false
 		}
-		advanceWAN(h, o)
+		advanceInterface(&h.Base, h.Daily, o)
 		return true
 	})
 }
 
 // 同一内核接口在断线期间保留原基准. 改名后仍按 ifindex 续算,
 // 切到其它已有设备时从新基准开始, 避免重复计入曾经使用过的接口流量.
-func wanIncrement(b *store.WANBaseline, o openwrt.WANObservation) openwrt.Traffic {
+func interfaceIncrement(b *store.WANBaseline, o openwrt.WANObservation) openwrt.Traffic {
 	if b.BootID != o.BootID {
 		b.BootID, b.Device, b.IfIndex = o.BootID, "", 0
 		b.TrafficCounts = store.TrafficCounts{}
@@ -63,14 +63,13 @@ func wanIncrement(b *store.WANBaseline, o openwrt.WANObservation) openwrt.Traffi
 	return add
 }
 
-// 结算和状态预览使用同一规则. 零点任务在 00:00 这一分钟采到的最后一段差值归前一日.
+// WAN 和 WiFi 接口共用日结算和预览规则. 零点任务在 00:00 这一分钟采到的最后一段差值归前一日.
 // 跨过零点后无法按自然日拆分的增量留空, 明确标记受影响日期.
-func advanceWAN(h *store.WANHistory, o openwrt.WANObservation) {
-	b := &h.Base
+func advanceInterface(b *store.WANBaseline, daily map[string]store.WANDay, o openwrt.WANObservation) {
 	today := o.At.Format(time.DateOnly)
 	previous := b.Observed.Format(time.DateOnly)
 	target := today
-	add := wanIncrement(b, o)
+	add := interfaceIncrement(b, o)
 	if b.Observed.IsZero() {
 		b.Started = o.At
 	} else if previous != today {
@@ -78,27 +77,27 @@ func advanceWAN(h *store.WANHistory, o openwrt.WANObservation) {
 		if midnight && previous == o.At.AddDate(0, 0, -1).Format(time.DateOnly) {
 			target = previous
 		} else {
-			markWANGap(h, previous)
+			markInterfaceGap(daily, previous)
 			if !midnight {
-				markWANGap(h, today)
+				markInterfaceGap(daily, today)
 			}
 			add = openwrt.Traffic{}
 		}
 	}
 	b.Observed = o.At
-	day := h.Daily[target]
+	day := daily[target]
 	sum := total{bytes: openwrt.Traffic(day.TrafficCounts)}
 	sum.add(add)
 	day.TrafficCounts = store.TrafficCounts(sum.bytes)
 	day.Incomplete = day.Incomplete || sum.overflow
-	h.Daily[target] = day
-	if _, ok := h.Daily[today]; !ok {
-		h.Daily[today] = store.WANDay{}
+	daily[target] = day
+	if _, ok := daily[today]; !ok {
+		daily[today] = store.WANDay{}
 	}
 }
 
-func markWANGap(h *store.WANHistory, date string) {
-	day := h.Daily[date]
+func markInterfaceGap(daily map[string]store.WANDay, date string) {
+	day := daily[date]
 	day.Incomplete = true
-	h.Daily[date] = day
+	daily[date] = day
 }

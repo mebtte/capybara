@@ -66,7 +66,7 @@ func (c *Client) readDoH(ctx context.Context) (dohSnapshot, error) {
 		}
 		image.Files[path] = value
 		info, err := os.Lstat(c.dohPath(path))
-		if value != content || err != nil || info.Mode() != dohMode(path) {
+		if value != content && !settings.compatibleAsset(path, value) || err != nil || info.Mode() != dohMode(path) {
 			snapshot.Drift = true
 		}
 	}
@@ -126,7 +126,7 @@ func (c *Client) dohStatus(ctx context.Context) (doh.Status, error) {
 			break
 		}
 		status.State, status.Health = health.State, health
-		c.dohMetrics(ctx, health.Results)
+		c.dohMetrics(ctx, settings.Providers, health.Results)
 	}
 	return status, nil
 }
@@ -151,11 +151,7 @@ func (c *Client) DoH(ctx context.Context) (doh.Status, error) {
 	return c.dohStatus(ctx)
 }
 
-func (c *Client) TestDoH(ctx context.Context, req doh.TestRequest) ([]doh.Result, error) {
-	return doh.Test(ctx, req)
-}
-
-// 变更名称和排序时沿用原有服务商. 服务地址与其引导 DNS 一同参与匹配.
+// 变更名称和排序时沿用原有服务商. 同时核对服务地址, 代理出口及引导 DNS.
 func sameDoHResolvers(a, b doh.Config) bool {
 	if len(a.Providers) != len(b.Providers) {
 		return false
@@ -163,7 +159,7 @@ func sameDoHResolvers(a, b doh.Config) bool {
 	for _, p := range a.Providers {
 		found := false
 		for _, q := range b.Providers {
-			if p.URL == q.URL && reflect.DeepEqual(p.Bootstrap, q.Bootstrap) {
+			if p.URL == q.URL && p.Target == q.Target && reflect.DeepEqual(p.Bootstrap, q.Bootstrap) {
 				found = true
 				break
 			}

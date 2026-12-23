@@ -23,6 +23,27 @@ test("预设服务商均可选, 支持额外的自定义服务商和 IPv6 引导
   assert.ok(providerError({ ...custom, url: provider.url }, [provider]));
 });
 
+test("代理服务商可省略引导地址, 直连继续校验地址, 测试和保存保留独立的出口 ID", async t => {
+  const custom = { name: "海外", url: "https://resolver.example/dns-query", target: "s0123456789abcdef", bootstrap: [] };
+  const providers = [provider, { ...presets[3], target: "gfedcba9876543210" }, custom];
+  assert.ok(validProviders(providers));
+  assert.ok(validProviders([{ ...provider, target: "" }]));
+  assert.equal(validProviders([{ ...custom, target: "" }]), false);
+  assert.equal(validProviders([{ ...custom, bootstrap: ["127.0.0.1"] }]), false);
+  assert.equal(validProviders([provider, { ...provider, name: "另一个", target: custom.target }]), false);
+  const sent: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (path: string, options: RequestInit) => {
+    sent.push(JSON.parse(String(options.body)));
+    if (path.endsWith("/test")) return Response.json({ results: [result, result, { reason: "proxy", latencyMs: 0 }] });
+    return Response.json({ state: "failed", reason: "proxy" }, { status: 202 });
+  });
+  const save = { ...command, config: { ...command.config, providers } };
+  assert.equal((await testDoh({ providers }))?.[2].reason, "proxy");
+  assert.equal((await setupDoh(save))?.reason, "proxy");
+  assert.match(setupError("proxy"), /代理出口/);
+  assert.deepEqual(sent, [{ providers }, save]);
+});
+
 test("提交和测试在发出请求前核对地址, 引导 IP, 服务商唯一性和版本", async t => {
   const api = t.mock.method(globalThis, "fetch", async () => Response.json(null));
   for (const patch of [
@@ -30,6 +51,8 @@ test("提交和测试在发出请求前核对地址, 引导 IP, 服务商唯一�
     { url: "https://example.com/#token" }, { url: "https://127.0.0.1/" }, { url: "https://server" },
     { bootstrap: [] }, { bootstrap: ["192.168.1.1"] }, { bootstrap: ["::1"] }, { bootstrap: ["fe80::1"] },
     { bootstrap: ["1.1.1.1", "1.1.1.1"] },
+    { target: "http://127.0.0.1/" }, { target: "s01" }, { target: "h0123456789abcdef" },
+    { target: "g0123456789abcdeZ" }, { target: "DIRECT" }, { target: 1 }, { target: null },
   ]) {
     const providers = [{ ...provider, ...patch }];
     await assert.rejects(testDoh({ providers }), SessionError);

@@ -90,6 +90,23 @@ test("查询只读取本机状态, 检查, 下载和重启只发送指定动作�
   assert.deepEqual(sent, [{ action: "check" }, { action: "download", version: release.latest }, restart]);
 });
 
+test("检查和下载各自提交看到的出口, 直连兼容旧服务, 重启仅确认版本", async t => {
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json(release, { status: 202 }));
+  const check = { action: "check", target: "s0123456789abcdef" } as const;
+  const download = { action: "download", version: release.latest, target: "g0123456789abcdef" } as const;
+  const extra = { url: "https://example.org", password: "private" };
+  await updateStatus({ ...check, ...extra });
+  await updateStatus({ ...download, ...extra });
+  await updateStatus({ action: "check", target: "" });
+  const local = { ...restart, target: check.target };
+  await updateStatus(local);
+  assert.deepEqual(api.mock.calls.map(call => JSON.parse(call.arguments[1].body)), [check, download, { action: "check" }, restart]);
+  api.mock.mockImplementation(() => new Response(null, { status: 424 }));
+  await assert.rejects(updateStatus(check), /更新出口不可用.*Mihomo/);
+  api.mock.mockImplementation(() => Response.json({ ...idle, state: "failed", reason: "proxy" }));
+  assert.match(updateError((await updateStatus())!), /更新出口不可用.*更换出口/);
+});
+
 test("校验更新状态, 版本, 下载字节数及失败原因, 仅展示安全的请求编号", async t => {
   const api = t.mock.method(globalThis, "fetch", async () => Response.json(idle));
   for (const data of [null, {}, { ...idle, state: "unknown" }, { ...idle, state: "available" },

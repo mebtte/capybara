@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { loadDeviceBlocks, type DeviceBlocks } from "../api/deviceBlocks";
-import { deviceName, loadDevices, type Device, type DeviceSnapshot } from "../api/devices";
+import { deviceName, loadDevices, type Device, type DeviceScope, type DeviceSnapshot } from "../api/devices";
 import { message } from "../api/session";
 import { useSetting } from "../hooks/useSetting";
 
@@ -9,6 +9,7 @@ export type DeviceList = ReturnType<typeof useDeviceList>;
 
 export function useDeviceList(active: boolean, onChange: SessionExpired) {
   const [snapshot, setSnapshot] = useState<DeviceSnapshot>();
+  const [scope, setScope] = useState<DeviceScope>("traffic");
   const [offlineOpen, setOfflineOpen] = useState(false);
   const [error, setError] = useState("");
   const [updated, setUpdated] = useState<Date>();
@@ -42,6 +43,7 @@ export function useDeviceList(active: boolean, onChange: SessionExpired) {
       setBlockNames(new Map());
       blocks.clear();
       setSnapshot(undefined);
+      setScope("traffic");
       setError("");
       setUpdated(undefined);
       return;
@@ -117,7 +119,7 @@ export function useDeviceList(active: boolean, onChange: SessionExpired) {
   return {
     rows: snapshot?.devices, routerTime: snapshot?.routerTime, timeZone: snapshot?.timeZone, updated, error, busy, refresh,
     online: snapshot?.devices.filter(row => row.online), offline: snapshot?.devices.filter(row => !row.online),
-    offlineOpen, setOfflineOpen, applyAlias,
+    offlineOpen, setOfflineOpen, applyAlias, scope, setScope,
     blocks, isBlocked, blockTarget, blockNames, rememberBlocked, showBlocks, applyBlocks, closeBlocks: () => setBlockTarget(undefined),
   };
 }

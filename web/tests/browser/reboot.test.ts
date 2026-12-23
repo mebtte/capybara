@@ -26,6 +26,7 @@ async function openTasks(t: TestContext, width: number, task?: Task) {
   await page.route("**/api/session/tasks**", route => {
     const req = route.request();
     const action = new URL(req.url()).pathname.split("/").at(-1);
+    if (action === "backup") return route.fallback();
     const { task } = state;
     if (action === "tasks") return route.fulfill({ json: { ...clock, interpreters: [], tasks: task ? [task] : [] } });
     const body = req.postDataJSON();

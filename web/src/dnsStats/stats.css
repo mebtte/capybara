@@ -1,0 +1,101 @@
+.dns-summary, .dns-rankings {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.dns-summary, .dns-ranking { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
+.doh-card .dns-summary { border-block: 1px solid var(--separator); padding-block: 12px; }
+.dns-heading { display: flex; gap: 8px; font-size: 15px; font-weight: 600; align-items: center; min-height: 32px; }
+.dns-heading svg, .dns-summary .activity { color: var(--accent); }
+.dns-range .button { padding-inline: 12px; }
+.dns-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 4px;
+}
+.dns-metrics[data-doh="true"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.dns-metric.button {
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: start;
+  gap: 4px;
+  height: auto;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--radius);
+  white-space: normal;
+  text-align: left;
+}
+.dns-metric > span { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.dns-metric[aria-pressed="true"] > span { color: var(--accent); }
+.dns-metric svg { width: 16px; height: 16px; flex: none; }
+.dns-metric strong { max-width: 100%; font-weight: 600; font-size: 19px; }
+.dns-no-data { padding-block: 16px; color: var(--muted); text-align: center; }
+.dns-trend { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.dns-readout { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; }
+.dns-readout time { color: var(--muted); }
+.dns-readout span { display: inline-flex; gap: 6px; align-items: center; font-weight: 500; }
+.dns-readout span::before { content: ""; border-radius: 100%; width: 8px; height: 8px; background: currentColor; }
+.dns-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.dns-axis { display: flex; flex-direction: column; margin-block: -8px; justify-content: space-between; text-align: right; }
+.dns-plot {
+  position: relative;
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+  height: 152px;
+}
+.dns-plot:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.dns-grid { position: absolute; inset-inline: 0; border-bottom: 1px dashed var(--separator); }
+.dns-grid:last-of-type { border-bottom-style: solid; }
+.dns-marker { position: absolute; inset-block: 0; border-left: 1px dashed var(--muted); }
+.dns-dot { position: absolute; height: 5px; width: 5px; border-radius: 50%; transform: translate(-50%, -50%); background: currentColor; }
+.dns-current { width: 10px; height: 10px; border: 2px solid var(--surface); }
+.dns-dates { position: relative; height: 16px; grid-column: 2; }
+.dns-dates span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.dns-dates span:first-child { transform: none; }
+.dns-dates span:last-child { transform: translateX(-100%); }
+.dns-dates:last-child { display: none; }
+.dns-rankings { display: flex; flex-wrap: wrap; gap: 24px; padding-top: 16px; border-top: 1px solid var(--separator); }
+.dns-ranking { flex: 1; min-width: 0; }
+.dns-ranking + .dns-ranking { border-left: 1px solid var(--separator); padding-left: 24px; }
+.dns-ranking .host-line { min-height: 32px; }
+.dns-ranking .tabs__tab svg { width: 16px; height: 16px; }
+.dns-rank { display: grid; gap: 14px; }
+.dns-rank li { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; gap: 4px 8px; align-items: baseline; }
+.dns-rank li > div { grid-column: 2 / -1; background: var(--default); border-radius: 8px; height: 5px; overflow: hidden; }
+.dns-rank li i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.dns-ranking + .dns-ranking li i { background: var(--success); }
+@container (max-width: 810px) {
+  .dns-metrics[data-doh="true"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 650px) {
+  .dns-ranking { flex-basis: 100%; }
+  .dns-ranking + .dns-ranking { border: 0; padding-left: 0; padding-top: 16px; border-top: 1px solid var(--separator); }
+}
+@container (max-width: 480px) {
+  .dns-range { width: 100%; }
+  .dns-range .button { flex: 1; padding-inline: 4px; height: 40px; min-width: 0; font-size: 13px; }
+  .dns-metric.button { padding: 10px 6px; }
+  .dns-metric strong { font-size: 15px; }
+  .dns-metric > span { gap: 4px; font-size: 12px; }
+  .dns-readout { font-size: 12px; gap: 4px 12px; }
+  .dns-readout time { width: 100%; }
+  .dns-plot { height: 132px; }
+  .dns-dates { display: none; }
+  .dns-dates:last-child { display: block; }
+}
+@container (max-width: 365px) {
+  .dns-metrics[data-doh="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dns-metric.button { padding: 10px 4px; }
+  .dns-metric strong { font-size: 14px; }
+}

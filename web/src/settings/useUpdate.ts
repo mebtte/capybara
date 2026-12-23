@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { message } from "../api/session";
+import { message, SessionError } from "../api/session";
 import type { UpdateCommand, UpdateStatus } from "../api/update";
 import { followUpdate } from "./followUpdate";
 
-export function useUpdate(onChange: (session: null) => void) {
+export function useUpdate(onChange: (session: null) => void, reloadOutlet: () => void) {
   const [status, setStatus] = useState<UpdateStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const task = useRef<AbortController | null>(null);
   const run = useCallback(async (command?: UpdateCommand) => {
     if (task.current) return;
@@ -14,8 +15,18 @@ export function useUpdate(onChange: (session: null) => void) {
     task.current = controller;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      const result = await followUpdate(command, controller.signal, setStatus);
+      const result = await followUpdate(command, controller.signal, status => {
+        setStatus(status);
+        if (command && status.reason === "proxy") reloadOutlet();
+      }).catch(cause => {
+        if (controller.signal.aborted || !command || !(cause instanceof SessionError) || ![409, 424].includes(cause.status)) throw cause;
+        // 另一端可能更换了更新出口. 同时回读版本与出口, 等待用户核对后再次操作.
+        setNotice(message(cause));
+        reloadOutlet();
+        return followUpdate(undefined, controller.signal, setStatus);
+      });
       if (controller.signal.aborted) return;
       if (result === "expired") return onChange(null);
       if (result === "updated") return location.reload();
@@ -29,7 +40,7 @@ export function useUpdate(onChange: (session: null) => void) {
         setBusy(false);
       }
     }
-  }, [onChange]);
+  }, [onChange, reloadOutlet]);
 
   // 返回设置页时接续后台任务. 首次读取仅查询路由器已有状态.
   useEffect(() => {
@@ -40,5 +51,5 @@ export function useUpdate(onChange: (session: null) => void) {
     };
   }, [run]);
 
-  return { status, busy, error, run };
+  return { status, busy, notice, error, run };
 }

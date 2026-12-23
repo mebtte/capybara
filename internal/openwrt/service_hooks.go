@@ -61,7 +61,8 @@ func hookKeep(original string) string {
 }
 
 func (h serviceHook) content(data string) string {
-	if h.target != h.entry && (h.name == AccessKeepPath && data == accessKeep || h.name == LimitKeepPath && data == limitKeep) {
+	if h.target != h.entry && (h.name == AccessKeepPath && data == accessKeep || h.name == LimitKeepPath && data == limitKeep ||
+		h.name == wifiMeterKeepPath && data == wifiMeterKeep) {
 		return hookKeep(data)
 	}
 	return data
@@ -70,6 +71,8 @@ func (h serviceHook) content(data string) string {
 func (h serviceHook) readFrom(path string, mode managedRead) (string, error) {
 	buf, err := readManagedFile(path, mode, 128<<10, func(data []byte) bool {
 		switch h.name {
+		case wifiMeterNetPath, wifiMeterKeepPath:
+			return validWiFiMeterAsset(h.name, string(data))
 		case LimitHookPath, LimitKeepPath:
 			return ValidLimitAsset(h.name, data)
 		default:

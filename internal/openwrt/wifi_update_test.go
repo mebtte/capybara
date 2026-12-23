@@ -1,6 +1,7 @@
 package openwrt
 
 import (
+	"context"
 	"encoding/json"
 	"os/exec"
 	"slices"
@@ -40,11 +41,11 @@ func TestWiFiUpdateTransaction(t *testing.T) {
 		want   error
 		events string
 	}{
-		{"save", nil, "check commit reload verify"},
+		{"save", nil, "check sample commit reload verify"},
 		{"stale permissions", ErrWiFiConflict, "check"},
 		{"stale shared network", ErrWiFiConflict, "check"},
-		{"external change", ErrWiFiConflict, "check commit verify"},
-		{"reload failure", errUnavailable, "check commit reload rollback reload verify"},
+		{"external change", ErrWiFiConflict, "check sample commit verify"},
+		{"reload failure", errUnavailable, "check sample commit reload rollback reload verify"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			update := WiFiUpdate{
@@ -65,6 +66,7 @@ func TestWiFiUpdateTransaction(t *testing.T) {
 			c := z.fake(t)
 			run := c.run
 			var events []string
+			c.BeforeWiFiCommit = func(context.Context) { events = append(events, "sample") }
 			c.run = func(cmd *exec.Cmd) error {
 				switch strings.Join(cmd.Args, " ") {
 				case "/usr/bin/ucode -e " + wifiWriteCode:

@@ -1,10 +1,34 @@
 import { Label, ProgressBar } from "@heroui/react";
-import type { ProxyState } from "../api/proxy";
+import type { ProxyService, ProxyState } from "../api/proxy";
 import { Icon } from "../components/Icon";
 import { capacity } from "../format";
 
 export function isKernelInstall(task: ProxyState["task"]) {
   return task.action === "install" || task.action === "upload" || task.action === "update";
+}
+
+export function isKernelUpdate(task: ProxyState["task"]) {
+  return task.action === "check-update" || task.action === "update";
+}
+
+export function isKernelTask(task: ProxyState["task"]) {
+  return isKernelInstall(task) || isKernelUpdate(task) || task.action === "rollback" || task.action === "uninstall";
+}
+
+export function updateImpact({ enabled, version }: ProxyService) {
+  const change = enabled ? "更新时会重启代理服务, 连接可能短暂中断." : "更新后代理保持停用.";
+  return `${change} 更新后可回退到 ${version}.`;
+}
+
+export function KernelDownload({ service: { downloadUrl } }: { service: ProxyService }) {
+  if (!downloadUrl) return null;
+  return (
+    <p className="text-muted">可从 GitHub 下载原始压缩包后手动上传.{" "}
+      <a className="inline-block max-w-full" href={downloadUrl} target="_blank" rel="noreferrer">
+        下载 {downloadUrl.split("/").at(-1)}
+      </a>
+    </p>
+  );
 }
 
 export function KernelProgress({ task, service }: Pick<ProxyState, "task" | "service">) {

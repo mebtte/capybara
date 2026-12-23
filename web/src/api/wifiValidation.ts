@@ -167,7 +167,7 @@ export function wiFiError(input: WiFiInput, config?: WiFiConfig): string {
   if (input.enabled !== undefined && typeof input.enabled !== "boolean") return "请选择是否启用 WiFi";
   if (typeof input.internet !== "boolean") return "请选择是否允许访问公网";
   if (input.lan !== undefined && typeof input.lan !== "boolean") return "请选择是否允许与有线 LAN 互访";
-  if (input.admin !== undefined && typeof input.admin !== "boolean") return "请选择是否允许访问管理页和 SSH";
+  if (input.admin !== undefined && typeof input.admin !== "boolean") return "请选择是否允许访问管理页";
   if (input.limit !== undefined && !validRateLimit(input.limit)) return "请核对 WiFi 限速";
   return "";
 }

@@ -51,20 +51,24 @@ func (s *Store) SetTrafficReset(ctx context.Context, mac string, reset TrafficRe
 		return err
 	}
 	defer tx.Rollback()
+	if err := setTrafficReset(ctx, tx, mac, reset); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func setTrafficReset(ctx context.Context, tx *sql.Tx, mac string, reset TrafficReset) error {
 	// 采样损坏时仅登记请求. 保留已归档的每日统计, 等首份通过落盘检查的样本到达后一起提交.
 	if !reset.Pending {
 		if err := clearTrafficHistory(ctx, tx, mac); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO traffic_resets(mac,reset_at,reset_day,upload,download,pending) VALUES(?,?,?,?,?,?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO traffic_resets(mac,reset_at,reset_day,upload,download,pending) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(mac) DO UPDATE SET reset_at=excluded.reset_at, reset_day=excluded.reset_day,
 		upload=excluded.upload, download=excluded.download, pending=excluded.pending`,
 		mac, reset.At, reset.Day, trafficBytes(reset.Upload), trafficBytes(reset.Download), reset.Pending)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 // 恢复采样时原子比对全部旧值, 保护用户在查询期间发起的新重置.
@@ -157,6 +161,9 @@ func readTrafficResets(ctx context.Context, q interface {
 }
 
 func clearTrafficHistory(ctx context.Context, tx *sql.Tx, mac string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM device_meter_counts WHERE day>'' AND mac=?", mac); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM traffic_daily WHERE mac=?", mac); err != nil {
 		return err
 	}

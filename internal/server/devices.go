@@ -9,6 +9,7 @@ import (
 
 	"capybara/internal/openwrt"
 	"capybara/internal/store"
+	"capybara/internal/traffic"
 )
 
 func (a *api) devices(w http.ResponseWriter, r *http.Request) {
@@ -37,18 +38,28 @@ func (a *api) devices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// 全部设备共用一次采样. 给可选的流量服务单独限时, 超时后仍返回设备信息.
-	var totals map[string]uint64
+	var totals, internet, lan map[string]uint64
 	if len(rows) > 0 {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		totals = a.traffic.SevenDayTotals(ctx, a.router, rows)
+		if window, err := traffic.MeterWindow(ctx, a.router, a.db, ""); err == nil {
+			if window != nil {
+				totals = window.SevenDays(rows, "")
+				internet = window.SevenDays(rows, "trafficInternet")
+				lan = window.SevenDays(rows, "trafficLAN")
+			} else {
+				totals = a.traffic.SevenDayTotals(ctx, a.router, rows)
+			}
+		}
 		cancel()
 	}
 	writeJSON(w, struct {
-		Devices    []openwrt.Device  `json:"devices"`
-		RouterTime string            `json:"routerTime,omitempty"`
-		TimeZone   string            `json:"timeZone,omitempty"`
-		Traffic7d  map[string]uint64 `json:"traffic7d,omitempty"`
-	}{rows, routerTime, zone, totals})
+		Devices           []openwrt.Device  `json:"devices"`
+		RouterTime        string            `json:"routerTime,omitempty"`
+		TimeZone          string            `json:"timeZone,omitempty"`
+		Traffic7d         map[string]uint64 `json:"traffic7d,omitempty"`
+		TrafficInternet7d map[string]uint64 `json:"trafficInternet7d,omitempty"`
+		TrafficLAN7d      map[string]uint64 `json:"trafficLAN7d,omitempty"`
+	}{rows, routerTime, zone, totals, internet, lan})
 }
 
 // 读取列表与清理共用同一份 MAC 视图. 自动识别的设备名仅用于展示.

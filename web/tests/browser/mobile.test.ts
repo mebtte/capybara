@@ -555,14 +555,14 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
 test("短屏编辑表单可滚动到末尾并操作, 关闭后继续浏览", async t => {
   const page = await phone(t, 740, 320);
   for (const [title, trigger] of [
-    ["DNS", "添加 host"], ["WiFi", "添加 WiFi"], ["WiFi", "客厅 编辑 WiFi"], ["WiFi", "radio0 编辑网卡"],
+    ["DNS", "添加规则"], ["WiFi", "添加 WiFi"], ["WiFi", "客厅 编辑 WiFi"], ["WiFi", "radio0 编辑网卡"],
     ["系统", "编辑系统时区"], ["设置", "编辑运行端口"],
   ]) {
     await navigate(page, title);
     await button(page, trigger).tap();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
-    if (trigger === "添加 WiFi") await dialog.getByText("允许访问管理页和 SSH").tap();
+    if (trigger === "添加 WiFi") await dialog.getByText("允许访问管理页", { exact: true }).tap();
     // 验证操作区可以实际滚入弹窗, 避免只检查 DOM 中是否存在按钮.
     const cancel = dialog.getByText("取消", { exact: true });
     await cancel.scrollIntoViewIfNeeded();
@@ -587,7 +587,7 @@ test("编辑时可用高度缩小, 保留输入并可操作表单末尾的开关
   await page.setViewportSize({ width: 320, height: 280 });
   assert.equal(await name.inputValue(), "Guest");
   assert.ok(await name.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16));
-  await dialog.getByText("允许访问管理页和 SSH").tap();
+  await dialog.getByText("允许访问管理页", { exact: true }).tap();
   await dialog.getByText("取消", { exact: true }).tap();
   await dialog.waitFor({ state: "hidden" });
   await button(page, "radio0 编辑网卡").tap();

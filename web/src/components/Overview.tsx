@@ -3,7 +3,6 @@ import { Spinner } from "@heroui/react";
 import { useDeviceList } from "../devices/useDeviceList";
 import { DevicesPage, DeviceActions } from "../devices/DevicesPage";
 import type { Session } from "../api/session";
-import { HostsPage } from "../hosts/HostsPage";
 import { LogActions, LogsPage } from "../logs/LogsPage";
 import { useLogs } from "../logs/useLogs";
 import { SystemPage } from "../system/SystemPage";
@@ -20,7 +19,7 @@ import { Sidebar } from "./Sidebar";
 
 const ProxyPage = lazy(() => import("../proxy/ProxyPage").then(m => ({ default: m.ProxyPage })));
 const TasksPage = lazy(() => import("../tasks/TasksPage"));
-const DohCard = lazy(() => import("../doh/DohCard"));
+const DnsPage = lazy(() => import("../dnsStats/DnsPage"));
 
 interface Props {
   session: Session;
@@ -68,12 +67,9 @@ export default function Overview({ session, onChange }: Props) {
           )}
           {navigation.page === "settings" && <SettingsPage runtimeUser={session.runtimeUser} onChange={onChange} />}
           {navigation.page === "hosts" && (
-            <div className="flex flex-col gap-4">
-              <Suspense fallback={<Spinner className="mx-auto my-10" />}>
-                <DohCard onChange={onChange} />
-              </Suspense>
-              <HostsPage onChange={onChange} />
-            </div>
+            <Suspense fallback={<Spinner className="mx-auto my-10" />}>
+              <DnsPage onChange={onChange} />
+            </Suspense>
           )}
         </div>
       </main>

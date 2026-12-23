@@ -28,7 +28,7 @@ var assets embed.FS
 // 发布构建与侧边栏共用同一个版本标签.
 var version string
 
-const usage = "usage: capybara install | capybara uninstall | capybara [-db path] [-listen address] [config [options] | version | record-shutdown | sample-traffic | archive-traffic | sync-rules | sync-hosts | run-task trigger id revision]"
+const usage = "usage: capybara install | capybara uninstall | capybara [-db path] [-listen address] [config [options] | version | record-shutdown | sample-dns | sample-traffic | archive-traffic | sync-rules | sync-hosts | sync-dns-subscriptions | backup-tasks | update-dns | run-task trigger id revision]"
 
 func main() {
 	flag.Usage = func() {
@@ -69,8 +69,8 @@ func main() {
 
 func run(addr, path string, args []string) error {
 	// 独立执行器只读取已保存版本, 在面板停服和系统重启后仍由 cron 调用.
-	if len(args) == 1 && (args[0] == "sync-rules" || args[0] == "sync-hosts") && addr == "" && path == store.DefaultPath {
-		return syncWebDAV(args[0] == "sync-hosts")
+	if len(args) == 1 && openwrt.IsSyncCommand(args[0]) && addr == "" && path == store.DefaultPath {
+		return syncCommand(args[0])
 	}
 	if len(args) == 4 && args[0] == "run-task" && addr == "" && path == store.DefaultPath {
 		if os.Geteuid() != 0 {
@@ -89,8 +89,9 @@ func run(addr, path string, args []string) error {
 	}
 	shutdown := len(args) == 1 && args[0] == "record-shutdown"
 	archive := len(args) == 1 && args[0] == archiveCommand
+	dnsSample := len(args) == 1 && args[0] == "sample-dns" && addr == ""
 	sample := len(args) == 1 && args[0] == sampleCommand
-	if len(args) > 0 && args[0] != "config" && !shutdown && !archive && !sample {
+	if len(args) > 0 && args[0] != "config" && !shutdown && !archive && !sample && !dnsSample {
 		return errors.New(usage)
 	}
 	// 关机记录在系统已经进入关机流程后执行. 常规启动、配置命令和升级先保护数据库迁移.
@@ -105,6 +106,9 @@ func run(addr, path string, args []string) error {
 		// 命令行也可能是切换文件后的首个进程. 在打开数据库前保证程序目录落盘.
 		if err := update.SyncInstalled(); err != nil {
 			return update.ErrStorage
+		}
+		if dnsSample {
+			return runDNSSample(path)
 		}
 		if sample {
 			return runTrafficSample(path)
@@ -123,6 +127,9 @@ func run(addr, path string, args []string) error {
 			ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
 			defer stop()
 			_ = traffic.CaptureWAN(ctx, device, db)
+			_ = sampleProxyTraffic(ctx, device, db)
+			_ = traffic.SampleWiFi(ctx, device, db)
+			_ = traffic.SampleDeviceMeter(ctx, device, db)
 			return powerErr
 		}
 		return configure(context.Background(), db, args[1:], os.Stdout)

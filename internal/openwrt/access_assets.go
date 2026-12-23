@@ -41,8 +41,8 @@ let lock = fs.open(lockPath, "a", 384);
 if (!lock || !lock.lock("x")) exit(1);
 ` + wifiPolicyCode + accessRuleCode + accessApplyCode
 
-var accessHook = `#!/bin/sh
-# capybara-access-v4
+var accessShell = `#!/bin/sh
+# capybara-access-v5
 (
     /usr/bin/ucode - <<'CAPYBARA_ACCESS'
 let checkOnly = false;
@@ -50,6 +50,8 @@ let checkOnly = false;
 CAPYBARA_ACCESS
 ) || logger -t capybara-access 'Failed to apply management access or WiFi limits'
 `
+
+var accessHook = accessShell + wifiMeterShell
 
 // 试运行通过 nft -c 校验同一份脚本, 真正完成预检后才输出成功值.
 var accessPreflight = "let checkOnly = true;\n" + accessProgram + "\nprint(true);"
@@ -75,6 +77,8 @@ func legacyAccessDeny(content []byte) string {
 		return `drop comment "cb-deny-v2"`
 	case "2e95e4bb0905768be71cec7f6550e4cba13f839dfaed37cc352a2f214a89315a":
 		return `drop comment "cb-deny-v3"`
+	case "09618fc26848cf731fdb299cc801751494c355453844ca3a77871a76adf36a6d":
+		return `drop comment "cb-deny-v4"`
 	}
 	return ""
 }

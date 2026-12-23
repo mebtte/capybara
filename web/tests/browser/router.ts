@@ -1,6 +1,8 @@
 import type { Page } from "playwright";
 import { simulateWiFi } from "../../dev/wifiSimulation.ts";
+import { dnsState, mapped } from "../dnsFixture.ts";
 import { proxyState } from "../proxyFixture.ts";
+import { proxyReport } from "../proxyTrafficFixture.ts";
 import { presets } from "../../src/api/dohProviders.ts";
 
 const routerTime = "2026-12-20T09:10:11+08:00";
@@ -25,9 +27,12 @@ export const session = {
 const responses = {
   proxy: proxyState(),
   "proxy/rules-sync": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
+  "dns-rules": dnsState([mapped("home.lan", "192.168.1.1"), mapped("a".repeat(63) + ".lan", "", ipv6)]),
+  "dns-subscriptions/sync": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
   "hosts/sync": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
   hostname: { hostname: session.system.hostname, configured: session.system.hostname },
   tasks: { time: Date.parse(routerTime) / 1000, timezone: "Asia/Shanghai", interpreters: ["sh"], tasks: [] },
+  "tasks/backup": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
   "power-history": { history: [{ started: routerTime, stopped: null, current: true }] },
   doh: { revision: "c".repeat(32), state: "missing",
     config: { enabled: false, fallback: true, strategy: "auto", providers: presets } },
@@ -76,6 +81,9 @@ export async function openRouter(page: Page, signedIn = true) {
       return signedIn ? route.fulfill({ json: session }) : route.fulfill({ status: 401 });
     }
     if (pathname === "/api/session/tasks/history") return route.fulfill({ json: [] });
+    if (pathname === "/api/session/proxy-traffic" && req.method() === "GET") {
+      return route.fulfill({ json: proxyReport(new URL(req.url()).searchParams) });
+    }
     if (pathname.startsWith("/api/")) {
       const json = data.get(pathname.slice("/api/session/".length));
       return json && req.method() === "GET" ? route.fulfill({ json }) : route.fulfill({ status: 404 });

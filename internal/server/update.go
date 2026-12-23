@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"capybara/internal/diagnostics"
+	"capybara/internal/proxy"
 	"capybara/internal/update"
 )
 
@@ -64,9 +65,20 @@ func (a *api) serviceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var action string
-	var version *string
-	if !readObject(w, r, 256, map[string]any{"action": &action, "version": &optionalField{target: &version}}) {
+	var version, target *string
+	fields := map[string]any{
+		"action": &action, "version": &optionalField{target: &version}, "target": &optionalField{target: &target},
+	}
+	if !readObject(w, r, 256, fields) {
 		return
+	}
+	var expected string
+	if target != nil {
+		if action == "restart" || *target != "" && !proxy.ValidOutletID(*target) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		expected = *target
 	}
 	switch action {
 	case "check":
@@ -84,7 +96,7 @@ func (a *api) serviceUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setAction(w, "service."+action)
-	status, code := a.startUpdate(w, r.Context(), action, version)
+	status, code := a.startUpdate(w, r.Context(), action, version, expected)
 	if code != http.StatusAccepted {
 		w.WriteHeader(code)
 		return
@@ -94,7 +106,7 @@ func (a *api) serviceUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(status)
 }
 
-func (a *api) startUpdate(w http.ResponseWriter, ctx context.Context, action string, version *string) (updateStatus, int) {
+func (a *api) startUpdate(w http.ResponseWriter, ctx context.Context, action string, version *string, target string) (updateStatus, int) {
 	u := &a.updates
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -110,7 +122,8 @@ func (a *api) startUpdate(w http.ResponseWriter, ctx context.Context, action str
 		if !u.status.Supported {
 			return updateStatus{}, http.StatusUnprocessableEntity
 		}
-		if *version != u.release.Version || (action == "download" && u.status.State != "available") ||
+		if *version != u.release.Version || !update.Newer(u.release.Version, u.status.Current) ||
+			(action == "download" && u.status.State != "available") ||
 			(action == "restart" && u.status.State != "ready") {
 			return updateStatus{}, http.StatusConflict
 		}
@@ -119,6 +132,20 @@ func (a *api) startUpdate(w http.ResponseWriter, ctx context.Context, action str
 	mode := sharedChange
 	if action == "restart" {
 		mode = exclusiveChange
+	} else {
+		// 浏览器仅提交看到的出口 ID. 接受任务前核对最新设置, 由服务端生成本机连接参数.
+		endpoint, err := a.proxy.ProgramUpdateProxy(ctx, target)
+		switch {
+		case errors.Is(err, proxy.ErrChanged):
+			return updateStatus{}, http.StatusConflict
+		case errors.Is(err, proxy.ErrBusy):
+			return updateStatus{}, http.StatusServiceUnavailable
+		case err != nil || (endpoint == nil) != (target == ""):
+			return updateStatus{}, http.StatusFailedDependency
+		}
+		if endpoint != nil {
+			ctx = update.WithProxy(ctx, endpoint)
+		}
 	}
 	if u.finishActivity = a.beginActivity(w, mode); u.finishActivity == nil {
 		return updateStatus{}, http.StatusServiceUnavailable
@@ -135,11 +162,11 @@ func (a *api) startUpdate(w http.ResponseWriter, ctx context.Context, action str
 	u.done = make(chan struct{})
 	ctx, u.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	diagnostics.Info(ctx, "service."+action, "started")
-	go a.runUpdate(ctx, action, u.release)
+	go a.runUpdate(ctx, action, u.release, target != "")
 	return u.status, http.StatusAccepted
 }
 
-func (a *api) runUpdate(ctx context.Context, action string, release update.Release) {
+func (a *api) runUpdate(ctx context.Context, action string, release update.Release, proxied bool) {
 	u, updater := &a.updates, a.runtime.Updater
 	start := time.Now()
 	var err error
@@ -164,6 +191,9 @@ func (a *api) runUpdate(ctx context.Context, action string, release update.Relea
 	if err != nil {
 		u.status.State, u.status.RequestID = "failed", diagnostics.RequestID(ctx)
 		u.status.Reason, u.status.Space = updateFailure(err)
+		if proxied && (u.status.Reason == "network" || u.status.Reason == "timeout") {
+			u.status.Reason = "proxy"
+		}
 		diagnostics.Error(ctx, "service."+action, "failed", diagnostics.Reason(u.status.Reason), diagnostics.Elapsed(start))
 	} else if action != "restart" {
 		u.release, u.status.Latest, u.status.Size = release, release.Version, release.Size

@@ -3,13 +3,20 @@ function syncNetwork(action) {
     if (!lock || !lock.lock("x")) exit(1);
     let current = runDir + "/config.json", stamp = runDir + "/applied";
     let dns = runDir + "/dns.json", helper = runDir + "/relay";
+    let nodeDNS = runDir + "/node-dns.json";
+    if (action === "start" || action === "stop") {
+        fs.unlink(runDir + "/dns.ready");
+        fs.unlink(runDir + "/node-dns.result");
+    }
     if (action === "stop") {
         fs.unlink(runDir + "/active");
         applyBatch([], {macs:[]}, false, false, []);
         proxyRoutes(false);
+        meterStop();
         fs.unlink(stamp);
         fs.unlink(current);
         fs.unlink(dns);
+        fs.unlink(nodeDNS);
         fs.unlink(helper);
         return;
     }
@@ -28,12 +35,25 @@ function syncNetwork(action) {
     if (neighbors == null) exit(1);
     let sources = proxySources(conf.devices, env.devices, neighbors, fs.readfile("/tmp/dhcp.leases") || "", time());
     let ports = sort(keys(env.devices)), wan = sort(env.wan);
+    // 订阅初始化发生在内核重载期间, 提前发布独立的解析策略. 续租时单独刷新 WAN DNS.
+    if (conf.nodeDNS?.enabled) {
+        if (!conf.relay) exit(1);
+        let servers = conf.nodeDNS.fallback ? wanDNS(nets, wan) : [];
+        let policy = sprintf("%J", {config:conf.nodeDNS, wan:servers});
+        if (fs.readfile(nodeDNS) !== policy) {
+            save(nodeDNS, policy);
+            fs.unlink(runDir + "/node-dns.result");
+        }
+    } else if (fs.lstat(nodeDNS)) {
+        if (!fs.unlink(nodeDNS)) exit(1);
+        fs.unlink(runDir + "/node-dns.result");
+    }
     // 旧版事务恢复时仍由旧模板中的 Mihomo 监听公网 DNS.
     sources.relay = !!conf.relay;
     let local = sources.relay && length(sources.macs) ? localDNSDomains(cfg) : [];
     let snapshot = sprintf("%J",[ports,wan,sources,conf.template,local]);
     let force = action !== "watch" || fs.readfile(stamp) !== snapshot;
-    if (!force) return;
+    if (!force && (!fs.lstat(runDir + "/meter.helper") || fs.lstat(runDir + "/meter.ready"))) return;
 
     let main = json(fs.readfile(root + "/template.json"));
     // 断电后可能留下不同版本的模板和设备设置, 只允许存在于该模板的完整目标.
@@ -45,7 +65,7 @@ function syncNetwork(action) {
             if (row.mode !== "direct" && !main["x-dns-egress"][row.target]) exit(1);
     } else if (main["x-dns-egress"]) exit(1);
     main.rules = [...sources.rules, ...main.rules];
-    let content = sprintf("%J", main), changed = fs.readfile(current) !== content;
+    let content = meterPrepare(conf, main, sources), changed = fs.readfile(current) !== content;
     let starting = action === "start";
     proxyRoutes(true);
     if (starting || changed || action === "reload" || !fs.lstat(stamp)) {

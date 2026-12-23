@@ -196,7 +196,7 @@ func TestInterruptedHostsAndRetarget(t *testing.T) {
 		}
 	}
 	current, _ := j.state(c)
-	if current.Pending != nil || a.reloads != 1 || !equalRules(current.Base, rows) {
+	if current.Pending != nil || a.reloads != 1 || !j.equalRules(current.Base, rows) {
 		t.Fatal(current, a.reloads)
 	}
 	newDir := newDirectory(t)

@@ -5,14 +5,17 @@ import (
 	"os"
 	"time"
 
+	"capybara/internal/dnsconfig"
+	"capybara/internal/dnsrules/platform"
 	"capybara/internal/openwrt"
 	"capybara/internal/proxy"
 	"capybara/internal/rebootlock"
 	"capybara/internal/rulesync"
+	"capybara/internal/webdav"
 )
 
 // cron 直接调用独立进程, 与面板共用数据目录、写锁和生效核验.
-func syncWebDAV(hosts bool) error {
+func syncCommand(command string) error {
 	if os.Geteuid() != 0 {
 		return os.ErrPermission
 	}
@@ -24,10 +27,29 @@ func syncWebDAV(hosts bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	p := proxy.New()
-	if !hosts && p.Pending() {
+	if command == "sync-rules" && p.Pending() {
 		if err := p.Recover(ctx); err != nil {
 			return err
 		}
 	}
-	return rulesync.New("/", openwrt.New(), p).For(hosts).Auto(ctx)
+	device := openwrt.New()
+	d := dnsconfig.New(dnsconfig.Root, device, p, platform.Apply)
+	p.BindDNSRules(d.UsesOutlet)
+	m := rulesync.New("/", device, p)
+	m.BindDNS(d)
+	switch command {
+	case "backup-tasks":
+		m.BindTasks(openwrt.NewTaskManager(device))
+		return m.Job(webdav.Tasks).Auto(ctx)
+	case "sync-dns-subscriptions":
+		if err := m.Job(webdav.Subscriptions).Auto(ctx); err != nil {
+			return err
+		}
+	case "update-dns":
+	default:
+		return m.For(command == "sync-hosts").Auto(ctx)
+	}
+	refresh, stop := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer stop()
+	return d.Auto(refresh, command == "sync-dns-subscriptions")
 }

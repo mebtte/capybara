@@ -211,7 +211,7 @@ func relayDNSAnswer(query []byte, last byte) []byte {
 func startRelayNode(t *testing.T, cert tls.Certificate, last byte) int {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.Host != "1.1.1.1:443" {
+		if r.Method != http.MethodConnect || r.Host != "1.1.1.1:443" && r.Host != "cloudflare-dns.com:443" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}

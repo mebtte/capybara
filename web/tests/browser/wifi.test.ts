@@ -88,14 +88,14 @@ test("WiFi 显示健康检查和编辑入口, 编辑多项设置只需一次保�
   assert.equal(await rows.getByRole("button", { name: /健康检查$/ }).count(), 2);
   assert.equal(await rows.first().locator(".wifi-permissions .check").count(), 3);
   assert.equal(await rows.last().locator(".wifi-permissions .close").count(), 3);
-  assert.match(await rows.last().textContent() ?? "", /管理页和 SSH 已关闭/);
+  assert.match(await rows.last().textContent() ?? "", /管理页 已关闭/);
   await button("客厅 编辑 WiFi").tap();
   assert.equal(await button("保存").isDisabled(), true);
   await name.fill("新客厅");
   await dialog.getByText("5 GHz", { exact: true }).tap();
-  await dialog.getByText("允许访问管理页和 SSH").tap();
+  await dialog.getByText("允许访问管理页", { exact: true }).tap();
   await dialog.getByText("启用 WiFi", { exact: true }).tap();
-  await dialog.getByText("管理页和 SSH 访问将受影响").waitFor();
+  await dialog.getByText("管理页访问将受影响").waitFor();
   assert.deepEqual(writes, []);
   await button("保存").tap();
   await button("新客厅 编辑 WiFi").waitFor();
@@ -112,29 +112,31 @@ test("WiFi 显示健康检查和编辑入口, 编辑多项设置只需一次保�
 });
 
 for (const width of [320, 1280]) {
-  test(`${width}px 添加和编辑独立 WiFi 时, 管理页和 SSH 共用一个开关`, async t => {
+  test(`${width}px 添加和编辑独立 WiFi 时, 通过管理页开关调整管理权限`, async t => {
     const { rows, dialog, name, button, writes } = await wifi(t, width);
-    const title = "允许访问管理页和 SSH";
+    const title = "允许访问管理页";
     const admin = dialog.getByRole("switch", { name: title, exact: true });
-    const hint = dialog.getByText(/卡皮巴拉, LuCI 和 SSH.*可信网络/);
+    const hint = dialog.getByText("请仅对可信网络开启.", { exact: true });
     await button("添加 WiFi").tap();
     await name.fill("书房");
     await dialog.getByPlaceholder("8 到 63 个 ASCII 字符").fill("example-123");
-    assert.equal(await dialog.getByRole("switch", { name: /管理页|SSH/ }).count(), 1);
+    assert.equal(await dialog.getByRole("switch", { name: /管理页/ }).count(), 1);
     assert.equal(await admin.isChecked(), false);
     await dialog.getByText(title, { exact: true }).tap();
     await hint.waitFor();
     await button("保存并应用").tap();
     const row = rows.filter({ hasText: "书房" });
-    await row.getByText("管理页和 SSH 已开启").waitFor();
+    await row.getByText("管理页 已开启").waitFor();
+    assert.ok(await row.locator(".wifi-permissions .chip").evaluateAll(items =>
+      items.length === 3 && items.every(item => item.getBoundingClientRect().top === items[0].getBoundingClientRect().top)));
     assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth));
     await button("书房 编辑 WiFi").tap();
     assert.equal(await admin.isChecked(), true);
     await hint.waitFor();
     await dialog.getByText(title, { exact: true }).tap();
-    await dialog.getByText("管理页和 SSH 访问将受影响").waitFor();
+    await dialog.getByText("管理页访问将受影响").waitFor();
     await button("保存").tap();
-    await row.getByText("管理页和 SSH 已关闭").waitFor();
+    await row.getByText("管理页 已关闭").waitFor();
     assert.equal(writes.length, 2);
   });
 
@@ -175,27 +177,27 @@ for (const width of [320, 1280]) {
     const api = simulateWiFi(mt6000WithSharedWiFi());
     const { rows, dialog, button, writes } = await wifi(t, width, api);
     const shared = rows.filter({ hasText: "书房" });
-    await shared.getByText("管理页和 SSH 沿用系统规则").waitFor();
-    assert.doesNotMatch(await shared.textContent() ?? "", /管理页和 SSH 已(开启|关闭)/);
+    await shared.getByText("管理页沿用系统规则").waitFor();
+    assert.doesNotMatch(await shared.textContent() ?? "", /管理页 已(开启|关闭)/);
     assert.ok(await shared.evaluate(el => el.scrollWidth <= el.clientWidth));
     await button("书房 编辑 WiFi").tap();
-    await dialog.getByText(/管理页和 SSH 访问沿用 OpenWrt 防火墙规则/).waitFor();
+    await dialog.getByText(/管理页访问沿用 OpenWrt 防火墙规则/).waitFor();
     assert.equal(await dialog.getByLabel("下载限速").count(), 0);
     assert.ok(await button("保存").isDisabled());
     await dialog.getByText("启用独立网段", { exact: true }).tap();
     await dialog.getByLabel("下载限速").waitFor();
     await dialog.getByText(/设备需重新获取 IP 地址/).waitFor();
     await dialog.getByText(/如需继续通过此 WiFi/).waitFor();
-    await dialog.getByText("管理页和 SSH 访问将受影响").waitFor();
-    const admin = dialog.getByRole("switch", { name: "允许访问管理页和 SSH" });
+    await dialog.getByText("管理页访问将受影响").waitFor();
+    const admin = dialog.getByRole("switch", { name: "允许访问管理页" });
     assert.equal(await admin.isChecked(), false);
     const enable = width === 1280;
-    if (enable) await dialog.getByText("允许访问管理页和 SSH", { exact: true }).tap();
+    if (enable) await dialog.getByText("允许访问管理页", { exact: true }).tap();
     assert.deepEqual(writes, []);
     await button("保存").tap();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await api.loadWiFi())!.networks.at(-1)?.adminInherited, undefined);
-    assert.match(await shared.textContent() ?? "", enable ? /管理页和 SSH 已开启/ : /管理页和 SSH 已关闭/);
+    assert.match(await shared.textContent() ?? "", enable ? /管理页 已开启/ : /管理页 已关闭/);
     assert.equal(writes.length, 1);
   });
 }
@@ -430,7 +432,7 @@ test("添加 WiFi 时普通冲突可以继续编辑, 遇到恢复需要重新打
   const save = button("保存并应用");
   for (const [status, message] of recoverySteps) {
     await button("添加 WiFi").tap();
-    assert.equal(await dialog.getByRole("switch", { name: "允许访问管理页和 SSH" }).isChecked(), false);
+    assert.equal(await dialog.getByRole("switch", { name: "允许访问管理页" }).isChecked(), false);
     await name.fill("访客");
     await dialog.getByPlaceholder("8 到 63 个 ASCII 字符").fill("example-123");
     if (status === 424) {

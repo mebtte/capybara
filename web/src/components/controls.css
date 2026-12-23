@@ -3,6 +3,9 @@
 .card__title > svg { @apply size-5 shrink-0 text-accent; }
 .switch__content .label { white-space: nowrap; }
 
+/* 窄屏下空搜索框让出清空按钮的位置, 输入文字后保留浏览器自带操作. */
+.search-input:placeholder-shown::-webkit-search-cancel-button { display: none; }
+
 /* 表单充满可用空间, 把弹窗正文的滚动区域限制在标题和操作之间. */
 .modal__dialog > form { display: flex; flex-direction: column; min-height: 0; }
 .modal__body > * { flex-shrink: 0; }

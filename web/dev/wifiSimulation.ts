@@ -1,12 +1,13 @@
 import { SessionError } from "../src/api/session.ts";
 import {
-  prepareWiFiUpdate, wiFiBandError, wiFiEditError, wiFiError,
+  prepareWiFiUpdate, wiFiBandError, wiFiEditError, wiFiError, wiFiTrafficScopes,
   type WiFiAPI, type WiFiConfig, type WiFiNetwork, type WiFiRef, type WiFiUpdate,
 } from "../src/api/wifi.ts";
 import { activeLimit } from "../src/api/wifiValidation.ts";
 import { bandIDs } from "../src/wifi/bands.ts";
 import { editRadio, mt6000Radios, radioSnapshot, type FiveGHzState } from "./radioSimulation.ts";
 import { simulateHealth } from "./wifiHealth.ts";
+import { wifiTraffic } from "./wifiTraffic.ts";
 
 // 每个独立 WiFi 占用一个 /24 网段, 同名双频共用网关. 删除后可重新分配空闲网段.
 function nextGateway(config: WiFiConfig, action: "wifi" | "wifiEdit"): string {
@@ -22,6 +23,9 @@ const defaults = { revision: "0".repeat(32), disabled: false, canToggle: true, c
 function mt6000(): WiFiConfig {
   return {
     radios: mt6000Radios(),
+    traffic: { home: wifiTraffic(896, 128), iot: wifiTraffic(4, 2) },
+    trafficInternet: { home: wifiTraffic(768, 96), iot: wifiTraffic(0, 0) },
+    trafficLAN: { home: wifiTraffic(128, 32), iot: wifiTraffic(4, 2) },
     networks: [
       {
         ...defaults, id: "home", ssid: "客厅", radio: "radio0", secondary: "radio1",
@@ -38,6 +42,7 @@ function mt6000(): WiFiConfig {
 // 本地调试同时展示独立网段和安装前已桥接 LAN 的热点.
 export function mt6000WithSharedWiFi(): WiFiConfig {
   const config = mt6000();
+  config.traffic!.default_radio1 = wifiTraffic(128, 16, true);
   config.networks.push({
     ...defaults, id: "default_radio1", ssid: "书房", radio: "radio1",
     encryption: "psk2", internet: true, adminInherited: true, connected: 1,
@@ -155,6 +160,7 @@ export function simulateWiFi(hardware: boolean | WiFiConfig = true): WiFiAPI & {
     async deleteWiFi(ref) {
       const item = findManaged(ref, "wifiDelete");
       config.networks = config.networks.filter(n => n !== item);
+      for (const scope of wiFiTrafficScopes) delete config[scope]?.[item.id];
       return snapshot();
     },
     async setWiFiAccess(ref, internet, lan, admin) {

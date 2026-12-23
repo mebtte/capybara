@@ -105,17 +105,17 @@ func groupEmpty(ctx context.Context, secret, target string) bool {
 // dnsmasq 负责本地缓存、分域转发和系统 DoH. 优先使用 UDP, 收到截断应答后通过 TCP 重试.
 func systemDNS(ctx context.Context, packet []byte) []byte {
 	if len(packet) <= 1232 {
-		resp := localQuery(ctx, "udp4", packet)
+		resp := plainQuery(ctx, "udp", "127.0.0.1:53", packet)
 		if h, _, ok := question(resp); ok && !h.Truncated {
 			return resp
 		}
 	}
-	return localQuery(ctx, "tcp4", packet)
+	return plainQuery(ctx, "tcp", "127.0.0.1:53", packet)
 }
 
-func localQuery(ctx context.Context, network string, packet []byte) []byte {
+func plainQuery(ctx context.Context, network, address string, packet []byte) []byte {
 	var d net.Dialer
-	conn, err := d.DialContext(ctx, network, "127.0.0.1:53")
+	conn, err := d.DialContext(ctx, network, address)
 	if err != nil {
 		return nil
 	}
@@ -123,7 +123,7 @@ func localQuery(ctx context.Context, network string, packet []byte) []byte {
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	end, _ := ctx.Deadline()
 	conn.SetDeadline(end)
-	if network == "udp4" {
+	if network == "udp" {
 		if _, err := conn.Write(packet); err != nil {
 			return nil
 		}

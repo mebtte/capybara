@@ -19,8 +19,9 @@ var (
 )
 
 type WiFiConfig struct {
-	Radios   []WiFiRadio   `json:"radios"`
-	Networks []WiFiNetwork `json:"networks"`
+	Radios   []WiFiRadio                  `json:"radios"`
+	Networks []WiFiNetwork                `json:"networks"`
+	Traffic  map[string]WiFiTrafficSample `json:"-"`
 }
 
 type WiFiRadio struct {

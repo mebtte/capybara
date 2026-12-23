@@ -124,6 +124,13 @@ addRuntime(config, wireless);
 printf("%J", config);
 `
 
+// 整点采样和无线重载前只查询热点归属和运行状态.
+const wifiTrafficReadCode = wifiCursor + wifiClientsCode + `
+let config = {radios, networks};
+addRuntime(config, wirelessData(), true);
+printf("%J", config);
+`
+
 const wifiWritePrelude = wifiCursor + `
 let req = json(fs.stdin.read("all"));
 function done(state) { printf("%J", {state}); exit(0); }

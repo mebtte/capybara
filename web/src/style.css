@@ -9,6 +9,7 @@
 @import "./speed/speed.css";
 @import "./hosts/hosts.css";
 @import "./doh/doh.css";
+@import "./dnsStats/stats.css";
 @import "./devices/devices.css";
 @import "./wifi/wifi.css";
 @import "./logs/logs.css";

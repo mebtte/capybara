@@ -64,7 +64,7 @@ export default function TasksPage({ actions, onChange }: Props) {
               onChange={onChange} />
           ) : (
             <TaskList snapshot={snapshot} busy={busy} onChange={onChange} refresh={refresh} edit={detail} run={task => detail(task, true)}
-              remove={task => ask({ action: "delete", task })} />
+              remove={(task, backupRevision) => ask({ action: "delete", task, backupRevision })} />
           )}
           {(!draft || id) && <History key={id} id={id} sequence={sequence} timezone={snapshot.timezone} onChange={onChange} />}
         </>

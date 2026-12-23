@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { loadDeviceRates } from "../api/deviceRates";
+import type { DeviceScope } from "../api/devices";
 import type { Bytes } from "../api/traffic";
 import type { SessionExpired } from "./useDeviceList";
 
 // 列表只轮询一个轻量接口. 弹窗打开或页面隐藏时取消在途请求, 恢复后重新获取.
-export function useDeviceRates(active: boolean, onChange: SessionExpired) {
+export function useDeviceRates(active: boolean, onChange: SessionExpired, scope: DeviceScope) {
   const [rates, setRates] = useState<Map<string, Bytes> | null>();
   useEffect(() => {
+    setRates(undefined);
     if (!active) return;
     let pending: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout>;
@@ -22,7 +24,7 @@ export function useDeviceRates(active: boolean, onChange: SessionExpired) {
       const start = performance.now();
       let delay = 2000;
       try {
-        const next = await loadDeviceRates(AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+        const next = await loadDeviceRates(AbortSignal.any([signal, AbortSignal.timeout(5000)]), scope);
         if (signal.aborted) return;
         if (!next) return onChange(null);
         setRates(next);
@@ -39,6 +41,6 @@ export function useDeviceRates(active: boolean, onChange: SessionExpired) {
       pause();
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [active, onChange]);
+  }, [active, onChange, scope]);
   return rates;
 }

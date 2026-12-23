@@ -2,9 +2,24 @@
 
 ## 设备管理与 DNS
 
-在 "DNS" 页面管理[加密 DNS (DoH)](doh.md)和域名映射. 两项设置独立保存.
+在 "DNS" 页管理[加密 DNS (DoH)](doh.md)和域名规则. 打开 "订阅" 可直接启用[预置去广告规则或添加订阅](dns-subscriptions.md). 点击 "查询规则" 查看某个域名命中的处理方式和来源.
 
-域名映射支持 [WebDAV 双向同步](webdav.md). 同一域名的 IPv4 和 IPv6 记录分别合并, 应用后由 dnsmasq 提供解析.
+展开 "DoH 统计" 查看上游查询, 探测延迟和回退情况. 在 "域名规则" 的 "统计" 中查看查询量, 拦截率和拦截来源. 两处共用 1 小时, 24 小时, 7 天或 30 天的时间选择. 点击指标可切换趋势图, 点击或滑动图表查看各时段的数据. 统计口径和保存范围见[DNS 统计](dns-runtime.md#dns-统计).
+
+在 "自定义" 点击 "添加规则", 选择匹配范围和处理方式, 可填写备注, 逐条启用, 暂停或删除. 搜索框支持域名和备注, 右侧按处理方式筛选.
+
+| 匹配方式 | 以 `ads.example.org` 为例 |
+| --- | --- |
+| 精确匹配 | 仅匹配 `ads.example.org` |
+| 域名及子域名 | 匹配 `ads.example.org`, `img.ads.example.org` 及更深层级 |
+| 仅子域名 | 匹配 `img.ads.example.org` 及更深层级, 保留 `ads.example.org` 自身 |
+
+- IP 映射支持同时填写 IPv4 和 IPv6, 至少填写一个地址. 原有同名的两条地址在页面中合并展示.
+- 域名拦截返回 NXDOMAIN. 域名放行沿用原 DNS 路径. 例如拦截 `ads.example.org` 及子域名后, 可以单独放行 `api.ads.example.org`.
+- 每个域名的每种范围可保存一条规则. 按自定义规则, 自定义订阅, 预置订阅的顺序匹配. 订阅从上到下取首个命中的来源, 同一来源内放行例外优先. 同类规则优先采用更具体的域名, 同名时精确匹配和仅子域名优先于整个域. 详见[匹配顺序](dns-subscriptions.md#匹配顺序).
+- 本地域名, 已有主机记录和分域转发优先由 dnsmasq 处理. 详细范围和排查步骤见[域名规则的运行方式](dns-runtime.md).
+
+自定义规则和自定义订阅分别提供 [WebDAV 双向同步](webdav.md). 每台路由器独立选择预置订阅和下载出口.
 
 在线状态实时合并 hostapd 和 iwinfo 的无线关联, LAN 网桥转发表与邻居表, 再用系统主机名和 DHCP 租约补充信息. 有线设备的显示受网桥学习和老化时间影响. 设备切换随机 MAC 后会作为新设备显示.
 
@@ -31,7 +46,7 @@
 
 - 设备主机名和固定 IPv4 按 MAC 共用 `/etc/config/dhcp` 的 `host` 段. 修改一项时保留另一项和租期. 新建主机名记录沿用动态地址分配. 固定 IP 需要核对网段, 网络地址, 广播地址, 路由器地址, 其他静态绑定, 活跃租约和邻居表.
 - 黑名单和各热点的 [OpenWrt MAC 过滤规则](https://github.com/openwrt/openwrt/blob/openwrt-25.12/package/network/config/wifi-scripts/files/lib/netifd/hostapd.sh#L959-L986) 一起写入 `/etc/config/wireless`. 新增热点或扩展频段时继承名单. 取消拉黑时保留各热点原有的拒绝项. 允许名单或外部过滤文件可能引起冲突.
-- 自定义 DNS 映射写入 `/etc/config/dhcp` 中标记为 `capybara=host-v1` 的全局 `domain` 条目. 名称统一转为小写并去掉末尾的点, 各段长度为 1-63 个字符, 全长最多 253 个字符. 每个名称可分别对应一条 IPv4 和一条 IPv6 记录, 总计最多 256 条.
+- 最多保存 256 条自定义规则. 启用的精确 IP 映射写入 `/etc/config/dhcp` 中标记为 `capybara=host-v1` 的全局 `domain` 条目. 名称统一转为小写并去掉末尾的点, 各段长度为 1-63 个字符, 全长最多 253 个字符. 每个名称可分别对应一条 IPv4 和一条 IPv6 记录, 总计最多 256 个 IP 地址.
 
 自定义 DNS 记录的写入命令超时或返回内容异常时, 卡皮巴拉会回读正式配置. 确认目标已写入后会继续重载 dnsmasq, 检查服务运行状态并核对记录. 用旧版本重试相同内容时只补做重载和核对. 重载失败时, 卡皮巴拉会在记录仍与本次写入一致时尝试恢复原配置.
 
@@ -40,6 +55,8 @@
 同一无线网卡上的热点共用信道, 信道宽度, 最大发射功率和无线模式. OpenWrt 在 `/etc/config/wireless` 中用 `htmode` 合并保存无线模式与信道宽度, 例如 WiFi 6 的 80 MHz 对应 `HE80`. 当前信道, 宽度和发射功率来自 netifd 和 iwinfo. 保存时重新校验网卡配置, 关联热点及信道组合.
 
 SSID 长度为 1-32 个 UTF-8 字节. 加密网络密码为 8-63 个可打印 ASCII 字符. 2.4 GHz 和 5 GHz 默认使用 WPA2+3, 6 GHz 使用 WPA3. 双频热点共用名称, 加密方式和网段. 运行状态由 netifd 和 hostapd 按频段核对, 连接设备按 hostapd 或 iwinfo 的关联列表在热点内按 MAC 去重.
+
+WiFi 列表默认显示每个热点近 7 天的总流量. 列表和详情都可以筛选 "总流量", "公网" 和 "局域网". 点击用量打开 [WiFi 流量](#wifi-流量), 可切换当天, 近 3 天, 近 7 天, 近 30 天和近 90 天, 查看上传, 下载, 合计及每日趋势.
 
 每个新 WiFi 使用独立的 IPv4 /24 网段, 网桥, DHCP 地址池和 [OpenWrt fw4](https://github.com/openwrt/firewall4/blob/master/root/usr/share/firewall4/templates/ruleset.uc) 区域. 各个 WiFi 之间的转发默认拒绝. 同一个 WiFi 内的设备可以互访. 权限分别设置, 更改开关保持原有网段. 新建时默认允许公网访问, 有线 LAN 互访和管理访问默认关闭.
 
@@ -89,7 +106,8 @@ OpenWrt 在开机, 防火墙重载和接口变化时执行下列脚本. 卡皮�
 
 | 脚本 | 配置与作用 |
 | --- | --- |
-| `/etc/hotplug.d/iface/94-capybara-access` | 由 `/etc/config/firewall` 中的三个 `capybara_access_*` include 注册. 管理访问规则, 按 `capybara_wifi_limit` 为独立网桥生成上下行限速规则. |
+| `/etc/hotplug.d/iface/94-capybara-access` | 由 `/etc/config/firewall` 中的三个 `capybara_access_*` include 注册. 管理访问规则, 按 `capybara_wifi_limit` 为独立网桥生成上下行限速规则, 并独立更新热点流量计数器. |
+| `/etc/hotplug.d/net/96-capybara-wifi-traffic` | 网卡新增, 改名和移除时核对热点与无线接口的对应关系, 覆盖网桥持续在线的情况. |
 | `/etc/hotplug.d/iface/95-capybara-limits` | 由 fw4 和接口事件调用. 根据 `/etc/config/capybara` 中最多 256 条 MAC 限速设置, 在内网逻辑接口上通过 [nftables netdev 钩子](https://netfilter.org/projects/nftables/manpage.html#lbAF) 更新 `netdev capybara_limits` 表. |
 
 热点内所有设备和频段共用限速额度, 设备 MAC 限速同时生效. 上下行分别合并计算 IPv4 和 IPv6 流量. 限速使用令牌桶丢弃超额的数据包, 允许短时突发. 覆盖经过内网逻辑接口的流量, 包括访问路由器自身的流量. 同网段直连流量和部分经过 [流量分载](https://docs.kernel.org/networking/nf_flowtable.html) 的流量可能绕过限速.
@@ -107,6 +125,10 @@ nft -n list chain inet fw4 capybara_ssh
 nft -n list table inet capybara_wire
 logread -e capybara-access
 
+# WiFi 公网与局域网双向计数
+nft -n list table netdev capybara_wifi_traffic
+logread -e capybara-wifi-traffic
+
 # 设备限速
 nft -n list table netdev capybara_limits
 logread -e capybara-limits
@@ -114,13 +136,29 @@ logread -e capybara-limits
 
 ## 流量采样与归档
 
-状态页的路由器流量和设备流量均按路由器时区的自然日统计, 每天 00:00 换日. 当天及近 3, 7, 30, 90 天都包含今天, 最多保留 90 天. 开始采样的第一天按实际起算时间展示. 旧周期数据保留原日期并单独标注, 仅供逐日查看. 各档汇总和设备列表排序使用自然日数据.
+路由器, WiFi 和设备流量均按路由器时区的自然日统计, 每天 00:00 换日. 当天及近 3, 7, 30, 90 天都包含今天, 最多保留 90 天. 开始采样的第一天按实际起算时间展示. 旧周期数据保留原日期并单独标注, 仅供逐日查看. 各档汇总和设备列表排序使用自然日数据.
 
-OpenWrt cron 每个整点调用 `/usr/bin/capybara sample-traffic`. 服务启动时建立初始基准, 零点采样结算前一天, 其余整点更新 WAN 基准并补采缺失的设备分界. Web 服务停止后 cron 继续采样. 零点当分钟缺少有效采样, 无法拆分的日期会标为 "数据不完整".
+OpenWrt cron 每个整点调用 `/usr/bin/capybara sample-traffic`. 服务启动时建立初始基准, 零点采样结算前一天, 其余整点更新 WAN 和 WiFi 基准并补采缺失的设备分界. Web 服务停止后 cron 继续采样. 零点当分钟缺少有效采样, 无法拆分的日期会标为 "数据不完整".
 
 ### 路由器流量
 
 状态页默认展示近 7 天. 统计使用 WAN 网络设备的收发字节, 包含路由器自身流量. 接口名称和编号, 系统启动标识及最近读数共同用于识别重启, 断线和接口重建. 接口意外重建或掉电时, 上次采样后尚未保存的字节可能丢失. 页面刷新只在内存中续算当前值, SQLite 保存 1 条采样基准和至多 90 条日统计. 卡片底部单独显示当前 WAN 接口累计值.
+
+### WiFi 流量
+
+每个热点按终端视角计算流量. 热点接收的字节算上传, 发送的字节算下载. 双频合一的热点分别计算两个接口的增量后合计. 设备切换热点时, 已产生的流量归原热点, 后续流量归新热点.
+
+分类使用 [nftables 的 netdev 钩子](https://netfilter.org/projects/nftables/manpage.html) 在每个无线接口独立计数. 上传按目标地址, 下载按来源地址区分. 局域网包含路由器自身地址, 本地 IPv4 和 IPv6 网段, 内网下发的 IPv6 前缀, 私有地址, 链路本地地址, 组播及非 IP 帧. 其余 IP 流量计入公网. 公网值反映终端与公网地址的通信, 可能包含被防火墙拦截的尝试. [硬件分载](https://docs.kernel.org/networking/nf_flowtable.html) 和无线设备内部直转的流量可能绕过计数器.
+
+同一天的分类记录完整时, 总量等于公网与局域网之和. 升级前, 当天中途开始分类或分类计数缺失时, 总量使用[无线接口收发字节](https://docs.kernel.org/networking/statistics.html#procfs). 两种计数对链路层头部的处理可能不同. 分类依赖内核支持 netdev 的 ingress 和 egress 双向计数.
+
+各类历史从首次采样开始. 卡皮巴拉创建的热点使用分组标记关联历史, 改名和切换频段后继续累计. 原有 OpenWrt 热点按命名配置段或匿名段的网卡, 网段和 SSID 组合识别, 身份变化后重新起算.
+
+WiFi 列表刷新时用最新计数预览当天用量. 修改无线配置前补采旧接口, 保存后核对新接口. 突然断电或重建接口时, 上次采样后的部分用量可能丢失. 受影响的时段标注 "数据不完整", 保留已确认的用量. "0 B" 表示确认的零流量, "—" 表示暂时缺少可展示的读数.
+
+### 代理流量
+
+[代理流量](proxy.md#代理流量)按设备和实际使用的订阅分别汇总. 独立代理服务维护 nftables 计数, 复用整点任务结算每日增量. 设备常规流量重置时, 代理流量的历史保留原有日期和数值.
 
 ### 设备流量
 

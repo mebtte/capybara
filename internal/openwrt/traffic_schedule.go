@@ -118,6 +118,10 @@ func CheckTrafficTarget(path string) error {
 	return archiveCommand.checkTarget(path, RootCrontabPath)
 }
 
+func CheckDNSSampleTarget(path string) error {
+	return dnsSampleCommand.checkTarget(path, RootCrontabPath)
+}
+
 // CheckSampleTarget 仅核对采样任务, 允许在没有 nlbwmon 的路由器上记录 WAN.
 func CheckSampleTarget(path string) error {
 	return sampleCommand.checkTarget(path, RootCrontabPath)

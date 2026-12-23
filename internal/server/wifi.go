@@ -77,7 +77,7 @@ func (a *api) serveWiFi(w http.ResponseWriter, r *http.Request, write func(http.
 		config.Networks = []openwrt.WiFiNetwork{}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(config)
+	_ = json.NewEncoder(w).Encode(a.wifiResponse(r, config))
 }
 
 func (a *api) writeWiFi(w http.ResponseWriter, r *http.Request) bool {

@@ -87,6 +87,13 @@ func (a *api) trafficReset(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
+	if handled, err := a.traffic.ResetMeter(r.Context(), a.router, a.db, mac); err != nil {
+		w.WriteHeader(trafficErrorStatus(err))
+		return
+	} else if handled {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	pending, err := a.traffic.Reset(r.Context(), a.router, mac)
 	if err != nil {
 		w.WriteHeader(trafficErrorStatus(err))

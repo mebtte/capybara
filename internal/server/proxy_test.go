@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,11 +17,25 @@ import (
 )
 
 type proxyFixture struct {
-	devices  []proxy.Device
-	action   func(proxy.Command, io.Reader, func(proxy.Progress)) error
-	size     int64
-	pending  bool
-	failures []error
+	usage       proxy.TrafficSnapshot
+	usageErr    error
+	updateProxy func(context.Context, string) (*url.URL, error)
+	devices     []proxy.Device
+	action      func(proxy.Command, io.Reader, func(proxy.Progress)) error
+	size        int64
+	pending     bool
+	failures    []error
+}
+
+func (f *proxyFixture) ProgramUpdateProxy(ctx context.Context, target string) (*url.URL, error) {
+	if f.updateProxy != nil {
+		return f.updateProxy(ctx, target)
+	}
+	return nil, nil
+}
+
+func (f *proxyFixture) Traffic(context.Context) (proxy.TrafficSnapshot, error) {
+	return f.usage, f.usageErr
 }
 
 func (f *proxyFixture) State(context.Context) (proxy.State, error) {

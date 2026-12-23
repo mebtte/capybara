@@ -42,6 +42,9 @@ func fields(data []byte, targets map[string]any) bool {
 }
 
 func (j Job) encode(rows []item) ([]byte, error) {
+	if j.extended() {
+		return j.encodeDNS(rows)
+	}
 	if j.hosts {
 		return json.MarshalIndent(struct {
 			Version int            `json:"version"`
@@ -57,6 +60,17 @@ func (j Job) decode(data []byte) ([]item, error) {
 	}
 	if !utf8.Valid(data) || json.Unmarshal(data, &header) != nil {
 		return nil, errFormat
+	}
+	if j.extended() {
+		if j.hosts && header.Version == 1 {
+			rows, err := (Job{hosts: true}).decode(data)
+			if err != nil {
+				return nil, err
+			}
+			rows = upgradeHosts(rows)
+			return rows, j.validateDNS(rows)
+		}
+		return j.decodeDNS(data)
 	}
 	// 先识别格式版本, 以后各版迁移在此分派. 高版本文件留给新版程序.
 	if header.Version > formatVersion {

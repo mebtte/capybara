@@ -14,6 +14,7 @@ import (
 	"capybara/internal/rebootlock"
 	"capybara/internal/server"
 	"capybara/internal/store"
+	"capybara/internal/traffic"
 	"capybara/internal/update"
 )
 
@@ -164,6 +165,12 @@ func (s startup) run(ctx context.Context, web fs.FS, program *update.Program, fa
 			}
 			return errors.Join(err, program.RefreshInstallation(path))
 		}
+	}
+	device.BeforeWiFiCommit = func(ctx context.Context) {
+		// 采样限时并独立处理, 无线配置继续沿用原有的冲突校验和恢复流程.
+		probe, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_ = traffic.SampleWiFi(probe, device, db)
 	}
 	rt.SampleTraffic = func(ctx context.Context) {
 		if err := sampleTraffic(ctx, device, db); err != nil && ctx.Err() == nil {

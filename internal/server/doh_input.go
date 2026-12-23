@@ -11,6 +11,7 @@ const dohInputLimit = 32 << 10
 
 type dohConfig doh.Config
 type dohProviders []doh.Provider
+type nodeDNSProviders []doh.Provider
 
 // 保存与测试共享严格的服务商字段校验. 把 JSON 中的显式 false 和缺失的回退设置分开.
 func (c *dohConfig) UnmarshalJSON(raw []byte) error {
@@ -26,6 +27,15 @@ func (c *dohConfig) UnmarshalJSON(raw []byte) error {
 }
 
 func (list *dohProviders) UnmarshalJSON(raw []byte) error {
+	return list.decode(raw, true)
+}
+
+func (list *nodeDNSProviders) UnmarshalJSON(raw []byte) error {
+	return (*dohProviders)(list).decode(raw, false)
+}
+
+// 节点和订阅的服务商只接收直连字段, 系统 DoH 允许逐个指定代理出口.
+func (list *dohProviders) decode(raw []byte, allowTarget bool) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if head, err := dec.Token(); err != nil || head != json.Delim('[') {
 		return doh.ErrInvalid
@@ -33,9 +43,13 @@ func (list *dohProviders) UnmarshalJSON(raw []byte) error {
 	*list = dohProviders{}
 	for dec.More() {
 		var p doh.Provider
-		if !decodeFields(dec, map[string]any{
+		fields := map[string]any{
 			"name": (*wifiText)(&p.Name), "url": (*wifiText)(&p.URL), "bootstrap": &p.Bootstrap,
-		}) || p.Bootstrap == nil {
+		}
+		if allowTarget {
+			fields["target"] = &optionalField{(*wifiText)(&p.Target)}
+		}
+		if !decodeFields(dec, fields) || p.Bootstrap == nil {
 			return doh.ErrInvalid
 		}
 		*list = append(*list, p)

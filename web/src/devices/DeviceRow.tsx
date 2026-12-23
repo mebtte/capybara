@@ -24,7 +24,8 @@ export function DeviceRow({ device, list, rate, onOpen }: Props) {
   const policies = devicePolicies(device);
   const uptime = onlineDuration(device);
   const labels = rateLabels(rate);
-  const traffic = device.traffic7d === undefined ? "—" : formatBytes(device.traffic7d);
+  const usage = device[`${list.scope}7d`];
+  const traffic = usage === undefined ? "—" : formatBytes(usage);
   const description = [mac.toUpperCase(), label, address ?? fixedIp, device.ssid,
     device.signal !== null && device.signal + " dBm", online && "在线 " + uptime,
     rate && "下载 " + labels.download + " 上传 " + labels.upload,

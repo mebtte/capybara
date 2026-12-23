@@ -35,10 +35,8 @@ func (m cronManager) reloadTimezone(ctx context.Context) error {
 // 只在存在受管任务时刷新 crond. 守护进程是否运行和开机自启分别记录.
 func (m cronManager) timezoneState(ctx context.Context) (cronState, error) {
 	file, section, err := m.load()
-	syncRules, _ := rulesCommand.present(file.body)
-	syncHosts, _ := hostsCommand.present(file.body)
 	if (err != nil || !section.plan.Enabled) && !strings.Contains(file.body, taskCommand) &&
-		!archiveCommand.present(file.body) && !sampleCommand.present(file.body) && !syncRules && !syncHosts {
+		!archiveCommand.present(file.body) && !sampleCommand.present(file.body) && !dnsSampleCommand.present(file.body) && !hasSyncSchedule(file.body) {
 		return cronState{}, nil
 	}
 	state, err := m.state(ctx)

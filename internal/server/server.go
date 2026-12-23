@@ -10,6 +10,10 @@ import (
 	"time"
 
 	"capybara/internal/diagnostics"
+	"capybara/internal/dnsconfig"
+	"capybara/internal/dnsrules/platform"
+	dnsruntime "capybara/internal/dnsrules/runtime"
+	"capybara/internal/dnsstats"
 	"capybara/internal/openwrt"
 	"capybara/internal/proxy"
 	"capybara/internal/rulesync"
@@ -60,10 +64,15 @@ type router interface {
 }
 
 type api struct {
+	dns          *dnsconfig.Manager
+	dnsStats     dnsstats.Collector
+	dnsTask      dnsTask
+	dnsBlocked   atomic.Bool
 	dohTask      dohTask
 	dohBlocked   atomic.Bool
 	testingDoH   atomic.Bool
 	proxy        proxyManager
+	proxyReads   proxyTrafficReads
 	proxyTask    proxyTask
 	dav          *rulesync.Manager
 	davTasks     syncTasks
@@ -114,6 +123,9 @@ func New(client router, web fs.FS, db *store.Store) Handler {
 
 func NewWithRuntime(client router, web fs.FS, db *store.Store, rt Runtime) Handler {
 	manager := proxy.New()
+	if device, ok := client.(*openwrt.Client); ok {
+		manager.BindDoH(device)
+	}
 	a := &api{
 		runtime: rt, proxy: manager,
 		traffic: traffic.History{Resets: db},
@@ -122,6 +134,16 @@ func NewWithRuntime(client router, web fs.FS, db *store.Store, rt Runtime) Handl
 	}
 	if device, ok := client.(rulesync.Device); ok {
 		a.dav = rulesync.New("/", device, manager)
+		if store, ok := rt.Tasks.(rulesync.TaskStore); ok {
+			a.dav.BindTasks(store)
+		}
+		if native, ok := client.(*openwrt.Client); ok {
+			a.dns = dnsconfig.New(dnsconfig.Root, native, manager, platform.Apply)
+			manager.BindDNSRules(a.dns.UsesOutlet)
+			a.dns.BindLookup(dnsruntime.Explain)
+			a.dnsStats = dnsstats.Collector{Dir: dnsstats.RunDir, Rules: dnsruntime.Stats, DoH: native.SampleDoH}
+			a.dav.BindDNS(a.dns)
+		}
 	}
 	a.updates.init(rt)
 	a.traffic.BeginResetRecovery = func() func() { return a.beginActivity(nil, exclusiveChange) }
@@ -134,9 +156,16 @@ func NewWithRuntime(client router, web fs.FS, db *store.Store, rt Runtime) Handl
 	for _, suffix := range []string{"", "/save", "/delete", "/run", "/reboot", "/detail", "/history", "/output", "/repair", "/preview"} {
 		mux.Handle(tasksPath+suffix, origin.Handler(http.HandlerFunc(a.taskRequest)))
 	}
+	mux.Handle(taskBackupPath, origin.Handler(http.HandlerFunc(a.syncRequest)))
+	mux.Handle(taskRemotePath, origin.Handler(http.HandlerFunc(a.taskRemote)))
+	mux.Handle(taskRestorePath, origin.Handler(http.HandlerFunc(a.taskRemote)))
 	mux.Handle(sessionPath+"/power-history", origin.Handler(http.HandlerFunc(a.powerHistory)))
 	mux.Handle(sessionPath+"/timezone", origin.Handler(a.setting(a.timezone)))
 	mux.Handle(sessionPath+"/hosts", origin.Handler(a.setting(a.hosts)))
+	mux.Handle(dnsStatsPath, origin.Handler(http.HandlerFunc(a.dnsStatsRequest)))
+	mux.Handle(dnsPath, origin.Handler(http.HandlerFunc(a.dnsRequest)))
+	mux.Handle(dnsPath+"/lookup", origin.Handler(http.HandlerFunc(a.dnsLookup)))
+	mux.Handle(feedSyncPath, origin.Handler(http.HandlerFunc(a.syncRequest)))
 	mux.Handle(dohPath, origin.Handler(http.HandlerFunc(a.dohStatus)))
 	mux.Handle(dohPath+"/setup", origin.Handler(http.HandlerFunc(a.dohSetup)))
 	mux.Handle(dohPath+"/test", origin.Handler(http.HandlerFunc(a.dohTest)))
@@ -144,6 +173,7 @@ func NewWithRuntime(client router, web fs.FS, db *store.Store, rt Runtime) Handl
 	mux.Handle(rulesSyncPath, origin.Handler(http.HandlerFunc(a.syncRequest)))
 	mux.Handle(hostsSyncPath, origin.Handler(http.HandlerFunc(a.syncRequest)))
 	mux.Handle(proxyPath, origin.Handler(http.HandlerFunc(a.proxyRequest)))
+	mux.Handle(sessionPath+"/proxy-traffic", origin.Handler(http.HandlerFunc(a.proxyTraffic)))
 	mux.Handle(proxyPath+"/upload", origin.Handler(http.HandlerFunc(a.proxyUpload)))
 	mux.Handle(sessionPath+"/devices", origin.Handler(http.HandlerFunc(a.devices)))
 	mux.Handle(sessionPath+"/device-rates", origin.Handler(http.HandlerFunc(a.deviceRates)))

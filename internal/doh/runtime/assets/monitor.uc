@@ -63,6 +63,22 @@ function readHealth(generation) {
 function record(generation, state, results, last, outage, checkedAt) {
     let now = time(), changed = !last || state !== last.state;
     let health = {generation, state, checkedAt: checkedAt ?? now, changedAt: changed ? now : last.changedAt, results, outage};
+    // 采样每分钟一次, 连续故障时每 10 秒探测一次. 保存最近的轮次汇总和接口切换事件,
+    // 用序号区分同一秒内的状态切换. refresh 沿用旧探测结果, 只记录回退状态.
+    let prior = last && type(last.recent) === "array" && last.epoch && last.serial && last.checkedAt <= now;
+    health.epoch = prior ? last.epoch : now;
+    health.serial = prior ? last.serial + 1 : 1;
+    health.recent = prior ? last.recent : [];
+    let event = {at: now, state, changedAt: health.changedAt, check: checkedAt == null, successes: 0, latencyMs: 0};
+    if (event.check) {
+        for (let r in results) {
+            if (r.reason !== "" || !(r.latencyMs > 0)) continue;
+            event.successes++;
+            event.latencyMs += r.latencyMs;
+        }
+    }
+    push(health.recent, event);
+    while (length(health.recent) > 16) shift(health.recent);
     let tmp = statusFile + ".new", data = sprintf("%J", health);
     // 清理旧版本中断留下的临时文件, 以当前权限重新创建.
     if (fs.lstat(tmp) && !fs.unlink(tmp)) exit(1);

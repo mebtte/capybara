@@ -87,7 +87,7 @@ func backupHistory(root string) (historyFiles, error) {
 
 // 管理员的备份清单可能写的是数据目录的链接, 归档时统一使用实际位置.
 func (files historyFiles) contains(name string) bool {
-	if name == proxyDir && files[proxyConfig] != nil {
+	if name == proxyDir && files[proxyConfig] != nil || name == dnsDir && (files[dnsConfig] != nil || files[dnsDir+"/enhanced"] != nil) {
 		return true
 	}
 	if strings.HasPrefix(name, layout.DataLink+"/") && files[layout.Data+name[len(layout.DataLink):]] != nil {

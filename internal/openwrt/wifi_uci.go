@@ -2,7 +2,9 @@ package openwrt
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -61,8 +63,21 @@ type wifiResult struct {
 }
 
 func (c *Client) WiFi(ctx context.Context) (WiFiConfig, error) {
+	return c.readWiFi(ctx, false)
+}
+
+// WiFiTraffic 在持有无线写锁时也可读取, 以便在重载前保存旧接口的最后一次计数.
+func (c *Client) WiFiTraffic(ctx context.Context) (WiFiConfig, error) {
+	return c.readWiFi(ctx, true)
+}
+
+func (c *Client) readWiFi(ctx context.Context, trafficOnly bool) (WiFiConfig, error) {
+	run, script := c.runWiFiScript, wifiReadCode
+	if trafficOnly {
+		run, script = c.runUCIScript, wifiTrafficReadCode
+	}
 	var cfg wifiSnapshot
-	if err := c.runWiFiScript(ctx, wifiReadCode, nil, &cfg); err != nil {
+	if err := run(ctx, script, nil, &cfg); err != nil {
 		return WiFiConfig{}, err
 	}
 	if cfg.Radios == nil || cfg.Networks == nil {
@@ -89,6 +104,7 @@ func (c *Client) WiFi(ctx context.Context) (WiFiConfig, error) {
 		n := &cfg.Networks[i]
 		n.setRuntime(probe, cfg.Runtime[n.ID])
 	}
+	cfg.sampleTraffic(ctx, c, os.DirFS(filepath.Join(c.wifiRoot, "/")))
 	return cfg.config(), nil
 }
 
@@ -232,6 +248,10 @@ func (c *Client) applyWiFi(ctx context.Context, change wifiChange, manager wifiN
 }
 
 func (c *Client) commitWiFi(ctx context.Context, change wifiChange, manager wifiNetworkManager, journal *wifiJournal) error {
+	// 以旧 UCI 和旧接口的对应关系结算流量, 同时覆盖网卡参数和 MAC 名单触发的重载.
+	if c.BeforeWiFiCommit != nil {
+		c.BeforeWiFiCommit(ctx)
+	}
 	start := time.Now()
 	result, err := c.writeWiFi(ctx, change)
 	// 预检转入恢复流程时没有提交新配置, 恢复结果由原操作记录.

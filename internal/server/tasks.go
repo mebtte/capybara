@@ -12,6 +12,7 @@ import (
 
 	"capybara/internal/openwrt"
 	"capybara/internal/tasks"
+	"capybara/internal/webdav"
 )
 
 const tasksPath = sessionPath + "/tasks"
@@ -133,14 +134,22 @@ func (a *api) taskRequest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result)
 }
 
-func readTaskChange(w http.ResponseWriter, r *http.Request, action string) (*openwrt.TaskChange, bool) {
+type taskInput struct {
+	openwrt.TaskChange
+	backupRevision string
+}
+
+func readTaskChange(w http.ResponseWriter, r *http.Request, action string) (*taskInput, bool) {
 	var id, rev *string
 	var preset, code, interpreter *string
 	var timeout *int
-	var change openwrt.TaskChange
+	var change taskInput
 	var d tasks.Definition
 	fields := map[string]any{"id": &id, "revision": &rev}
 	limit := int64(256)
+	if action == "/delete" {
+		fields["backupRevision"] = &optionalField{&change.backupRevision}
+	}
 	if action == "/save" {
 		limit = 512 << 10
 		fields["timezone"] = &change.Timezone
@@ -153,7 +162,12 @@ func readTaskChange(w http.ResponseWriter, r *http.Request, action string) (*ope
 	if !readObject(w, r, limit, fields) {
 		return nil, false
 	}
-	if id == nil || rev == nil || !(action == "/save" && *id == "" && *rev == "" || tasks.ValidID(*id) && tasks.ValidRevision(*rev)) {
+	if id == nil || rev == nil || change.backupRevision != "" && !openwrt.ValidRevision(change.backupRevision) {
+		w.WriteHeader(400)
+		return nil, false
+	}
+	creating := action == "/save" && *id == "" && *rev == ""
+	if !creating && (!tasks.ValidID(*id) || !tasks.ValidRevision(*rev)) {
 		w.WriteHeader(400)
 		return nil, false
 	}
@@ -199,9 +213,11 @@ func (a *api) taskWrite(w http.ResponseWriter, r *http.Request, action string) {
 	var err error
 	if action == "/run" {
 		result, err = a.runtime.Tasks.Start(ctx, change.ID, change.Revision)
+	} else if action == "/delete" && a.dav != nil {
+		err = a.dav.DeleteTask(ctx, change.ID, change.Revision, change.backupRevision)
 	} else {
 		var saved string
-		saved, err = a.runtime.Tasks.Change(ctx, *change)
+		saved, err = a.runtime.Tasks.Change(ctx, change.TaskChange)
 		if action == "/save" {
 			result = map[string]string{"id": saved}
 		}
@@ -212,6 +228,9 @@ func (a *api) taskWrite(w http.ResponseWriter, r *http.Request, action string) {
 	if err != nil {
 		taskError(w, err)
 		return
+	}
+	if action == "/save" || action == "/delete" {
+		a.syncResource(ctx, webdav.Tasks)
 	}
 	if result == nil {
 		w.WriteHeader(204)

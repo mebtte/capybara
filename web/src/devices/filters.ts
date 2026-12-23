@@ -1,4 +1,4 @@
-import type { Device } from "../api/devices.ts";
+import type { Device, DeviceScope } from "../api/devices.ts";
 
 type Connection = "all" | "wired" | `wifi:${string}`;
 export interface Filters {
@@ -9,7 +9,7 @@ export interface Filters {
 
 export const allDevices: Filters = { connection: "all", search: "", trafficDesc: false };
 
-export function filterDevices(rows: Device[], { connection, search, trafficDesc }: Filters) {
+export function filterDevices(rows: Device[], { connection, search, trafficDesc }: Filters, scope: DeviceScope = "traffic") {
   const term = search.trim().toLowerCase();
   // 按搜索前的列表判断有线分组. 最后一台有线设备离开时回到全部, 保留搜索词.
   if (connection === "wired" && !rows.some(row => row.connection === "wired")) connection = "all";
@@ -29,7 +29,7 @@ export function filterDevices(rows: Device[], { connection, search, trafficDesc 
     if (connection === "all" || connection === group) visible.push(row);
   }
   // 按原始字节数稳定排序. 缺少统计的设备排在零流量之后, 相同数值沿用列表顺序.
-  if (trafficDesc) visible.sort((a, b) => (b.traffic7d ?? -1) - (a.traffic7d ?? -1));
+  if (trafficDesc) visible.sort((a, b) => (b[`${scope}7d`] ?? -1) - (a[`${scope}7d`] ?? -1));
 
   // 搜索时保留已有分组, 刷新时保留选中的 WiFi.
   const networks = Array.from(counts, ([key, count]) => ({

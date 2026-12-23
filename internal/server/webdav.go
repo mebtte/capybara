@@ -15,6 +15,7 @@ import (
 const (
 	webdavPath    = sessionPath + "/webdav"
 	rulesSyncPath = proxyPath + "/rules-sync"
+	feedSyncPath  = sessionPath + "/dns-subscriptions/sync"
 	hostsSyncPath = sessionPath + "/hosts/sync"
 )
 
@@ -83,6 +84,8 @@ func (a *api) webdavSettings(w http.ResponseWriter, r *http.Request) {
 		if err == nil && action == "save" && result.Revision != revision {
 			a.syncAfterSave(r.Context(), false)
 			a.syncAfterSave(r.Context(), true)
+			a.syncResource(r.Context(), webdav.Subscriptions)
+			a.syncResource(r.Context(), webdav.Tasks)
 		}
 	}
 	if err != nil {
@@ -120,12 +123,24 @@ func (a *api) syncRequest(w http.ResponseWriter, r *http.Request) {
 	if !a.authorizeDAV(w, r) {
 		return
 	}
-	hosts := r.URL.Path == hostsSyncPath
-	j := a.dav.For(hosts)
+	resource := webdav.ProxyRules
+	switch r.URL.Path {
+	case taskBackupPath:
+		resource = webdav.Tasks
+	case hostsSyncPath:
+		resource = webdav.Hosts
+	case feedSyncPath:
+		resource = webdav.Subscriptions
+	}
+	j := a.dav.Job(resource)
 	if r.Method == http.MethodPost {
 		var cmd rulesync.Command
 		var choices syncChoices
-		if !readObject(w, r, 64<<10, map[string]any{"action": &cmd.Action, "revision": &cmd.Revision, "choices": &choices}) {
+		fields := map[string]any{"action": &cmd.Action, "revision": &cmd.Revision}
+		if resource != webdav.Tasks {
+			fields["choices"] = &choices
+		}
+		if !readObject(w, r, 64<<10, fields) {
 			return
 		}
 		if !openwrt.ValidRevision(cmd.Revision) {
@@ -133,7 +148,7 @@ func (a *api) syncRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cmd.Choices = choices
-		if err := a.startSync(w, r, hosts, cmd); err != nil {
+		if err := a.startSync(w, r, resource, cmd); err != nil {
 			davError(w, err)
 			return
 		}
@@ -143,6 +158,6 @@ func (a *api) syncRequest(w http.ResponseWriter, r *http.Request) {
 		davError(w, rulesync.ErrStorage)
 		return
 	}
-	status.Running = status.Running || a.davTasks.running(hosts)
+	status.Running = status.Running || a.davTasks.running(resource)
 	writeJSON(w, status)
 }

@@ -4,6 +4,11 @@ function nowMs() {
     return t[0] * 1000 + int(t[1] / 1000000);
 }
 
+// 直连使用独立端口, 代理共用转发器端口并按回环地址选择服务商.
+function endpoint(providers, i) {
+    return providers[i].target ? ["127.0.1." + (i + 1), 19053] : ["127.0.0.1", 19553 + i];
+}
+
 // 固定 A 查询直接发给本地各 DoH 进程, 绕过 dnsmasq 缓存.
 function question() {
     let n = clock(true)[1];
@@ -22,7 +27,8 @@ function probe(providers) {
     let socket = require("socket"), pending = [], results = [], q = question();
     let start = nowMs();
     for (let i = 0; i < length(providers); i++) {
-        let s = socket.connect("127.0.0.1", 19553 + i, {socktype: socket.SOCK_DGRAM});
+        let addr = endpoint(providers, i);
+        let s = socket.connect(addr[0], addr[1], {socktype: socket.SOCK_DGRAM});
         if (s && s.send(q) === length(q)) {
             push(pending, [s, socket.POLLIN, i]);
             push(results, { latencyMs: 0, reason: "timeout" });
@@ -49,5 +55,7 @@ function probe(providers) {
         for (let item in pending) item[1] = socket.POLLIN;
     }
     for (let item in pending) item[0].close();
+    for (let i = 0; i < length(results); i++)
+        if (results[i].reason && providers[i].target) results[i].reason = "proxy";
     return results;
 }

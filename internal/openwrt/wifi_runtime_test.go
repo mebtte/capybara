@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"encoding/json"
+	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -79,8 +80,12 @@ func TestWiFiRuntimeUCI(t *testing.T) {
 		t.Fatal("unexpected wireless reload")
 		return nil
 	})
+	wifiTrafficFiles(t, c)
 	run, bus := c.run, runtimeBus
 	c.run = func(cmd *exec.Cmd) error {
+		if isWiFiMeterRead(cmd) {
+			return errUnavailable
+		}
 		if cmd.Path == "/usr/bin/ucode" {
 			cmd.Args[2] = bus + strings.ReplaceAll(cmd.Args[2], `require("ubus").connect(null, 1)`, "mockBus")
 		}
@@ -96,6 +101,17 @@ func TestWiFiRuntimeUCI(t *testing.T) {
 		if home.Connected != nil || !slices.Equal(home.Runtime, []WiFiBandRuntime{{"radio0", "running", ""}, high}) ||
 			!slices.Equal(guest.Runtime, []WiFiBandRuntime{{"radio0", "unknown", "config_changed"}}) {
 			t.Fatalf("runtime: %+v", cfg.Networks)
+		}
+		// 关联表暂时不可用时, 仍可读取通过接口和 SSID 核对的在线频段.
+		readings := cfg.Traffic[home.ID].Bands
+		if !readings["radio0"].Up || readings["radio1"].Up != (high.State == "running") ||
+			len(cfg.Traffic[guest.ID].Bands) != 0 {
+			t.Fatalf("WiFi traffic: %+v", cfg.Traffic)
+		}
+		quick, err := c.WiFiTraffic(t.Context())
+		if err != nil || quick.Traffic[home.ID].Key != cfg.Traffic[home.ID].Key ||
+			!maps.Equal(quick.Traffic[home.ID].Bands, readings) {
+			t.Fatalf("scheduled WiFi traffic: %+v, %v", quick.Traffic, err)
 		}
 		data, err := json.Marshal(cfg)
 		if err != nil || strings.Contains(string(data), "sensitive") || strings.Contains(string(data), "test-") {

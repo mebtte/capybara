@@ -7,10 +7,6 @@ start_service() {
     umask 077
     mkdir -p /var/run/capybara-proxy || return 1
     /usr/bin/ucode /opt/capybara-proxy/network.uc start || return 1
-    procd_open_instance core
-    procd_set_param command /opt/capybara-proxy/mihomo -d /opt/capybara-proxy/data -f /var/run/capybara-proxy/config.json
-    procd_set_param respawn
-    procd_close_instance
     if [ -s /var/run/capybara-proxy/relay ]; then
         local relay
         relay="$(cat /var/run/capybara-proxy/relay)"
@@ -19,6 +15,24 @@ start_service() {
         procd_set_param respawn
         procd_close_instance
     fi
+    procd_open_instance core
+    procd_set_param env SAFE_PATHS=/var/run/capybara-proxy/picked
+    # procd 并发启动实例. 首次拉取订阅前等到转发器已绑定 TCP 和 UDP.
+    if [ -s /var/run/capybara-proxy/node-dns.json ]; then
+        procd_set_param command /bin/sh -c '
+            count=0
+            while [ ! -s /var/run/capybara-proxy/dns.ready ]; do
+                [ "$count" -lt 10 ] || exit 1
+                sleep 1
+                count=$((count+1))
+            done
+            exec "$@"
+        ' sh /opt/capybara-proxy/mihomo -d /opt/capybara-proxy/data -f /var/run/capybara-proxy/config.json
+    else
+        procd_set_param command /opt/capybara-proxy/mihomo -d /opt/capybara-proxy/data -f /var/run/capybara-proxy/config.json
+    fi
+    procd_set_param respawn
+    procd_close_instance
     procd_open_instance monitor
     procd_set_param command /opt/capybara-proxy/monitor
     procd_set_param respawn

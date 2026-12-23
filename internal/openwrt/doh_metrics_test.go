@@ -18,7 +18,7 @@ func TestDoHMetrics(t *testing.T) {
 		results := []doh.Result{{LatencyMs: 12}, {Reason: "timeout"}, {LatencyMs: 18}}
 		go func() {
 			defer close(done)
-			readDoHMetrics(client, results)
+			readDoHMetrics(client, []doh.Provider{{}, {Target: "s0123456789abcdef"}, {}}, results)
 		}()
 		buf := make([]byte, 512)
 		socket.SetDeadline(time.Now().Add(time.Second))
@@ -35,7 +35,7 @@ func TestDoHMetrics(t *testing.T) {
 		if code == dnsmessage.RCodeSuccess {
 			msg.Answers = []dnsmessage.Resource{{
 				Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type},
-				Body:   &dnsmessage.TXTResource{TXT: []string{"127.0.0.1#19554 0 0", "127.0.0.1#19553 101 3", "192.168.1.1#19555 20 1", "127.0.0.1#19555 0 -1"}},
+				Body:   &dnsmessage.TXTResource{TXT: []string{"127.0.0.1#19554 92 3", "127.0.1.2#19053 0 0", "127.0.0.1#19553 101 3", "192.168.1.1#19555 20 1", "127.0.0.1#19555 0 -1"}},
 			}}
 		}
 		answer, err := msg.Pack()
@@ -63,7 +63,7 @@ func TestDoHMetricsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	items := []doh.Result{{LatencyMs: 8}}
-	New().dohMetrics(ctx, items)
+	New().dohMetrics(ctx, []doh.Provider{{}}, items)
 	if items[0].Queries != nil || items[0].LatencyMs != 8 {
 		t.Fatal(items)
 	}

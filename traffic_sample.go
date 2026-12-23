@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"capybara/internal/openwrt"
+	"capybara/internal/proxy"
 	"capybara/internal/store"
 	"capybara/internal/traffic"
 )
@@ -33,15 +34,29 @@ func runTrafficSample(path string) error {
 	return sampleTraffic(context.Background(), openwrt.New(), db)
 }
 
-// WAN 与设备独立采样. 首次启动建立起点, 后续由整点任务续算, 零点结算前一天.
+func sampleProxyTraffic(ctx context.Context, device *openwrt.Client, db *store.Store) error {
+	return traffic.SampleProxy(ctx, device, db, proxy.ReadTraffic)
+}
+
+// WAN, WiFi, 代理与设备独立采样. 首次启动建立起点, 后续由整点任务续算, 零点结算前一天.
 func sampleTraffic(parent context.Context, device *openwrt.Client, db *store.Store) error {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	wan := make(chan error, 1)
+	wan, wifi, usage := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+	go func() { usage <- sampleProxyTraffic(ctx, device, db) }()
 	go func() { wan <- traffic.CaptureWAN(ctx, device, db) }()
+	go func() {
+		_ = device.SyncWiFiMeter(ctx)
+		wifi <- traffic.SampleWiFi(ctx, device, db)
+	}()
+	meter := make(chan error, 1)
+	go func() {
+		_ = device.SyncDeviceMeter(ctx)
+		meter <- traffic.SampleDeviceMeter(ctx, device, db)
+	}()
 	err := traffic.CaptureDevices(ctx, device, db)
 	if errors.Is(err, openwrt.ErrNLBWMissing) || errors.Is(err, traffic.ErrNotDaily) || errors.Is(err, openwrt.ErrNLBWStopped) {
 		err = nil
 	}
-	return errors.Join(<-wan, err)
+	return errors.Join(<-wan, <-wifi, <-usage, <-meter, err)
 }

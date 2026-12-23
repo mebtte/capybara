@@ -103,7 +103,10 @@ export function useTasks(onChange: (session: null) => void) {
         }
         showTask(current);
       } else {
-        const result = await taskRequest(command.action, { id: task.id, revision: task.revision });
+        const target = { id: task.id, revision: task.revision };
+        const result = command.action === "delete"
+          ? await taskRequest("delete", { ...target, backupRevision: command.backupRevision })
+          : await taskRequest(command.action, target);
         if (!result) return onChange(null);
         if (command.action === "delete") apply({ ...saved, tasks: saved.tasks.filter(t => t.id !== task.id) });
         if (result !== true) apply({ ...saved, tasks: saved.tasks.map(t => t.id === task.id ? { ...t, last: result } : t) });
@@ -113,7 +116,9 @@ export function useTasks(onChange: (session: null) => void) {
       if (created) show();
       setFailure(created ? "任务已保存, 请从任务列表重新加载详情."
         : unknown && command.action === "run" ? "脚本可能已经执行. 请核对最近运行记录后再决定是否重试."
-        : unknown && command.action === "save" ? "保存结果待确认, 请先核对任务列表." : message(cause));
+        : unknown && command.action === "save" ? "保存结果待确认, 请先核对任务列表."
+        : command.action === "delete" && cause instanceof SessionError && cause.status === 412
+          ? "任务或 WebDAV 备份设置已变化, 请核对后重新确认." : message(cause));
       window.scrollTo(0, 0);
     } finally {
       // 恢复读取时刷新系统状态, 过期脚本和时区在编辑器中提示用户核对.

@@ -27,6 +27,8 @@ var (
 )
 
 type Client struct {
+	// 在无线写锁内采集即将重载的接口, 由服务启动时绑定到流量历史库.
+	BeforeWiFiCommit     func(context.Context)
 	eventScope           atomic.Pointer[deviceEventScope]
 	deviceReads          atomic.Int32
 	cpu                  cpuSampler
@@ -41,6 +43,7 @@ type Client struct {
 	limitsCleared        bool
 	dohVerify            func(context.Context) error
 	dohRoot              string
+	dohProxy             DoHProxy
 	limitRoot            string
 	wifiRoot             string
 	// wifiWrites 保护. 等待频段启动时只重查运行状态, 保留正在进行的 DFS 检测.

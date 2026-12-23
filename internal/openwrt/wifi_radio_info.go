@@ -9,9 +9,10 @@ import (
 // 只将公开字段传给 HTTP 层. Before 仅在写入前的预检中存在, 用于检测其它进程的改动.
 type wifiSnapshot struct {
 	WiFiConfig
-	Runtime map[string]map[string]wifiBandSample `json:"runtime"`
-	Details map[string]radioDetail               `json:"details"`
-	Before  string                               `json:"before"`
+	Identities map[string]wifiTrafficIdentity       `json:"identities"`
+	Runtime    map[string]map[string]wifiBandSample `json:"runtime"`
+	Details    map[string]radioDetail               `json:"details"`
+	Before     string                               `json:"before"`
 }
 
 type radioDetail struct {

@@ -39,19 +39,23 @@ func parseWANBytes(r io.Reader, device string) (wanBytes, bool) {
 		if !ok || strings.TrimSpace(name) != device {
 			continue
 		}
-		// 每行依次为 8 项接收统计和 8 项发送统计, 两组的第一项都是累计字节数.
-		fields := strings.Fields(data)
-		if len(fields) < 16 {
-			break
-		}
-		rx, rxErr := strconv.ParseUint(fields[0], 10, 64)
-		tx, txErr := strconv.ParseUint(fields[8], 10, 64)
-		if rxErr == nil && txErr == nil {
-			return wanBytes{rx, tx}, true
-		}
-		break
+		return parseDeviceBytes(data)
 	}
 	return wanBytes{}, false
+}
+
+// /proc/net/dev 每行依次为 8 项接收统计和 8 项发送统计, 两组的第一项都是累计字节数.
+func parseDeviceBytes(data string) (wanBytes, bool) {
+	fields := strings.Fields(data)
+	if len(fields) < 16 {
+		return wanBytes{}, false
+	}
+	rx, rxErr := strconv.ParseUint(fields[0], 10, 64)
+	tx, txErr := strconv.ParseUint(fields[8], 10, 64)
+	if rxErr != nil || txErr != nil {
+		return wanBytes{}, false
+	}
+	return wanBytes{rx, tx}, true
 }
 
 type wanSampler struct {

@@ -65,7 +65,7 @@ export function WebDAVEditor({ saved, close, reload, apply }: Props) {
               {clearing ? (
                 <>
                   <p>确认清除本机保存的地址 <bdi>{saved.address}</bdi> 和登录凭据? 远端文件将保留.</p>
-                  <p className="text-muted">请先关闭分流规则和域名映射中已开启的 WebDAV 同步.</p>
+                  <p className="text-muted">请先关闭定时任务的自动备份, 以及分流规则, 域名规则和自定义订阅的 WebDAV 同步.</p>
                 </>
               ) : (
                 <>
@@ -86,7 +86,7 @@ export function WebDAVEditor({ saved, close, reload, apply }: Props) {
                   </TextField>
                   {saved.address && !same && !invalidAddress && (
                     <p role="status" className="text-warning-soft-foreground bg-warning-soft rounded-lg p-3">
-                      保存后, 已开启同步的内容将与新目录首次合并.
+                      更换地址或用户名时请先关闭定时任务的自动备份. 保存后, 已开启同步的内容将与新目录首次合并.
                     </p>
                   )}
                   <TextField fullWidth type={visible ? "text" : "password"} value={password} isReadOnly={locked}

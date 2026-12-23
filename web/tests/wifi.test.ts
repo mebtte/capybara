@@ -364,6 +364,7 @@ test("校验标识, SSID, 密码, 加密方式和访问权限, 本地拦截无�
   ]) {
     const value = { ...input, ...patch } as WiFiInput;
     assert.ok(wiFiError(value, config));
+    if ("admin" in patch) assert.equal(wiFiError(value, config), "请选择是否允许访问管理页");
     await assert.rejects(addWiFi(value), SessionError);
   }
   for (const patch of [...names, { id: "wifi.0" }, { radio: "@wifi[0]" }, { id: "" }, { revision: "" }, { revision: "stale" }]) {

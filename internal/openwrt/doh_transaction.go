@@ -76,9 +76,14 @@ func (c *Client) withDoHLock(ctx context.Context, cmd *doh.Command) error {
 		install && len(snapshot.Missing) == 0 || !install && len(snapshot.Missing) > 0 && cmd.Action != "disable" {
 		return doh.ErrChanged
 	}
+	outlets, release, err := c.lockDoHProxy(ctx, before.Config, cmd.Config)
+	if err != nil {
+		return err
+	}
+	defer release()
 	// 更换运行中的服务商前, 先通过独立的 HTTPS 请求验证候选. 旧服务在预检期间继续处理查询.
 	if before.Enabled && cmd.Config.Enabled && !sameDoHResolvers(before.Config, cmd.Config) {
-		results, err := c.TestDoH(ctx, doh.TestRequest{Providers: cmd.Config.Providers})
+		results, err := doh.TestWithProxies(ctx, doh.TestRequest{Providers: cmd.Config.Providers}, outlets)
 		if err != nil || !availableDoH(results) {
 			return doh.ErrProbe
 		}

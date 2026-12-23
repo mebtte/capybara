@@ -90,7 +90,7 @@ capybara config -session-ttl 72h
 
 ### WebDAV 同步测试
 
-在项目根目录执行 `go test -race ./internal/webdav ./internal/rulesync ./internal/server ./internal/openwrt ./internal/proxy ./internal/firmware`. 用例通过本机临时 HTTP 服务模拟两台路由器共用一个目录, 覆盖条件写入, 离线删除, 逐条冲突确认, DNS 重载中断, 计划恢复和备份. 前端构建后在 `web` 目录执行 `node --test tests/browser/webdav.test.ts` 检查手机和桌面交互.
+在项目根目录执行 `go test -race ./internal/webdav ./internal/rulesync ./internal/server ./internal/openwrt ./internal/proxy ./internal/firmware`. 用例通过本机临时 HTTP 服务模拟两台路由器共用一个目录, 覆盖条件写入, 离线删除, 逐条冲突确认, DNS 重载中断, 计划恢复和备份. 前端构建后在 `web` 目录执行 `node --test tests/browser/webdav.test.ts tests/browser/taskBackup.test.ts` 检查手机和桌面交互.
 
 在 OpenWrt ARM64 调试机验证独立命令时, 先在开发机编译 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -ldflags="-s -w" -o build/webdav-openwrt.test .`. 将测试程序放到调试虚拟机的私有临时目录, 执行以下命令.
 
@@ -98,7 +98,7 @@ capybara config -session-ttl 72h
 CAPYBARA_TEST_WEBDAV=1 ./webdav-openwrt.test -test.run '^TestWebDAVStandaloneOpenWrt$' -test.timeout=60s -test.v
 ```
 
-[集成测试](../sync_webdav_linux_test.go)为每次调用创建独立进程, 在临时根目录读取整点命令和私有连接设置. 通过回环 WebDAV 服务和真实 UCI 验证下载, 重复执行, 保留管理员记录及上传本机修改. 测试用 dnsmasq 脚本记录重载次数.
+[集成测试](../sync_webdav_linux_test.go)为每次调用创建独立进程, 在临时根目录读取计划命令和私有连接设置. 通过回环 WebDAV 服务和真实 UCI 验证下载, 重复执行, 保留管理员记录及上传本机修改. 测试用 dnsmasq 脚本记录重载次数. 任务备份用例验证独立进程间的上传, 删除回执, 停用后保留副本及逐条恢复. 恢复重启预设后检查原 ID, 关闭的计划, root 任务表和 ubus 调用记录.
 
 ### 代理集成测试
 
@@ -116,9 +116,12 @@ CAPYBARA_TEST_MIHOMO="$PWD/build/mihomo" go test -race ./internal/proxy/... -cou
 - [`TestCoreMihomoSubscriptionAuth`](../internal/proxy/core_auth_test.go) 验证 HTTP Basic Auth 订阅的首次下载, 定时更新, 手动刷新和认证失败后保留节点.
 - [`TestCoreMihomoSubscriptionHours`](../internal/proxy/core_subscription_update_test.go) 用不同缓存时间验证内核启动时按各订阅的更新周期刷新, 并检查手动更新.
 - [`TestCoreMihomoRuleUpdate`](../internal/proxy/core_rule_update_test.go) 模拟规则源直连失败, 验证订阅出口手动更新, 分组出口定时更新和分组变空后保留本地规则.
+- [`TestCoreMihomoNodeDNS`](../internal/proxy/core_node_dns_test.go) 用独立解析器核对订阅首次下载、自动更新、手动更新、节点连接及普通直连域名的解析路径.
 - [`TestCoreMihomoDNSTunnels`](../internal/proxy/core_dns_test.go) 核对两个回环隧道的出口, 以及空分组和未知来源的拒绝行为.
 
-执行 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o build/dns-proxy.test ./internal/proxy`, 将测试程序放到 OpenWrt 调试机的私有临时目录. 在该目录运行 `CAPYBARA_TEST_MIHOMO=/opt/capybara-proxy/mihomo ./dns-proxy.test -test.run '^TestPlatform(DNSRelay|Lifecycle|Netfilter)$' -test.v`. [DNS 转发集成测试](../internal/proxy/relay_linux_test.go)使用独立网络命名空间, 真实 Mihomo 和模拟 HTTPS 上游, 验证切换系统 DNS, 多出口隔离, 本地解析和空分组直连.
+执行 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o build/dns-proxy.test ./internal/proxy`, 将测试程序放到 OpenWrt 调试机的私有临时目录. 在该目录运行 `CAPYBARA_TEST_MIHOMO=/opt/capybara-proxy/mihomo ./dns-proxy.test -test.run '^TestPlatform(NodeDNS|NodeDNSWAN|SystemDoH|DNSRelay|Lifecycle|Netfilter|Traffic)$' -test.v`. [节点与订阅 DNS 测试](../internal/proxy/node_dns_linux_test.go) 使用本地 TLS 证书和独立 WAN DNS 验证顺序切换、全部故障时按需回退及恢复. [DNS 转发集成测试](../internal/proxy/relay_linux_test.go)使用独立网络命名空间, 真实 Mihomo 和模拟 HTTPS 上游, 验证切换系统 DNS, 多出口隔离, 本地解析和空分组直连. [系统 DoH 集成测试](../internal/proxy/doh_linux_test.go) 验证无代理时的失败、按服务商选择出口、dnsmasq 转发、TCP 与 UDP 查询、切换分组和空分组拒绝.
+
+[代理流量集成测试](../internal/proxy/traffic_linux_test.go)使用两个模拟设备和两个含同名节点的订阅, 核对上下行计数, 订阅切换和卡皮巴拉自身的四类用量. 单独编译 `./internal/proxy/meter` 的测试程序后, 设置 `CAPYBARA_TEST_PROXY_METER=1` 并运行 `-test.run '^TestProxyMeterOpenWrt$' -test.v` 可验证已知长度的 UDP 包, 路由掩码冲突和计数表恢复. 这两项测试均在独立网络命名空间内运行.
 
 在隔离的 OpenWrt 测试机上, 按[环境要求](proxy.md#openwrt-环境与排查)安装并启用服务. 用两台 LAN 客户端分别选择全局代理和直连, 对同一公网 HTTP 目标建立新连接, 核对上游代理收到的请求. 停止卡皮巴拉主服务, 重载 fw4, 让设备重新获取地址, 再重启路由器, 每步复查出口和策略路由. 停用代理后确认两台设备均直连.
 

@@ -5,17 +5,56 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
+	"strings"
+
+	"golang.org/x/net/idna"
 )
 
-// 节点和订阅自身的域名由系统解析. 设备侧 DNS 由独立服务按来源和出口处理,
-// Mihomo 只接收真实目标 IP, 避免跨出口共用反向域名映射.
-func configureCoreDNS(main coreMap, c Config) {
+const nodeDNSServer = "127.0.2.1:19053"
+
+// 订阅由 Mihomo 的 DIRECT 出口下载. 只为订阅主机添加精确策略,
+// 节点连接使用专用解析器, 其它直连域名继续由 dnsmasq 处理.
+func configureNodeDNS(dns coreMap, subscriptions []Subscription) error {
+	servers := []string{nodeDNSServer}
+	dns["proxy-server-nameserver"] = servers
+	policy := make(map[string][]string)
+	for _, sub := range subscriptions {
+		u, err := parseSubscriptionURL(sub.URL)
+		if err != nil {
+			return err
+		}
+		if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+			continue
+		}
+		// 与 HTTP 客户端使用同一 IDNA 转换, 防止通配符或逗号扩展策略范围.
+		host, err := idna.Lookup.ToASCII(u.Hostname())
+		host = strings.TrimSuffix(host, ".")
+		if err != nil || host == "" || strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
+			return ErrInvalid
+		}
+		policy[host] = servers
+	}
+	if len(policy) > 0 {
+		dns["nameserver-policy"] = policy
+	}
+	return nil
+}
+
+// 设备侧 DNS 由独立服务按来源和出口处理, 与内核自身的 DNS 配置分开.
+func configureCoreDNS(main coreMap, c Config) error {
 	local := []string{"127.0.0.1:53"}
-	main["dns"] = coreMap{
+	dns := coreMap{
 		"enable": true, "ipv6": true, "enhanced-mode": "normal",
 		"nameserver": local, "default-nameserver": local, "proxy-server-nameserver": local,
 	}
+	if c.NodeDNS != nil && c.NodeDNS.Enabled {
+		if err := configureNodeDNS(dns, c.Subscriptions); err != nil {
+			return err
+		}
+	}
+	main["dns"] = dns
 
 	egress := make(map[string]string)
 	for _, d := range c.Devices {
@@ -25,7 +64,7 @@ func configureCoreDNS(main coreMap, c Config) {
 	}
 	main["x-dns-egress"] = egress
 	if len(egress) == 0 {
-		return
+		return nil
 	}
 
 	// 仅回环开放两条固定目标的 TCP 隧道. 独立子规则只允许已分配的出口源地址.
@@ -52,6 +91,7 @@ func configureCoreDNS(main coreMap, c Config) {
 	}
 	main["proxy-groups"] = groups
 	main["sub-rules"].(coreMap)["dns-upstream"] = append(rules, "MATCH,REJECT")
+	return nil
 }
 
 func dnsSourceIP(id string, assigned map[string]bool) string {

@@ -2,26 +2,20 @@ import { Button, Label, Spinner, Switch } from "@heroui/react";
 import { useState } from "react";
 import type { SyncStatus } from "../api/webdav";
 import { Icon } from "../components/Icon";
-import { ServiceSetupButton } from "../components/ServiceSetup";
-import { date } from "../format";
+import { SyncSchedule } from "./SyncSchedule";
 import { SyncDialog } from "./SyncDialog";
 import { useSync, type SyncProps } from "./useSync";
 
+const files = { hosts: "hosts.json", subscriptions: "dns-subscriptions.json", rules: "proxy-rules.json" };
 const link = "text-accent underline underline-offset-2";
 const line = "flex flex-wrap items-center justify-between gap-2";
-const cronMessage = {
-  missing: "请检查 OpenWrt 的 cron 服务和卡皮巴拉程序是否已安装.",
-  stopped: "cron 未运行或已关闭开机自启.",
-  conflict: "同步计划已被修改, 请核对 /etc/crontabs/root 中的 WebDAV 同步任务.",
-  pending: <>同步计划待恢复, 可在<a href="#settings" className={link}>设置</a>中查看进度.</>,
-};
 
-export function SyncPanel(props: SyncProps) {
+export function SyncPanel(props: SyncProps & { resource: keyof typeof files }) {
   const sync = useSync(props);
-  const file = props.resource === "hosts" ? "hosts.json" : "proxy-rules.json";
+  const file = files[props.resource];
   const { status, submit, locked, sending, loadError, error } = sync;
   const [snapshot, setSnapshot] = useState<SyncStatus>();
-  const { enabled, configured, running, lastAt, nextAt, cron, missing, conflicts } = status ?? {};
+  const { enabled, configured, running, cron, missing, conflicts } = status ?? {};
   const waiting = cron === "pending" || cron === "conflict";
   const disabled = locked || waiting || (!enabled && (!configured || cron === "missing"));
   return (
@@ -46,21 +40,10 @@ export function SyncPanel(props: SyncProps) {
           {!configured ? <p className="text-muted">请先配置 WebDAV 地址和登录信息.</p> : (
             <p className="text-muted">{enabled ? "" : "开启后, "}本地修改立即同步到 {file}, 每小时检查远端更改.</p>
           )}
-          {enabled && (
-            <dl className="flex flex-wrap gap-x-6 gap-y-1">
-              <div className="flex gap-2"><dt className="text-muted">上次同步</dt><dd>{date(lastAt)}</dd></div>
-              <div className="flex gap-2"><dt className="text-muted">下次同步</dt><dd>{date(nextAt)}</dd></div>
-            </dl>
-          )}
-          {cron && (configured || enabled) && (
-            <div className={line}>
-              <p className="text-muted">{cronMessage[cron]}{cron === "stopped" && !enabled && " 开启同步时会启动 cron 并设置开机自启."}</p>
-              {cron === "stopped" && enabled && <ServiceSetupButton size="sm" variant="secondary" busy={sending === "repair"}
-                isDisabled={locked} action="启动并启用 cron" onPress={() => submit("repair", status)} />}
-              {(cron === "missing" || cron === "conflict") &&
-                <Button size="sm" variant="secondary" isDisabled={locked} onPress={sync.retry}>重新检查</Button>}
-            </div>
-          )}
+          {props.resource === "subscriptions" && <p className="text-muted">
+            仅同步自定义订阅配置和顺序, 包括地址中的访问令牌. 预置订阅, 请求出口和规则内容由本机管理.
+          </p>}
+          <SyncSchedule sync={sync} label="同步" />
           {enabled && !running && (missing || !!conflicts?.length) && (
             <div className={line}>
               <p className="text-danger">{missing ? "远端文件 " + file + " 已丢失." : "有 " + conflicts?.length + " 处同步冲突."}</p>

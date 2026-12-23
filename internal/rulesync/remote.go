@@ -10,12 +10,9 @@ import (
 
 func (j Job) readRemote(ctx context.Context, cfg webdav.Config, useMove bool) ([]byte, string, error) {
 	if useMove {
-		return cfg.ReadLocked(ctx, j.hosts)
+		return cfg.ReadLocked(ctx, j.Resource())
 	}
-	if j.hosts {
-		return cfg.ReadHosts(ctx)
-	}
-	return cfg.Read(ctx)
+	return cfg.ReadResource(ctx, j.Resource())
 }
 
 func (j Job) upload(ctx context.Context, cfg webdav.Config, s *saved, rows []item, version string) error {
@@ -25,6 +22,10 @@ func (j Job) upload(ctx context.Context, cfg webdav.Config, s *saved, rows []ite
 	}
 	// 在第一个远端写入前一起保存上传快照和本次锁标识, 断电后可分别确认内容和清理锁.
 	s.Upload = rows
+	return j.writeRemote(ctx, cfg, s, body, version)
+}
+
+func (j Job) writeRemote(ctx context.Context, cfg webdav.Config, s *saved, body []byte, version string) error {
 	if s.UseMove {
 		s.Owner = newRevision()
 	}
@@ -32,12 +33,9 @@ func (j Job) upload(ctx context.Context, cfg webdav.Config, s *saved, rows []ite
 		return err
 	}
 	if !s.UseMove {
-		if j.hosts {
-			return cfg.WriteHosts(ctx, body, version)
-		}
-		return cfg.Write(ctx, body, version)
+		return cfg.WriteResource(ctx, j.Resource(), body, version)
 	}
-	err = cfg.WriteLocked(ctx, j.hosts, s.Owner, body, version)
+	err := cfg.WriteLocked(ctx, j.Resource(), s.Owner, body, version)
 	// 写入超时或被取消时仍给清理单独的时间. 清理失败时保留同一标识供后台重试.
 	if cleanupErr := j.cleanupWrite(context.WithoutCancel(ctx), cfg, s); cleanupErr != nil {
 		return errors.Join(err, cleanupErr)
@@ -48,7 +46,7 @@ func (j Job) upload(ctx context.Context, cfg webdav.Config, s *saved, rows []ite
 func (j Job) cleanupWrite(ctx context.Context, cfg webdav.Config, s *saved) error {
 	cleanup, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
-	if err := cfg.CleanupWrite(cleanup, j.hosts, s.Owner); err != nil {
+	if err := cfg.CleanupWrite(cleanup, j.Resource(), s.Owner); err != nil {
 		return err
 	}
 	s.Owner = ""

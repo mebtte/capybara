@@ -44,7 +44,7 @@ func networkProgram() string {
 	var program strings.Builder
 	program.WriteString(`let fs = require("fs"), root = "` + Root + `", runDir = "` + runDir + `";
 `)
-	for _, name := range []string{"helpers", "devices", "localdns", "rules", "routing", "controller", "runtime"} {
+	for _, name := range []string{"helpers", "devices", "localdns", "rules", "routing", "controller", "meter", "runtime"} {
 		program.WriteString(script(name + ".uc"))
 	}
 	return program.String()
@@ -66,9 +66,19 @@ func platformAssets() []platformFile {
 func (a platformFile) legacy(data []byte) bool {
 	switch {
 	case strings.HasSuffix(a.path, networkScript):
-		return digestOf(data) == "8ae1b1b24e5f001ff00f6f82f5ee5cd4bc9099c6c7b88a773ea943145a62ad94"
+		return slices.Contains([]string{
+			"ec17bf1bbed039016438266b150ecff431fdbffae597ca70b562bbe209613a54",
+			"8ae1b1b24e5f001ff00f6f82f5ee5cd4bc9099c6c7b88a773ea943145a62ad94",
+			"7d7341647bc48b348412b70d6207b07327b3d64f073a514dae4729bf6046f888",
+			"661ffdd3b2460c018ef0bee42d08afefef7f19377e2fcc35656bd3f4bbfa15e1",
+		}, digestOf(data))
 	case strings.HasSuffix(a.path, initScript):
-		return digestOf(data) == "22b2001054d94dfa32c10688da4b00aff6545741113ca71f0951539eb0e417a2"
+		return slices.Contains([]string{
+			"e6f6b8800d09acc62523f85c7c2e7d1bfebd8e146c7327d866c509ff8f631a4d",
+			"22b2001054d94dfa32c10688da4b00aff6545741113ca71f0951539eb0e417a2",
+			"16cf9d5ed23919232588e9d0cf61b4319ea70dd4f9d96e2125298a176f24a189",
+			"b2db8830ecb77a1cf79c27f9716c6fad6172471aadba70e04c67cf224b19e6b6",
+		}, digestOf(data))
 	}
 	return false
 }

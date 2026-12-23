@@ -77,7 +77,7 @@ export function DeviceDetailsDialog({ device, list, edit, onChange, onClose }: P
               </div>
               <DeviceLimitsPanel device={device} onChange={onChange} />
               <DeviceProxyPanel device={device} onChange={onChange} />
-              <DeviceTrafficPanel device={device} onChange={onChange} />
+              <DeviceTrafficPanel device={device} onChange={onChange} list={list} />
             </div>
           </Modal.Body>
         </Modal.Dialog>

@@ -27,6 +27,7 @@ const (
 	recoverTasks
 	recoverDoH
 	recoverSync
+	recoverDNS
 	recoveryCount
 )
 
@@ -41,6 +42,7 @@ var recoveryNames = [recoveryCount]string{
 	recoverTasks:         "tasks",
 	recoverDoH:           "doh",
 	recoverSync:          "rules-sync",
+	recoverDNS:           "dns-rules",
 }
 
 func (id recoveryKind) mode() activityMode {
@@ -78,11 +80,18 @@ func (a *api) retryRecovery(ctx context.Context, id recoveryKind) bool {
 	case recoverDeviceCleanup:
 		return a.recoverDeviceCleanups(ctx)
 	case recoverTasks:
-		return a.recoverTasks(ctx)
+		retry := a.recoverTasks(ctx)
+		if !retry && !a.tasksBlocked.Load() && a.dav != nil {
+			// 本机任务事务恢复后再检查本轮提交的远程删除记录.
+			a.scheduleRecovery(recoverSync)
+		}
+		return retry
 	case recoverProxy:
 		return a.recoverProxy(ctx)
+	case recoverDNS:
+		return a.recoverDNS(ctx)
 	case recoverSync:
-		return a.recoverSync(ctx)
+		return a.recoverSync(ctx, false)
 	case recoverDoH:
 		return a.recoverDoH(ctx)
 	case recoverReboot:

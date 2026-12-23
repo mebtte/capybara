@@ -7,9 +7,14 @@ import (
 
 // 仅使用固定动作名. 请求路径、查询串、正文和 Cookie 都留在业务处理函数内.
 var operations = map[string]string{
+	"GET /dns-stats": "hosts.list", "POST /dns-stats": "hosts.save",
+	"GET /dns-rules": "hosts.list", "POST /dns-rules": "hosts.save", "GET /dns-rules/lookup": "hosts.list",
+	"GET /dns-subscriptions/sync": "hosts.list", "POST /dns-subscriptions/sync": "hosts.sync",
 	"GET /tasks": "tasks.read", "POST /tasks/detail": "tasks.read", "POST /tasks/preview": "tasks.preview",
 	"POST /tasks/save": "tasks.save", "POST /tasks/delete": "tasks.delete", "POST /tasks/run": "tasks.run", "POST /tasks/repair": "tasks.repair",
 	"POST /tasks/history": "tasks.history", "POST /tasks/output": "tasks.history",
+	"GET /tasks/backup": "tasks.read", "POST /tasks/backup": "tasks.backup",
+	"POST /tasks/remote": "tasks.remote", "POST /tasks/restore": "tasks.restore",
 	"GET /webdav": "service.settings", "POST /webdav": "service.webdav",
 	"GET /proxy/rules-sync": "proxy.read", "POST /proxy/rules-sync": "proxy.sync",
 	"GET /hosts/sync": "hosts.list", "POST /hosts/sync": "hosts.sync",
@@ -25,6 +30,7 @@ var operations = map[string]string{
 	"GET /device-ip": "devices.ip_read", "PUT /device-ip": "devices.ip",
 	"GET /device-blocks": "devices.blocks", "PUT /device-blocks": "devices.block",
 	"GET /device-limits": "devices.limits", "PUT /device-limits": "devices.limit", "GET /device-traffic": "traffic.read",
+	"GET /proxy-traffic":   "traffic.read",
 	"GET /device-rates":    "traffic.read",
 	"GET /traffic-reset":   "traffic.baseline",
 	"POST /traffic-reset":  "traffic.reset",
@@ -111,6 +117,9 @@ func failureReason(action string, status int) string {
 		}
 		return "conflict"
 	case 424:
+		if action == "service.check" || action == "service.download" {
+			return "proxy"
+		}
 		if deviceIP {
 			return "device_ip_pending"
 		}

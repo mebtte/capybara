@@ -48,7 +48,7 @@ if test -f "$1/reject" && grep -q cb-limit "$1/batch"; then exit 1; fi
 		"/usr/sbin/nft list tables inet", "true",
 		"/usr/sbin/nft -c -f -", "false", "/usr/sbin/nft -f -", "sh "+dir+"/apply "+dir,
 		"logger -t capybara-access", "exit 2 #",
-	).Replace(accessHook)
+	).Replace(accessShell)
 	for _, live := range []string{"/usr/sbin/nft", "/usr/bin/capybara", "/etc/", "/sys/class/net/", "/var/run/", "cursor()", `require("ubus")`, "logger -t"} {
 		if strings.Contains(script, live) {
 			t.Fatalf("unisolated command or path %q", live)

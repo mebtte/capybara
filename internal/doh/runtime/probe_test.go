@@ -30,7 +30,7 @@ func udpListener(t *testing.T) (net.PacketConn, string) {
 
 func nativeProbe(t *testing.T, ports []string) []string {
 	t.Helper()
-	script := strings.NewReplacer("19553 + i", "providers[i]", "start + 4000", "start + 1000").Replace(probe)
+	script := strings.NewReplacer("19553 + i", "providers[i]", "providers[i].target", "false", "start + 4000", "start + 1000").Replace(probe)
 	script += fmt.Sprintf("\nprint(sprintf(\"%%J\", probe([%s])));", strings.Join(ports, ","))
 	out, err := nativeScript(t, t.TempDir(), script)
 	var results []struct {

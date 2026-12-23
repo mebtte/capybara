@@ -7,7 +7,8 @@ export interface SyncProps {
   revision: string;
   busy: boolean;
   onChange: (session: null) => void;
-  reload: () => void;
+  // 双向同步完成后刷新本机列表. 单向备份只刷新备份状态.
+  reload?: () => void;
 }
 
 export function useSync({ resource, revision, busy, onChange, reload }: SyncProps) {
@@ -37,7 +38,7 @@ export function useSync({ resource, revision, busy, onChange, reload }: SyncProp
         previous.current = next;
         setStatus(next);
         setLoadError("");
-        if (prior && !next.running && (prior.running || prior.lastAt !== next.lastAt)) reload();
+        if (prior && !next.running && (prior.running || prior.lastAt !== next.lastAt)) reload?.();
         delay = next.running ? 1200 : 30000;
       } catch (cause) {
         if (controller.signal.aborted) return;
@@ -70,14 +71,14 @@ export function useSync({ resource, revision, busy, onChange, reload }: SyncProp
       else {
         previous.current = next;
         setStatus(next);
-        if (!next.running && action !== "disable") reload();
+        if (!next.running && action !== "disable") reload?.();
       }
       return true;
     } catch (cause) {
       setError(message(cause));
       if (cause instanceof SessionError && cause.status === 412) {
         setStatus(undefined);
-        reload();
+        reload?.();
         return true;
       }
       return false;

@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { SyncCommand, SyncStatus, WebDAVCommand } from "../../src/api/webdav.ts";
+import { dnsState, feed, mapped } from "../dnsFixture.ts";
 import { proxyState } from "../proxyFixture.ts";
 import { openRouter } from "./router.ts";
 
@@ -106,16 +107,16 @@ for (const width of [320, 1280]) {
   });
 
   for (const hosts of [true, false]) {
-    const feature = hosts ? "域名映射" : "分流规则";
+    const feature = hosts ? "域名规则" : "分流规则";
     test(width + "px " + feature + "开启同步、核对冲突和刷新远端内容", async t => {
       const { page, panel, button, dialog, visit, layout } = await open(t, width);
       const name = "a".repeat(63) + ".example.org";
-      const remote = hosts ? { name, ip: "2001:db8::1" } : { mode: "proxy" as const, value: name, remark: "工作" };
+      const remote = hosts ? { dnsRule: mapped(name, "", "2001:db8::1") } : { mode: "proxy" as const, value: name, remark: "工作" };
       const proxy = proxyState();
-      const list = { revision, hosts: [] as {name: string; ip: string}[] };
+      const list = dnsState();
       let state: SyncStatus = idle;
       const writes: SyncCommand[] = [];
-      await page.route(hosts ? "**/api/session/hosts" : "**/api/session/proxy", route =>
+      await page.route(hosts ? "**/api/session/dns-rules" : "**/api/session/proxy", route =>
         route.fulfill({ json: hosts ? list : proxy }));
       await page.route(hosts ? "**/api/session/hosts/sync" : "**/api/session/proxy/rules-sync", route => {
         if (route.request().method() === "POST") {
@@ -123,14 +124,14 @@ for (const width of [320, 1280]) {
           writes.push(cmd);
           if (cmd.action === "enable") {
             state = { ...idle, revision: changed, enabled: true, nextAt: 1800000000, conflicts: [{ id, remote,
-              base: hosts ? { name, ip: "2001:db8::2" } : { value: name, mode: "direct" } }] };
+              base: hosts ? { dnsRule: mapped(name, "", "2001:db8::2") } : { value: name, mode: "direct" } }] };
           } else if (cmd.action === "resolve") {
             state = { ...state, conflicts: undefined, revision: id, running: true };
           } else if (cmd.action === "disable") state = idle;
         } else if (state.running) {
           state = { ...state, running: false, lastAt: 1799999910 };
           if (hosts) {
-            list.hosts = [{ name, ip: "2001:db8::1" }];
+            list.rules = [mapped(name, "", "2001:db8::1")];
             list.revision = changed;
           } else {
             proxy.rules.proxy.push(name);
@@ -234,15 +235,15 @@ test("修复 cron, 远端文件丢失需确认恢复, 过期版本重新读取",
   assert.deepEqual(writes.map(w => [w.action, w.revision]), [["repair", revision], ["restore", changed], ["restore", id]]);
 });
 
-test("域名映射保存后自动查看后台同步结果, 同步失败时保留本机记录", async t => {
+test("域名规则保存后自动查看后台同步结果, 同步失败时保留本机记录", async t => {
   const { page, panel, button, dialog, visit } = await open(t, 320);
-  const list = { hosts: [] as { name: string; ip: string }[], revision };
+  const list = dnsState();
   let polling = false;
   const writes: string[] = [];
-  await page.route("**/api/session/hosts", route => {
-    if (route.request().method() === "PUT") {
+  await page.route("**/api/session/dns-rules", route => {
+    if (route.request().method() === "POST") {
       writes.push("save");
-      list.hosts = route.request().postDataJSON().hosts;
+      list.rules = route.request().postDataJSON().rules;
       list.revision = changed;
       polling = true;
     }
@@ -259,9 +260,9 @@ test("域名映射保存后自动查看后台同步结果, 同步失败时保留
   });
   await visit("hosts");
   await button("立即同步").waitFor();
-  await button("添加 host").tap();
+  await button("添加规则").tap();
   await dialog.getByPlaceholder("nas.lan").fill("store.lan");
-  await dialog.getByPlaceholder("IPv4 或 IPv6").fill("192.168.1.20");
+  await dialog.getByPlaceholder("192.168.1.10").fill("192.168.1.20");
   await button("保存并应用").tap();
   await panel.getByText("网络中断").waitFor();
   await page.getByText("store.lan").waitFor();
@@ -270,4 +271,69 @@ test("域名映射保存后自动查看后台同步结果, 同步失败时保留
   await button("立即同步").tap();
   await panel.getByText("网络中断").waitFor({ state: "hidden" });
   assert.deepEqual(writes, ["save", "sync"]);
+});
+
+test("窄屏核对订阅优先级冲突, 确认后按远端顺序展示", async t => {
+  const { page, dialog, button, visit, layout } = await open(t, 320);
+  const list = dnsState();
+  const second = { ...feed, id: "d".repeat(32), name: "例外" + "x".repeat(55), url: "https://example.org/other" };
+  list.subscriptions.unshift(feed, second);
+  const local = { order: [feed, second].map(({ id, name }) => ({ id, name })) };
+  const remote = { order: local.order.toReversed() };
+  let conflict = true;
+  await page.route("**/api/session/dns-rules", route => route.fulfill({ json: list }));
+  await page.route("**/api/session/dns-subscriptions/sync", route => {
+    if (route.request().method() === "POST") {
+      assert.deepEqual(route.request().postDataJSON(), { action: "resolve", revision, choices: { [id]: "remote" } });
+      conflict = false;
+      list.subscriptions.splice(0, 2, second, feed);
+      list.subscriptionsRevision = changed;
+    }
+    return route.fulfill({ json: { ...idle, enabled: true, conflicts: conflict ? [{ id, local, remote }] : [] } });
+  });
+  await visit("hosts");
+  await page.getByRole("tab", { name: "订阅" }).tap();
+  await button("处理冲突").tap();
+  const choice = dialog.locator(".radio__content").filter({ hasText: "远端" });
+  await choice.getByText("远端 · 订阅顺序").waitFor();
+  assert.deepEqual(await choice.locator("bdi").allTextContents(), [second.name, feed.name]);
+  await layout();
+  await choice.tap();
+  await button("确认同步").tap();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".host-row").first().getByText(second.name, { exact: true }).waitFor();
+  assert.equal(conflict, false);
+});
+
+test("自定义订阅冲突展示远端地址和处理方式, 确认时仅提交冲突选择", async t => {
+  const { page, dialog, panel, button, visit, layout } = await open(t, 320);
+  const remote = { ...feed, url: "https://example.org/" + "x".repeat(80), action: "allow" as const, updateHours: 0 as const };
+  const list = dnsState();
+  list.subscriptions.push(feed);
+  let conflict = true;
+  await page.route("**/api/session/dns-rules", route => route.fulfill({ json: list }));
+  await page.route("**/api/session/dns-subscriptions/sync", route => {
+    if (route.request().method() === "POST") {
+      assert.deepEqual(route.request().postDataJSON(), { action: "resolve", revision, choices: { [id]: "remote" } });
+      conflict = false;
+      list.subscriptions[1] = remote;
+      list.subscriptionsRevision = "f".repeat(32);
+    }
+    return route.fulfill({ json: { ...idle, enabled: true, conflicts: conflict ? [
+      { id, local: { subscription: feed }, remote: { subscription: remote } },
+    ] : [] } });
+  });
+  await visit("hosts");
+  await page.getByRole("tab", { name: "订阅" }).tap();
+  await panel.getByText(/仅同步自定义订阅配置/).waitFor();
+  await button("处理冲突").tap();
+  await dialog.getByText(remote.url, { exact: true }).waitFor();
+  await dialog.getByText(/域名放行.*手动更新/).waitFor();
+  await layout();
+  await dialog.locator(".radio__content").filter({ hasText: "远端" }).tap();
+  await button("确认同步").tap();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".host-row").filter({ hasText: feed.name }).getByText("不自动更新").waitFor();
+  assert.equal(conflict, false);
+  await layout();
 });

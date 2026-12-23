@@ -18,7 +18,7 @@ func prepareServiceHooks(root string, apply bool) error {
 	if apply {
 		resolve = hookFor
 	}
-	for _, names := range [][]string{AccessAssetPaths, {LimitKeepPath, LimitHookPath}} {
+	for _, names := range [][]string{AccessAssetPaths, WiFiMeterAssetPaths, {LimitKeepPath, LimitHookPath}} {
 		for _, name := range names {
 			h, err := resolve(root, name)
 			if err == nil {

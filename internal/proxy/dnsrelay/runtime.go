@@ -7,9 +7,12 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	filter "capybara/internal/dnsrules/runtime"
 )
 
 // 两个运行时文件都原子替换. 每次新请求先核对配置 inode, 旧出口连接池随之释放.
@@ -37,7 +40,8 @@ func (rt *runtime) configure(info os.FileInfo) error {
 		return err
 	}
 	r := &resolver{
-		clients: make(map[netip.Addr]string), local: domainSet(s.Local, true),
+		ruleSocket: filepath.Join(rt.dir, "../capybara-dns", filter.Socket),
+		clients:    make(map[netip.Addr]string), local: domainSet(s.Local, true),
 		direct: domainSet(s.Direct, false), proxy: domainSet(s.Proxy, false),
 		system: systemDNS, exits: map[string]exchange{},
 		empty: func(ctx context.Context, target string) bool { return groupEmpty(ctx, s.Secret, target) },
@@ -112,5 +116,9 @@ func (rt *runtime) query(ctx context.Context, ip netip.Addr, packet []byte) []by
 
 func RunAt(ctx context.Context, root, dir string) error {
 	rt := &runtime{root: root, dir: dir}
-	return Serve(ctx, "[::]:19053", rt.query)
+	providers := &dohRuntime{
+		config: filepath.Join(root, "../capybara-doh/config.json"),
+		active: filepath.Join(dir, "../capybara-doh/active"), dir: dir,
+	}
+	return serve(ctx, "[::]:19053", rt.query, providers)
 }

@@ -13,6 +13,7 @@
 .system-row p { overflow-wrap: anywhere; }
 .system-row p span { display: inline-block; font-size: 13px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.program-outlet { grid-column: 2 / -1; @apply flex flex-col gap-2 wrap-anywhere text-sm; }
 .zone-popover { width: var(--trigger-width); max-height: min(280px, 38dvh); }
 @media (max-width: 680px) {
   .system-settings { padding-inline: 16px; }
@@ -21,6 +22,7 @@
   .system-row .button { grid-area: 1 / 2; }
   .update-actions { grid-column: 1 / -1; margin-top: 6px; }
   .update-actions .button { flex: 1; }
+  .program-outlet { grid-column: 1 / -1; margin-top: 6px; }
 }
 
 .system-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }

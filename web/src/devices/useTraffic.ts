@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { DeviceScope } from "../api/devices";
 import { message, SessionError } from "../api/session";
 import { loadTraffic, trafficRetryDelay, transferRate, type Bytes, type DeviceTraffic } from "../api/traffic";
 import type { SessionExpired } from "./useDeviceList";
 
-export function useTraffic(mac: string, onChange: SessionExpired, paused: boolean, online: boolean) {
+export function useTraffic(mac: string, onChange: SessionExpired, paused: boolean, online: boolean, scope: DeviceScope) {
   const [data, setData] = useState<DeviceTraffic>();
-  const [rate, setRate] = useState<Bytes | null>(null);
+  const [rates, setRates] = useState<Record<DeviceScope, Bytes | null> | null>(null);
   const [failure, setFailure] = useState<{ status: number; text: string }>();
   const [attempt, setAttempt] = useState(0);
   // 归档修复只影响计划状态. 立即刷新时沿用现有统计和速率采样基线.
@@ -16,13 +17,13 @@ export function useTraffic(mac: string, onChange: SessionExpired, paused: boolea
   const reportFailure = useCallback((cause: unknown) => {
     const status = cause instanceof SessionError ? cause.status : 0;
     setData(undefined);
-    setRate(null);
+    setRates(null);
     setFailure({ status, text: message(cause) });
     return status;
   }, []);
   const retry = useCallback(() => {
     setData(undefined);
-    setRate(null);
+    setRates(null);
     setFailure(undefined);
     setAttempt(n => n + 1);
   }, []);
@@ -44,7 +45,12 @@ export function useTraffic(mac: string, onChange: SessionExpired, paused: boolea
         if (signal.aborted) return;
         if (!result) return onChange(null);
         const now = performance.now();
-        setRate(online && previous ? transferRate(previous.data, result, now - previous.time) : null);
+        // 三种速率共用同一对采样, 切换分类时可直接展示同口径的差值.
+        setRates(online && previous ? {
+          traffic: transferRate(previous.data, result, now - previous.time),
+          trafficInternet: transferRate(previous.data, result, now - previous.time, "trafficInternet"),
+          trafficLAN: transferRate(previous.data, result, now - previous.time, "trafficLAN"),
+        } : null);
         previous = { data: result, time: now };
         setData(result);
         setFailure(undefined);
@@ -74,7 +80,7 @@ export function useTraffic(mac: string, onChange: SessionExpired, paused: boolea
       refreshSample();
     }
     setFailure(undefined);
-    setRate(null);
+    setRates(null);
     refreshNow.current = refreshSample;
     resume();
     document.addEventListener("visibilitychange", resume);
@@ -85,5 +91,5 @@ export function useTraffic(mac: string, onChange: SessionExpired, paused: boolea
     };
   }, [mac, attempt, onChange, suspended, reportFailure, online]);
 
-  return { data, rate, failure, retry, refresh, reportFailure };
+  return { data, rate: rates?.[scope], failure, retry, refresh, reportFailure };
 }

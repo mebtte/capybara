@@ -35,7 +35,7 @@ func (m cronManager) ruleSyncRecord() (ruleSyncRecord, string, error) {
 	for _, name := range []string{ruleSyncJournal, ruleSyncCleanup} {
 		path := filepath.Join(filepath.Dir(m.path), name)
 		_, err := readManagedFile(path, inspectPrivateRecord, 512, func(data []byte) bool {
-			if phase != "" || json.Unmarshal(data, &r) != nil || (r.Command != rulesCommand && r.Command != hostsCommand) {
+			if phase != "" || json.Unmarshal(data, &r) != nil || !IsSyncCommand(string(r.Command)) {
 				return false
 			}
 			canonical, _ := json.Marshal(r)

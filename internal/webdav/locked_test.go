@@ -115,27 +115,27 @@ func TestLockedWrites(t *testing.T) {
 	})
 	cleanup := func(owner string) {
 		t.Helper()
-		if err := c.CleanupWrite(ctx, true, owner); err != nil {
+		if err := c.CleanupWrite(ctx, Hosts, owner); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := c.WriteHosts(ctx, []byte("old"), ""); err != nil {
 		t.Fatal(err)
 	}
-	data, version, err := c.ReadLocked(ctx, true)
+	data, version, err := c.ReadLocked(ctx, Hosts)
 	if err != nil || string(data) != "old" || version == "" {
 		t.Fatal(string(data), version, err)
 	}
 	// A 持锁且尚未写入时, B 读到同一个版本, 只能清理自己的临时标记.
 	done := make(chan error, 1)
-	go func() { done <- c.WriteLocked(ctx, true, a, []byte("new"), version) }()
+	go func() { done <- c.WriteLocked(ctx, Hosts, a, []byte("new"), version) }()
 	select {
 	case <-started:
 	case err := <-done:
 		t.Fatalf("first writer stopped before PUT: %v", err)
 	}
 	held := files()
-	if err := c.WriteLocked(ctx, true, b, []byte("bad"), version); err == nil {
+	if err := c.WriteLocked(ctx, Hosts, b, []byte("bad"), version); err == nil {
 		t.Fatal("second writer acquired an occupied lock")
 	}
 	cleanup(b)
@@ -150,11 +150,11 @@ func TestLockedWrites(t *testing.T) {
 	cleanup(a)
 
 	// 文件大小和 ETag 相同, 过期版本仍应被拒绝.
-	if err := c.WriteLocked(ctx, true, b, []byte("bad"), version); !errors.Is(err, ErrChanged) {
+	if err := c.WriteLocked(ctx, Hosts, b, []byte("bad"), version); !errors.Is(err, ErrChanged) {
 		t.Fatalf("stale write: %v", err)
 	}
 	cleanup(b)
-	data, next, err := c.ReadLocked(ctx, true)
+	data, next, err := c.ReadLocked(ctx, Hosts)
 	if err != nil || string(data) != "new" || next == version || len(files()) != 1 {
 		t.Fatal(string(data), next, err, files())
 	}

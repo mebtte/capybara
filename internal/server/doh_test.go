@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -141,6 +142,51 @@ func TestDoHProviderLimit(t *testing.T) {
 			t.Fatalf("%d 个服务商得到 HTTP %d, 调用 %d 次", i+1, w.Code, calls)
 		}
 	}
+}
+
+func TestDoHProxyTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h, f, c := newCleanupAPI(t)
+		const target = "g0123456789abcdef"
+		check := func(list []doh.Provider) {
+			t.Helper()
+			if len(list) != 1 || list[0].Target != target || list[0].Bootstrap == nil || len(list[0].Bootstrap) != 0 {
+				t.Error(list)
+			}
+		}
+		f.probe = func(_ context.Context, q doh.TestRequest) ([]doh.Result, error) {
+			check(q.Providers)
+			return []doh.Result{{Reason: "proxy"}}, nil
+		}
+		f.apply = func(_ context.Context, cmd doh.Command) error {
+			check(cmd.Config.Providers)
+			return fmt.Errorf("private: %w", doh.ErrProxy)
+		}
+		submit := func(path, body, fields string) *httptest.ResponseRecorder {
+			return settingRequest(h, c, path, "POST", strings.Replace(body, `"bootstrap":["1.1.1.1"]`, fields, 1), archiveHeaders)
+		}
+		for _, fields := range []string{
+			`"bootstrap":[]`,
+			`"target":"` + target + `"`,
+			`"bootstrap":null,"target":"` + target + `"`,
+			`"bootstrap":[],"target":"` + target + `","target":"` + target + `"`,
+			`"bootstrap":["1.1.1.1"],"target":null`,
+			`"bootstrap":["1.1.1.1"],"target":1`,
+			`"bootstrap":["1.1.1.1"],"target":"http://127.0.0.1:8080"`,
+			`"bootstrap":["1.1.1.1"],"Target":"` + target + `"`,
+		} {
+			if submit(dohTestPath, dohProbe, fields).Code != 400 || submit(dohSetupPath, dohInstall, fields).Code != 400 {
+				t.Fatal("accepted", fields)
+			}
+		}
+		const fields = `"bootstrap":[],"target":"` + target + `"`
+		if w := submit(dohTestPath, dohProbe, fields); w.Code != 200 || !strings.Contains(w.Body.String(), `"reason":"proxy"`) {
+			t.Fatal(w.Code, w.Body)
+		}
+		checkSetup(t, submit(dohSetupPath, dohInstall, fields), 202, "running", "")
+		synctest.Wait()
+		checkSetup(t, settingRequest(h, c, dohSetupPath, "GET", "", nil), 200, "failed", "proxy")
+	})
 }
 
 func TestDoHProbe(t *testing.T) {

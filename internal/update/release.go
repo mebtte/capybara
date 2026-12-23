@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,10 +17,21 @@ import (
 )
 
 const (
-	latestURL   = "https://api.github.com/repos/mebtte/capybara/releases/latest"
+	apiHost     = "api.github.com"
+	releaseHost = "github.com"
+	latestURL   = "https://" + apiHost + "/repos/mebtte/capybara/releases/latest"
 	maxMetadata = 1 << 20
 	maxBinary   = 64 << 20
 )
+
+var assetHosts = []string{
+	"release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com",
+}
+
+// GitHubHosts 供 Mihomo 的程序更新入口复用客户端的目标域名范围.
+func GitHubHosts() []string {
+	return append([]string{apiHost, releaseHost}, assetHosts...)
+}
 
 var (
 	ErrNoRelease      = errors.New("update: no public release")
@@ -40,17 +52,31 @@ type Client struct {
 	http *http.Client
 }
 
+type proxyKey struct{}
+
+// WithProxy 仅为本次升级请求指定服务端核对过的 Mihomo 入口. GitHub 的资源跳转继承该上下文.
+func WithProxy(ctx context.Context, endpoint *url.URL) context.Context {
+	return context.WithValue(ctx, proxyKey{}, endpoint)
+}
+
+func requestProxy(r *http.Request) (*url.URL, error) {
+	endpoint, _ := r.Context().Value(proxyKey{}).(*url.URL)
+	return endpoint, nil
+}
+
 func NewClient() *Client {
-	return &Client{http: &http.Client{CheckRedirect: checkRedirect}}
+	// 出口可在检查和下载之间变更. 每次建立新连接, 直连时也只采用本次选择.
+	return &Client{http: &http.Client{
+		Transport:     &http.Transport{Proxy: requestProxy, DisableKeepAlives: true},
+		CheckRedirect: checkRedirect,
+	}}
 }
 
 // 元数据固定来自目标仓库. 仅允许二进制下载跳转到 GitHub 的 HTTPS 资源域名.
 func checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) > 0 && len(via) <= 3 && via[0].URL.Host == "github.com" && req.URL.Scheme == "https" && req.URL.User == nil {
-		switch req.URL.Host {
-		case "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com":
-			return nil
-		}
+	if len(via) > 0 && len(via) <= 3 && via[0].URL.Host == releaseHost &&
+		req.URL.Scheme == "https" && req.URL.User == nil && slices.Contains(assetHosts, req.URL.Host) {
+		return nil
 	}
 	return http.ErrUseLastResponse
 }

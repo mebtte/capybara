@@ -5,6 +5,7 @@ export interface DohProvider {
   name: string;
   url: string;
   bootstrap: string[];
+  target?: string;
 }
 
 export const presets: DohProvider[] = [
@@ -55,13 +56,24 @@ function publicIP(ip: string) {
     && !(first === 192 && second === 168) && !(first === 169 && second === 254);
 }
 
+export function bootstrapError(addresses: string[]) {
+  if (!Array.isArray(addresses) || !addresses.length || addresses.length > 4
+    || !addresses.every(publicIP)) return "请输入 1 到 4 个公网 DNS IP 地址";
+  if (new Set(addresses.map(canonicalIP)).size !== addresses.length) return "请移除重复的引导 DNS 地址";
+  return "";
+}
+
 export function providerError(provider: DohProvider, others: DohProvider[]) {
   if (typeof provider?.name !== "string" || !provider.name || provider.name.trim() !== provider.name || [...provider.name].length > 40
     || /\p{Cc}/u.test(provider.name)) return "请输入 1 到 40 个字符的服务商名称";
   if (!validURL(provider.url)) return "请输入有效的公网 HTTPS 地址, 最多 512 字节";
-  if (!Array.isArray(provider.bootstrap) || !provider.bootstrap.length || provider.bootstrap.length > 4
-    || !provider.bootstrap.every(publicIP)) return "请输入 1 到 4 个公网 DNS IP 地址";
-  if (new Set(provider.bootstrap.map(canonicalIP)).size !== provider.bootstrap.length) return "请移除重复的引导 DNS 地址";
+  if (provider.target !== undefined && (typeof provider.target !== "string"
+    || (provider.target && !/^[sg][0-9a-f]{16}$/.test(provider.target)))) return "请选择有效的请求出口";
+  // 代理出口负责解析服务商域名, 仍可保留有效的引导地址供切回直连时使用.
+  if (!provider.target || !Array.isArray(provider.bootstrap) || provider.bootstrap.length) {
+    const error = bootstrapError(provider.bootstrap);
+    if (error) return error;
+  }
   if (others.some(p => p.name.toLowerCase() === provider.name.toLowerCase())) return "服务商名称已存在";
   if (others.some(p => p.url === provider.url)) return "DoH 地址已存在";
   return "";

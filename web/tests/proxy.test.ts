@@ -197,6 +197,29 @@ test("规则库更新出口接受直连和已有出口, 保存与手动更新使
   }
 });
 
+test("卡皮巴拉更新出口使用独立版本, 兼容旧服务并校验订阅和分组引用", async t => {
+  const state = proxyState();
+  state.rules.updateTarget = "g1";
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json(state));
+  for (const target of ["s0", "g0", ""]) {
+    state.programUpdateTarget = target;
+    const command = { action: "program-update-target", revision: state.programUpdateRevision!, target } as const;
+    assert.deepEqual(await changeProxy(command), state);
+    const [url, init] = api.mock.calls.at(-1)!.arguments;
+    assert.equal(url, "/api/session/proxy");
+    assert.deepEqual(JSON.parse(init.body), command);
+  }
+  for (const invalid of [{ programUpdateRevision: "bad" }, { programUpdateTarget: "missing" },
+    { programUpdateTarget: null }, { programUpdateTarget: "s0", programUpdateRevision: undefined }]) {
+    api.mock.mockImplementation(() => Response.json({ ...state, ...invalid }));
+    await assert.rejects(loadProxy(), /响应异常/);
+  }
+  delete state.programUpdateTarget;
+  delete state.programUpdateRevision;
+  api.mock.mockImplementation(() => Response.json(state));
+  assert.deepEqual(await loadProxy(), state);
+});
+
 test("订阅周期只接受 1, 12, 24 小时和手动更新", async t => {
   const state = proxyState();
   const sub = state.subscriptions[0];

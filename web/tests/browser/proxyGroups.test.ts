@@ -4,6 +4,7 @@ import { chromium, type Browser, type Locator } from "playwright";
 import type { ProxyCommand } from "../../src/api/proxy.ts";
 import { proxyState } from "../proxyFixture.ts";
 import { openRouter } from "./router.ts";
+import { checkSearchField } from "./searchField.ts";
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -50,8 +51,8 @@ async function open(t: TestContext, width: number, state = proxyState(), view = 
   return { page, state, writes, button, tab, labels, dialog };
 }
 
-async function center(tab: Locator) {
-  const rect = (await tab.boundingBox())!;
+async function center(element: Locator) {
+  const rect = (await element.boundingBox())!;
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 }
 
@@ -133,6 +134,18 @@ for (const kind of ["分组", "订阅"]) {
     assert.equal(writes.length, 1);
     await tab(second.name).tap();
     assert.equal(await tab(second.name).getAttribute("aria-selected"), "true");
+  });
+}
+
+for (const width of [320, 390, 1280]) {
+  test(width + "px 分组搜索框的放大镜居中, 文字与分隔线留有间距", async t => {
+    const { tab, button, dialog } = await open(t, width);
+    await tab("工作").tap();
+    await button("编辑").tap();
+    const search = dialog.getByRole("searchbox", { name: "搜索订阅或节点" });
+    await checkSearchField(search);
+    await dialog.locator(".input-group__prefix").tap();
+    assert.ok(await search.evaluate(input => input === document.activeElement));
   });
 }
 

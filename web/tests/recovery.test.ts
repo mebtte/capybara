@@ -11,7 +11,7 @@ const signal = new AbortController().signal;
 test("恢复状态和手动重试使用同源接口, 提交指定任务和原版本", async t => {
   const snapshot = { revision, tasks: [
     pending, { id: "wifi", state: "blocked" }, { id: "limits", state: "running" }, { id: "proxy", state: "waiting" },
-    ...["reboot", "tasks", "archive", "update", "installation", "device-hostname", "device-ip", "device-cleanup", "rules-sync"].map(id => ({ id, state: "waiting" })),
+    ...["reboot", "tasks", "archive", "update", "installation", "device-hostname", "device-ip", "device-cleanup", "rules-sync", "dns-rules"].map(id => ({ id, state: "waiting" })),
   ] };
   const done = { revision: "b".repeat(32), tasks: [] };
   const api = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {

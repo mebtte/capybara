@@ -16,8 +16,11 @@ const (
 )
 
 var (
-	webDAVFiles  = []string{"webdav.json", "webdav-rules.json", "webdav-hosts.json"}
-	syncJournals = []string{"/etc/crontabs/.capybara-sync-rules.pending", "/etc/crontabs/.capybara-sync-rules.cleanup", proxyDir + "/transaction.json"}
+	webDAVFiles = []string{
+		"webdav.json", "webdav-rules.json", "webdav-hosts.json", "webdav-dns-subscriptions.json",
+		"webdav-tasks.json", "webdav-task-deletions.json",
+	}
+	syncJournals = []string{dnsDir + "/transaction.json", "/etc/crontabs/.capybara-sync-rules.pending", "/etc/crontabs/.capybara-sync-rules.cleanup", proxyDir + "/transaction.json"}
 )
 
 // 原生备份中可能同时有目录入口和实际位置, 一律由当前磁盘快照提供凭据和同步基线.
@@ -37,6 +40,9 @@ func checkSyncPending(root string) error {
 
 func (files historyFiles) includeSync(root, base string) error {
 	if err := checkSyncPending(root); err != nil {
+		return err
+	}
+	if err := files.includeDNS(root); err != nil {
 		return err
 	}
 	for _, file := range webDAVFiles {

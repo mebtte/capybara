@@ -47,8 +47,10 @@ func launchLocalCore(ctx context.Context, t *testing.T, binary, dir string, c Co
 	if out, err := exec.CommandContext(ctx, binary, "-d", dir, "-t").CombinedOutput(); err != nil {
 		t.Fatalf("Mihomo 校验失败: %v %s", err, out)
 	}
-	// 仅测试控制器与订阅, 透明代理和 DNS 监听留给隔离的 OpenWrt 环境.
-	delete(config, "dns")
+	// 节点 DNS 测试使用独立的回环解析器, 其余测试沿用系统解析.
+	if c.NodeDNS == nil || !c.NodeDNS.Enabled {
+		delete(config, "dns")
+	}
 	delete(config, "tproxy-port")
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

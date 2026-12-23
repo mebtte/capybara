@@ -1,11 +1,8 @@
-import { Input, Label, ListBox, Select, TextField } from "@heroui/react";
+import { Input, Label, TextField } from "@heroui/react";
 import { useState } from "react";
-import { subscriptionHours, type Subscription } from "../api/proxy";
+import type { Subscription } from "../api/proxy";
+import { UpdateFrequency } from "../components/UpdateFrequency";
 import { Editor, type DialogProps } from "./Editor";
-
-export function updateLabel(hours: Subscription["updateHours"]) {
-  return hours ? `每 ${hours} 小时` : "不自动更新";
-}
 
 export function SubscriptionEditor({ original, ...props }: DialogProps & { original?: Subscription }) {
   const [name, setName] = useState(original?.name ?? "");
@@ -26,18 +23,7 @@ export function SubscriptionEditor({ original, ...props }: DialogProps & { origi
         <Input type="url" autoComplete="off" autoCapitalize="none" spellCheck={false}
           placeholder={original ? "留空沿用原地址" : "https://"} />
       </TextField>
-      <Select fullWidth isDisabled={busy} value={String(updateHours)} onChange={value => {
-        const hours = subscriptionHours.find(n => String(n) === value);
-        if (hours !== undefined) setHours(hours);
-      }}>
-        <Label>更新周期</Label>
-        <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-        <Select.Popover><ListBox>
-          {subscriptionHours.map(hours => (
-            <ListBox.Item key={hours} id={String(hours)} textValue={updateLabel(hours)}>{updateLabel(hours)}</ListBox.Item>
-          ))}
-        </ListBox></Select.Popover>
-      </Select>
+      <UpdateFrequency value={updateHours} disabled={busy} onChange={setHours} />
       <p className="text-muted">从订阅导入节点, 分流策略使用卡皮巴拉的本地配置.</p>
     </Editor>
   );

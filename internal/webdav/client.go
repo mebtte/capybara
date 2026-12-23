@@ -25,6 +25,14 @@ var (
 	errNetwork = errors.New("无法连接 WebDAV, 请检查地址, 网络和证书")
 )
 
+// 任务文件包含脚本正文. 其余同步文件, 探测和锁标记沿用较小的读取上限.
+func fileLimit(name string) (int, error) {
+	if name == Tasks.file() {
+		return 4 << 20, errors.New("WebDAV 任务备份超过 4 MiB")
+	}
+	return maxSize, errSize
+}
+
 func (c Config) Read(ctx context.Context) ([]byte, string, error) {
 	return c.get(ctx, rulesFile)
 }
@@ -72,19 +80,20 @@ func (c Config) get(ctx context.Context, name string) ([]byte, string, error) {
 	if len(tags) != 1 || !strongETag(tags[0]) {
 		return nil, "", errETag
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
+	limit, sizeErr := fileLimit(name)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, "", errRead
 	}
-	if len(data) > maxSize {
-		return nil, "", errSize
+	if len(data) > limit {
+		return nil, "", sizeErr
 	}
 	return data, tags[0], nil
 }
 
 func (c Config) put(ctx context.Context, name string, data []byte, tag string) error {
-	if len(data) > maxSize {
-		return errSize
+	if limit, sizeErr := fileLimit(name); len(data) > limit {
+		return sizeErr
 	}
 	resp, err := c.request(ctx, http.MethodPut, name, data, tag)
 	if err != nil {
@@ -108,6 +117,26 @@ func (c Config) newRequest(ctx context.Context, method, name string, data []byte
 	}
 	req.Header.Set("Cache-Control", "no-cache")
 	return req, nil
+}
+
+type httpFailure struct {
+	code     int
+	download bool
+}
+
+func (e httpFailure) Error() string {
+	if e.download {
+		return fmt.Sprintf("WebDAV 文件下载失败, HTTP %d, 请重试", e.code)
+	}
+	return fmt.Sprintf("WebDAV 请求失败, HTTP %d", e.code)
+}
+
+// 临时的网络故障可交给短间隔恢复调度器. 权限和文件格式问题由用户在面板处理.
+func Retryable(err error) bool {
+	var httpErr httpFailure
+	return errors.Is(err, errNetwork) || errors.Is(err, errRead) || errors.Is(err, errTimeout) ||
+		errors.Is(err, ErrChanged) || errors.Is(err, errWriteLock) ||
+		errors.As(err, &httpErr) && (httpErr.code >= 500 || httpErr.code == http.StatusTooManyRequests || httpErr.code == http.StatusRequestTimeout)
 }
 
 func (c Config) request(ctx context.Context, method, name string, data []byte, tag string) (*http.Response, error) {
@@ -151,7 +180,7 @@ func (c Config) request(ctx context.Context, method, name string, data []byte, t
 	}
 	// 签名链接失效时的 404 只表示下载失败. 远端文件是否存在由原目录确认.
 	if resp.Request.Response != nil {
-		return nil, fmt.Errorf("WebDAV 文件下载失败, HTTP %d, 请重试", code)
+		return nil, httpFailure{code: code, download: true}
 	}
 	switch code {
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -164,5 +193,5 @@ func (c Config) request(ctx context.Context, method, name string, data []byte, t
 	case http.StatusPreconditionFailed:
 		return nil, ErrChanged
 	}
-	return nil, fmt.Errorf("WebDAV 请求失败, HTTP %d", code)
+	return nil, httpFailure{code: code}
 }

@@ -4,7 +4,8 @@ import { describe } from "./plans";
 
 export type Command = { action: "save"; task: TaskUpdate }
   | { action: "run"; task: ScriptTask }
-  | { action: "delete" | "repair"; task: Summary }
+  | { action: "delete"; task: Summary; backupRevision: string }
+  | { action: "repair"; task: Summary }
   | { action: "discard" };
 
 const actions = {
@@ -31,6 +32,9 @@ export function Confirm({ command, busy, close, submit }: Props) {
             {command.action === "discard" && <p>返回任务列表将丢弃当前草稿.</p>}
             {command.action === "repair" && <p>启动 cron 并设置开机自启, 路由器上已启用的所有计划将恢复执行.</p>}
             {command.action === "delete" && <p>确认删除任务 "{command.task.name}" 及其{!command.task.action && "脚本, "}运行计划和全部历史记录?</p>}
+            {command.action === "delete" && command.backupRevision && (
+              <p className="text-sm text-danger">同时删除 WebDAV 中该任务的备份.</p>
+            )}
             {(command.action === "save" || command.action === "run") && (
               <>
                 <p className="font-medium">{command.task.name}</p>

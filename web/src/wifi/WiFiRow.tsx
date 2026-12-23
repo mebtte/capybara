@@ -1,4 +1,5 @@
 import { Button, Chip } from "@heroui/react";
+import type { ReactNode } from "react";
 import { formatMbps } from "../api/limits";
 import type { WiFiNetwork, WiFiRadio } from "../api/wifi";
 import { Icon } from "../components/Icon";
@@ -13,6 +14,7 @@ const colors = {
 interface Props {
   network: WiFiNetwork;
   radios: WiFiRadio[];
+  traffic: ReactNode;
   onCheck: () => void;
   onEdit: () => void;
 }
@@ -30,13 +32,13 @@ function AccessSummary({ network }: { network: WiFiNetwork }) {
         </Chip>
       ))}
       {!network.gateway && network.adminInherited && (
-        <Chip size="sm" variant="soft">管理页和 SSH 沿用系统规则</Chip>
+        <Chip size="sm" variant="soft">管理页沿用系统规则</Chip>
       )}
     </div>
   );
 }
 
-export function WiFiRow({ network, radios, onEdit, onCheck }: Props) {
+export function WiFiRow({ network, radios, traffic, onEdit, onCheck }: Props) {
   const { bands, partial, details } = networkRuntime(network, radios);
   return (
     <article className="wifi-row wifi-network">
@@ -62,6 +64,7 @@ export function WiFiRow({ network, radios, onEdit, onCheck }: Props) {
       <span className="wifi-clients" title={network.connected == null ? "暂时无法读取连接设备数" : "连接设备"}>
         <Icon name="devices" />{network.connected == null ? "—" : network.connected + " 台"}
       </span>
+      {traffic}
       <div className="wifi-policy">
         <span className="wifi-encryption">{encryptionName(network.encryption)}</span>
         <AccessSummary network={network} />

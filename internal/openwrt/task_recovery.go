@@ -21,6 +21,8 @@ const (
 type taskRecord struct {
 	ID, Before, After, Original string
 	Reload, Running, Enabled    bool
+	Deletion                    TaskDeletion `json:",omitzero"`
+	CancelDeletion              bool         `json:",omitempty"`
 }
 
 func (r taskRecord) save(dir string) error {
@@ -38,6 +40,8 @@ func loadTaskRecord(dir string) (taskRecord, string, error) {
 			}
 			canonical, _ := json.Marshal(record)
 			return string(canonical) == string(data) && tasks.ValidID(record.ID) && ValidRevision(record.Original) &&
+				(record.Deletion == (TaskDeletion{}) || record.After == "" && record.Deletion.ID == record.ID && record.Deletion.valid()) &&
+				(!record.CancelDeletion || record.Before == "") &&
 				(record.Before != "" || record.After != "") &&
 				(record.Before == "" || tasks.ValidRevision(record.Before)) &&
 				(record.After == "" || tasks.ValidRevision(record.After))
@@ -168,6 +172,12 @@ func (r taskRecord) clean(h tasks.History, applied bool) error {
 	}
 	if latest != r || phase != taskCleanup {
 		return ErrCronConflict
+	}
+	// 任务表确认提交后才更新远程删除队列. 队列先于事务清理落盘, 中断后按同一标识重放.
+	if applied {
+		if err = r.commitDeletions(h.Dir); err != nil {
+			return err
+		}
 	}
 	if err = os.Remove(filepath.Join(h.Dir, taskCleanup)); err != nil {
 		return err

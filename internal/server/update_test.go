@@ -71,6 +71,7 @@ func updateRequest(h http.Handler, cookie *http.Cookie, body string, edit func(h
 func testUpdate(t *testing.T, u *fakeUpdater, version string) (*api, func(string, int) updateStatus) {
 	t.Helper()
 	h := newHandler(t, &fakeRouter{}).(*api)
+	h.proxy = &proxyFixture{}
 	h.runtime.Updater = u
 	h.runtime.Version = version
 	h.updates.init(h.runtime)

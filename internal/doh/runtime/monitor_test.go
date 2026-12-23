@@ -178,3 +178,20 @@ func checkMonitorOutput(t *testing.T, dir string, allow, interrupt bool) {
 		t.Fatalf("events %v, want %q", events, want)
 	}
 }
+
+// 直连和代理使用不同的回环入口. 列表重排后, 探测与 dnsmasq 保持相同顺序.
+func TestNativeProviderRoutes(t *testing.T) {
+	out, err := nativeScript(t, t.TempDir(), probe+upstream+`
+let direct = {}, remote = {target: "s0123456789abcdef"};
+for (let providers in [[direct,remote,direct],[remote,direct]]) {
+    print(route({providers},false).content);
+    for (let i = 0; i < length(providers); i++)
+        print(join("#", endpoint(providers,i)) + "\n");
+}`)
+	const want = "server=127.0.0.1#19553\nserver=127.0.1.2#19053\nserver=127.0.0.1#19555\n" +
+		"127.0.0.1#19553\n127.0.1.2#19053\n127.0.0.1#19555\n" +
+		"server=127.0.1.1#19053\nserver=127.0.0.1#19554\n127.0.1.1#19053\n127.0.0.1#19554\n"
+	if err != nil || string(out) != want {
+		t.Fatalf("%s: %v", out, err)
+	}
+}

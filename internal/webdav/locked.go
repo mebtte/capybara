@@ -17,11 +17,33 @@ var (
 	errWriteLock = errors.New("WebDAV 同步文件正在写入, 请稍后重试")
 )
 
-func syncFile(hosts bool) string {
-	if hosts {
+// Resource 将文件名限制在已知资源集合中, 写锁和数据使用同一份名称.
+type Resource uint8
+
+const (
+	ProxyRules Resource = iota
+	Hosts
+	Subscriptions
+	Tasks
+)
+
+func (r Resource) file() string {
+	switch r {
+	case Tasks:
+		return "tasks.json"
+	case Hosts:
 		return hostsFile
+	case Subscriptions:
+		return "dns-subscriptions.json"
+	default:
+		return rulesFile
 	}
-	return rulesFile
+}
+func (c Config) ReadResource(ctx context.Context, resource Resource) ([]byte, string, error) {
+	return c.get(ctx, resource.file())
+}
+func (c Config) WriteResource(ctx context.Context, resource Resource, data []byte, etag string) error {
+	return c.put(ctx, resource.file(), data, etag)
 }
 
 // 同一秒内的等长修改可能共用 ETag. 锁模式用文件内容同时校验冲突确认和写入.
@@ -29,8 +51,8 @@ func contentVersion(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func (c Config) ReadLocked(ctx context.Context, hosts bool) ([]byte, string, error) {
-	data, _, err := c.get(ctx, syncFile(hosts))
+func (c Config) ReadLocked(ctx context.Context, resource Resource) ([]byte, string, error) {
+	data, _, err := c.get(ctx, resource.file())
 	if err != nil {
 		return nil, "", err
 	}
@@ -68,8 +90,8 @@ func (c Config) deleteFile(ctx context.Context, name string) error {
 	return nil
 }
 
-func markers(hosts bool, owner string) (string, string, []byte) {
-	return "capybara-write-" + owner + ".json", "capybara-lock-" + syncFile(hosts), []byte(`{"owner":"` + owner + `"}`)
+func markers(resource Resource, owner string) (string, string, []byte) {
+	return "capybara-write-" + owner + ".json", "capybara-lock-" + resource.file(), []byte(`{"owner":"` + owner + `"}`)
 }
 
 // 移动或更新后, 网盘的下载节点可能短暂返回旧内容. 仅重试读回核对, nil 表示核对源文件已移走.
@@ -94,14 +116,14 @@ func (c Config) verifyFile(ctx context.Context, name string, want []byte) error 
 }
 
 // WriteLocked 的调用者先持久化 owner, 结束或中断恢复时都用 CleanupWrite 释放本次占用.
-func (c Config) WriteLocked(ctx context.Context, hosts bool, owner string, data []byte, expected string) error {
+func (c Config) WriteLocked(ctx context.Context, resource Resource, owner string, data []byte, expected string) error {
 	if !validOwner.MatchString(owner) {
 		return errWriteLock
 	}
-	if len(data) > maxSize {
-		return errSize
+	if limit, sizeErr := fileLimit(resource.file()); len(data) > limit {
+		return sizeErr
 	}
-	src, lock, marker := markers(hosts, owner)
+	src, lock, marker := markers(resource, owner)
 	if err := c.put(ctx, src, marker, ""); err != nil {
 		return err
 	}
@@ -120,7 +142,7 @@ func (c Config) WriteLocked(ctx context.Context, hosts bool, owner string, data 
 		return err
 	}
 
-	name := syncFile(hosts)
+	name := resource.file()
 	before, tag, err := c.get(ctx, name)
 	if err != nil && err != ErrMissing {
 		return err
@@ -135,11 +157,11 @@ func (c Config) WriteLocked(ctx context.Context, hosts bool, owner string, data 
 }
 
 // 断开时 MOVE 可能已提交. 按暂存文件、共享锁的顺序核对, 只清理仍由本次操作持有的标记.
-func (c Config) CleanupWrite(ctx context.Context, hosts bool, owner string) error {
+func (c Config) CleanupWrite(ctx context.Context, resource Resource, owner string) error {
 	if !validOwner.MatchString(owner) {
 		return errWriteLock
 	}
-	src, lock, marker := markers(hosts, owner)
+	src, lock, marker := markers(resource, owner)
 	for _, name := range []string{src, lock} {
 		data, _, err := c.get(ctx, name)
 		if err == ErrMissing {

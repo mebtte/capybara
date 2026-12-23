@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"sync"
+
+	"capybara/internal/doh"
 )
 
 // 每版转发器按内容命名, 保留原程序直至事务提交. 升级或回滚从同一份配置选择版本.
@@ -24,6 +27,15 @@ var relayDigest = sync.OnceValue(func() string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 })
+
+// 独立域名规则服务安装程序副本. 代理停用, 升级或移除后仍可继续运行.
+func DNSRelayBinary() (string, []byte, error) {
+	data, err := platformFiles.ReadFile("assets/dnsrelay")
+	if err != nil || relayDigest() == "" {
+		return "", nil, ErrStorage
+	}
+	return relayDigest(), data, nil
+}
 
 func (m *Manager) relayPath(hash string) string { return m.path("dnsrelay-" + hash) }
 
@@ -102,9 +114,18 @@ func (m *Manager) checkRelayChange(ctx context.Context, before image, next Confi
 			return errRelayCA
 		}
 		if len(next.Devices) > 0 && (!prev.Enabled || prev.Relay == "" || len(prev.Devices) == 0) {
-			if err := checkPorts(ctx, "19054", "19055"); err != nil {
+			if err := checkPorts(ctx, 19054, 19055); err != nil {
 				return err
 			}
+		}
+		// 仅首次启用更新入口时探测端口. 热切换出口时继续使用原监听地址.
+		if next.ProgramUpdateTarget != "" && (!prev.Enabled || prev.ProgramUpdateTarget == "") {
+			if err := checkPorts(ctx, programUpdatePort); err != nil {
+				return err
+			}
+		}
+		if err := checkDoHPort(ctx, before.Template, next); err != nil {
+			return err
 		}
 	}
 	if prev.Relay == next.Relay {
@@ -121,4 +142,13 @@ func (m *Manager) checkRelayChange(ctx context.Context, before image, next Confi
 		}
 	}
 	return nil
+}
+
+// 首次新增出口或从旧模板迁移时检查端口. 已启用入口的模板由 buildConfig
+// 编码, 后续升级即使转发器摘要变化也可复用原监听.
+func checkDoHPort(ctx context.Context, previous []byte, next Config) error {
+	if !hasDoHOutlets(next) || bytes.Contains(previous, []byte(`"rule":"`+dohListener+`"`)) {
+		return nil
+	}
+	return checkPorts(ctx, doh.ProxyPort)
 }

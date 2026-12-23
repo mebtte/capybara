@@ -1,4 +1,5 @@
 import { readJSON, request, responseError, SessionError } from "./session.ts";
+import { readTrafficHistory, type TrafficHistory } from "./traffic.ts";
 import { validRateLimit, type RateLimit } from "./limits.ts";
 import { readRuntime, type WiFiBandRuntime } from "./wifiRuntime.ts";
 import { checkWiFiHealth } from "./wifiHealth.ts";
@@ -11,7 +12,10 @@ import {
 export { canEditWiFiPassword, prepareWiFiUpdate, wiFiBandError, wiFiEditError, wiFiError } from "./wifiValidation.ts";
 export { wiFiRadioDfs, wiFiRadioError, type WiFiRadioInput, type WiFiRadioSettings, type WiFiBandRuntime };
 
-export interface WiFiConfig {
+export const wiFiTrafficScopes = ["traffic", "trafficInternet", "trafficLAN"] as const;
+export type WiFiTrafficScope = typeof wiFiTrafficScopes[number];
+
+export interface WiFiConfig extends Partial<Record<WiFiTrafficScope, Record<string, TrafficHistory>>> {
   radios: WiFiRadio[];
   networks: WiFiNetwork[];
 }
@@ -116,7 +120,19 @@ async function readWiFi(response: Response, action: "wifi" | "wifiRadio" = "wifi
     if (limit) network.limit = limit;
     return network;
   });
-  return { radios, networks };
+  // 按本次配置中的热点 ID 读取统计. 同名热点可分别计量, 单项统计缺失时仍可编辑 WiFi.
+  const config: WiFiConfig = { radios, networks };
+  for (const scope of wiFiTrafficScopes) {
+    const samples = data[scope];
+    if (!samples || typeof samples !== "object" || Array.isArray(samples)) continue;
+    const traffic: Record<string, TrafficHistory> = Object.create(null);
+    for (const { id } of networks) {
+      const history = readTrafficHistory(samples[id], true);
+      if (history?.daily) traffic[id] = history;
+    }
+    config[scope] = traffic;
+  }
+  return config;
 }
 
 export async function loadWiFi(signal?: AbortSignal): Promise<WiFiConfig | null> {
