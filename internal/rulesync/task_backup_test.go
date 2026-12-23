@@ -122,10 +122,10 @@ func TestTaskBackupReview(t *testing.T) {
 }
 
 func TestTaskBackupOneWay(t *testing.T) {
-	for _, move := range []bool{false, true} {
+	for _, method := range []webdav.LockMethod{"", webdav.LockMove, webdav.LockCopy} {
 		ctx := t.Context()
 		dir := newDirectory(t)
-		dir.move = move
+		dir.lockMethod = method
 		m, d := dir.taskRouter(t)
 		j := m.Job(webdav.Tasks)
 		dir.files[taskName] = taskFile(remoteReboot)

@@ -47,6 +47,8 @@ export function useDoh(onChange: SessionChange, paused: boolean, reset: () => vo
         }
         if (watching.current) {
           watching.current = false;
+          // 已取回任务结果, 清除断线期间的读取错误, 让保留的草稿可以重试.
+          setReadError("");
           setBusy(false);
           if (task.state === "success") {
             reset();

@@ -5,6 +5,7 @@ import { Icon } from "../components/Icon";
 import { ServiceSetupButton } from "../components/ServiceSetup";
 import { StatsPanel } from "../dnsStats/StatsPanel";
 import { DohSettings } from "./DohSettings";
+import { DohToggleDialog } from "./DohToggleDialog";
 import type { Edit } from "./ProviderEditor";
 import { useDohOutlets } from "./ProviderOutlet";
 import { useDoh, type SessionChange } from "./useDoh";
@@ -27,12 +28,10 @@ function stateColor(state: DohState["state"]) {
   return state === "fallback" || state === "pending" ? "warning" : "danger";
 }
 
-function actionLabel(action: DohCommand["action"], state: DohState, config: DohConfig) {
+function actionLabel(action: DohCommand["action"], state: DohState) {
   if (action === "install") return "安装并启用";
   if (action === "repair") return state.state === "stopped" ? "启动服务" : "修复配置";
-  if (action === "disable") return "确认停用";
-  if (config.enabled && !state.config.enabled) return "确认启用";
-  return config.enabled ? "保存并应用" : "保存配置";
+  return state.config.enabled ? "保存并应用" : "保存配置";
 }
 
 function clock(seconds: number) {
@@ -42,7 +41,11 @@ function clock(seconds: number) {
 export default function DohCard({ onChange }: { onChange: SessionChange }) {
   const [draft, setDraft] = useState<DohConfig>();
   const [edit, setEdit] = useState<Edit>();
-  const panel = useDoh(onChange, !!draft || !!edit, () => setDraft(undefined));
+  const [toggle, setToggle] = useState<DohCommand>();
+  const panel = useDoh(onChange, !!draft || !!edit || !!toggle, () => {
+    setDraft(undefined);
+    setToggle(undefined);
+  });
   const { saved, busy, error, readError, send, retry } = panel;
   const proxy = useDohOutlets(onChange, !!(edit && !edit.remove) || !!(draft ?? saved?.config)?.providers.some(p => p.target));
   if (!saved) return (
@@ -60,8 +63,7 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
   const blocked = state === "conflict" || state === "pending";
   const disabled = busy || blocked || !!readError;
   const repair = state === "stopped" || state === "mismatch";
-  const stopping = !config.enabled && saved.config.enabled;
-  const action = stopping ? "disable" : missing ? "install" : repair && config.enabled ? "repair" : "apply";
+  const action = missing ? "install" : repair ? "repair" : "apply";
   const submit = missing || repair || !!draft;
   const command = { revision, config: action === "install" ? { ...config, enabled: true } : config };
   // 绑定位于同一配置快照中的服务商和健康检查结果, 编辑或排序后暂停显示旧统计.
@@ -74,6 +76,19 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
     setDraft(JSON.stringify(next) === JSON.stringify(saved?.config) ? undefined : next);
   }
 
+  // 开关始终显示路由器回读的状态. 弹窗固定打开时的版本和草稿, 取消时保留其它编辑.
+  function confirmToggle(enabled: boolean) {
+    panel.clear();
+    setToggle({ action: enabled ? "apply" : "disable", revision, config: { ...config, enabled } });
+  }
+
+  const failure = error && !toggle && <div className="doh-line">
+    <p role="alert" className="text-danger">{error}</p>
+    <Button size="sm" variant="secondary" onPress={() => { setDraft(undefined); panel.clear(); retry(); }}>
+      {draft ? "放弃并重新加载" : "重新检查"}
+    </Button>
+  </div>;
+
   return (
     <Card className="doh-card">
       <div className="doh-line">
@@ -81,7 +96,7 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
           <Chip size="sm" variant="soft" color={checking ? "warning" : stateColor(state)}>{checking ? "正在复查" : status[state][0]}</Chip>
         </Card.Title>
         {(!missing || saved.config.enabled) && !blocked && (
-          <Switch isSelected={config.enabled} isDisabled={disabled} onChange={enabled => update({ enabled })}>
+          <Switch isSelected={saved.config.enabled} isDisabled={disabled} onChange={confirmToggle}>
             <Switch.Content><Label>启用 DoH</Label><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
           </Switch>
         )}
@@ -96,29 +111,27 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
           {health.changedAt > 0 && <span>状态变更 {clock(health.changedAt)}</span>}
         </div>}
       </div>
+      {readError && !toggle && <div className="doh-line"><span className="text-danger">{readError}</span>
+        <Button size="sm" variant="secondary" onPress={retry}>重新检查</Button></div>}
+      {!submit && failure}
       <StatsPanel doh />
       {!blocked && <DohSettings config={config} health={health} disabled={disabled} proxy={proxy}
         edit={edit} setEdit={setEdit} onChange={onChange} update={update} />}
-      {readError && <div className="doh-line"><span className="text-danger">{readError}</span>
-        <Button size="sm" variant="secondary" onPress={retry}>重新检查</Button></div>}
-      {error && <div className="doh-line">
-        <p role="alert" className="text-danger">{error}</p>
-        <Button size="sm" variant="secondary" onPress={() => { setDraft(undefined); panel.clear(); retry(); }}>
-          {draft ? "放弃并重新加载" : "重新检查"}
-        </Button>
-      </div>}
-      {!blocked && (submit || busy) && (
+      {submit && failure}
+      {!blocked && (submit || (busy && !toggle)) && (
         <div className="doh-line border-t border-separator pt-4">
-          <span className="text-muted">{busy ? "正在设置服务并验证解析, 完成后自动刷新" : stopping
-            ? "停用后恢复启用前的系统 DNS." : draft ? "更改待确认" : missing ? "请核对服务商和故障回退设置." : ""}</span>
+          <span className="text-muted">{busy ? "正在设置服务并验证解析, 完成后自动刷新"
+            : draft ? "更改待确认" : missing ? "请核对服务商和故障回退设置." : ""}</span>
           <div className="flex gap-2">
             {draft && <Button size="sm" variant="secondary" isDisabled={busy}
               onPress={() => { panel.clear(); setDraft(undefined); }}>放弃更改</Button>}
-            <ServiceSetupButton size="sm" action={actionLabel(action, saved, config)} busy={busy} isDisabled={disabled}
+            <ServiceSetupButton size="sm" action={actionLabel(action, saved)} busy={busy} isDisabled={disabled}
               onPress={() => send({ action, ...command })} />
           </div>
         </div>
       )}
+      {toggle && <DohToggleDialog enabled={toggle.config.enabled} edited={!!draft} busy={busy}
+        error={readError || error} confirm={() => send(toggle)} close={() => { panel.clear(); setToggle(undefined); }} />}
     </Card>
   );
 }

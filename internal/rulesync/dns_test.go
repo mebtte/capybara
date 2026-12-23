@@ -62,9 +62,9 @@ func dnsFeed(t *testing.T, s dnsconfig.State, id string) dnsconfig.FeedStatus {
 }
 
 func TestSyncOnlyCustomSubscriptions(t *testing.T) {
-	for _, move := range []bool{false, true} {
+	for _, method := range []webdav.LockMethod{"", webdav.LockMove, webdav.LockCopy} {
 		dir := newDirectory(t)
-		dir.move = move
+		dir.lockMethod = method
 		a, b := dir.dnsRouter(t), dir.dnsRouter(t)
 		ctx := t.Context()
 		sa := dnsState(t, a)

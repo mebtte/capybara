@@ -33,7 +33,7 @@ func TestTaskBackupSize(t *testing.T) {
 	if err := cfg.WriteResource(ctx, Tasks, huge, tag); err == nil || !strings.Contains(err.Error(), "4 MiB") {
 		t.Fatal(err)
 	}
-	if err := cfg.WriteLocked(ctx, Tasks, strings.Repeat("a", 32), huge, ""); err == nil || !strings.Contains(err.Error(), "4 MiB") {
+	if err := cfg.WriteLocked(ctx, Tasks, LockMove, strings.Repeat("a", 32), huge, ""); err == nil || !strings.Contains(err.Error(), "4 MiB") {
 		t.Fatal(err)
 	}
 	file.mu.Lock()

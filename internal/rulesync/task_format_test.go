@@ -44,15 +44,21 @@ func TestTaskBackupInvalidDocument(t *testing.T) {
 }
 
 func TestTaskBackupRecoveryDisabled(t *testing.T) {
+	for _, method := range []webdav.LockMethod{webdav.LockMove, webdav.LockCopy} {
+		t.Run(string(method), func(t *testing.T) { testTaskBackupRecoveryDisabled(t, method) })
+	}
+}
+
+func testTaskBackupRecoveryDisabled(t *testing.T, method webdav.LockMethod) {
 	ctx := t.Context()
 	dir := newDirectory(t)
 	m, _ := dir.taskRouter(t)
 	job := m.Job(webdav.Tasks)
-	dir.move = true
+	dir.lockMethod = method
 	dir.failUnlock = true
 	work, err := job.Start(ctx, Command{Action: "enable", Revision: status(t, job).Revision})
 	if err != nil || work(ctx) == nil {
-		t.Fatal("expected MOVE cleanup failure", err)
+		t.Fatal("expected lock cleanup failure", err)
 	}
 	lock := "capybara-lock-tasks.json"
 	if dir.files[lock] == "" {

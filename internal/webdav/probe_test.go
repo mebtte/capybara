@@ -44,6 +44,7 @@ func TestProbe(t *testing.T) {
 					}
 				case "DELETE":
 					deletes++
+					path = ""
 					if scenario == "no-delete" {
 						w.WriteHeader(403)
 						return
@@ -64,7 +65,11 @@ func TestProbe(t *testing.T) {
 				}
 				return
 			}
-			if deletes != 1 || (scenario != "no-delete" && file.data != nil) {
+			wantDeletes := 1
+			if scenario == "If-Match" || scenario == "If-None-Match" {
+				wantDeletes++ // MOVE 不可用时, COPY 使用另一份测试文件.
+			}
+			if deletes != wantDeletes || (scenario != "no-delete" && file.data != nil) {
 				t.Fatalf("deleted %d times, contents %q", deletes, file.data)
 			}
 			switch scenario {

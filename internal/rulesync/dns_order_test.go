@@ -40,10 +40,10 @@ func reorder(t *testing.T, m *Manager, ids ...string) {
 }
 
 func TestSyncFeedOrder(t *testing.T) {
-	for _, move := range []bool{false, true} {
+	for _, method := range []webdav.LockMethod{"", webdav.LockMove, webdav.LockCopy} {
 		ctx := t.Context()
 		dir := newDirectory(t)
-		dir.move = move
+		dir.lockMethod = method
 		a, b := dir.dnsRouter(t), dir.dnsRouter(t)
 		ids := addFeeds(t, a)
 		ja, jb := a.Job(webdav.Subscriptions), b.Job(webdav.Subscriptions)

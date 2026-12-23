@@ -3,6 +3,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { DohCommand, DohState, DohTest } from "../../src/api/doh.ts";
 import { presets } from "../../src/api/dohProviders.ts";
+import { dnsReport } from "../dnsStatsFixture.ts";
 import { proxyState } from "../proxyFixture.ts";
 import { openRouter } from "./router.ts";
 
@@ -23,13 +24,14 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
   proxy.groups[0].members = [{ subscription: proxy.subscriptions[0].id, all: true }];
   proxy.groups[1].id = "g0123456789abcdef";
   const task = { state: "idle", reason: "", failInstall: false };
-  async function open(width = 1280, height = 800) {
+  async function open(width = 1280, height = 800, stats = false) {
     const page = await browser.newPage({
       viewport: { width, height }, hasTouch: true, isMobile: width < 980, reducedMotion: "reduce", locale: "zh-CN",
     });
     t.after(() => page.close());
     page.setDefaultTimeout(6000);
     await openRouter(page);
+    if (stats) await page.route("**/api/session/dns-stats?*", route => route.fulfill({ json: dnsReport() }));
     await page.route("**/api/session/proxy", route => route.fulfill({ json: proxy }));
     await page.route("**/api/session/doh", route => route.fulfill({ json: current }));
     await page.route("**/api/session/doh/setup", route => {
@@ -102,6 +104,80 @@ test("首次安装预填全部服务商并开启回退, 仅确认后安装, 失�
   await button("确认启用").tap();
   await card.getByText("运行正常").waitFor();
   assert.equal(current.config.enabled, true);
+});
+
+for (const [width, height] of [[320, 568], [1280, 800]]) {
+  test(width + "px 展开统计和全部预设时可直接确认停用, 取消保留策略草稿", async t => {
+    const { open, current, writes } = router(t, "running");
+    const { page, card, dialog, toggle, strategy } = await open(width, height, true);
+    const { revision, config } = current;
+    await card.getByRole("slider").waitFor();
+    await strategy("并发查询");
+    await toggle("启用 DoH");
+    const confirm = dialog.getByRole("button", { name: "确认停用" });
+    // tap 会自动滚动到按钮, 先核对弹窗初次显示时的可见范围.
+    await confirm.waitFor();
+    assert.ok(await confirm.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth;
+    }));
+    await dialog.getByText("取消", { exact: true }).tap();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(writes.length, 0);
+    const enabled = card.getByRole("switch", { name: "启用 DoH" });
+    assert.ok(await enabled.isChecked());
+    await card.locator(".select__trigger").getByText("并发查询").waitFor();
+    await toggle("启用 DoH");
+    await confirm.tap();
+    await card.getByText("已停用").waitFor();
+    await page.reload();
+    await card.getByText("已停用").waitFor();
+    assert.equal(await enabled.isChecked(), false);
+    assert.deepEqual(writes, [{ action: "disable", revision, config: { ...config, enabled: false, strategy: "parallel" } }]);
+  });
+}
+
+test("停用弹窗使用打开时的版本, 另一端更改后重新核对并停用", async t => {
+  const { open, current, writes } = router(t, "running");
+  const { card, dialog, toggle, button } = await open();
+  const revision = current.revision;
+  await toggle("启用 DoH");
+  await dialog.waitFor();
+  current.revision = "b".repeat(32);
+  current.config = { ...current.config, fallback: false };
+  await button("确认停用").tap();
+  await card.getByRole("alert").filter({ hasText: "核对最新配置" }).waitFor();
+  assert.equal(writes[0].revision, revision);
+  assert.equal(current.config.enabled, true);
+  assert.equal(await card.getByRole("switch", { name: "故障回退" }).isChecked(), false);
+  await toggle("启用 DoH");
+  await button("确认停用").tap();
+  await card.getByText("已停用").waitFor();
+  assert.equal(writes[1].revision, "b".repeat(32));
+  assert.equal(current.config.fallback, false);
+});
+
+test("停用时进度读取短暂中断, 收到任务失败结果后可在弹窗重试", async t => {
+  const { open, writes } = router(t, "running");
+  const { page, card, dialog, toggle } = await open(390, 844);
+  await toggle("启用 DoH");
+  let polls = 0;
+  await page.route("**/api/session/doh/setup", route => {
+    if (route.request().method() === "POST") {
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({ status: 202, json: { state: "running", reason: "" } });
+    }
+    if (++polls === 1) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { state: "failed", reason: "config" } });
+  }, { times: 3 });
+  const confirm = dialog.getByRole("button", { name: "确认停用" });
+  await confirm.tap();
+  await dialog.getByText(/应用 DNS 配置失败/).waitFor();
+  assert.ok(await confirm.isEnabled());
+  await confirm.tap();
+  await card.getByText("已停用").waitFor();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], writes[0]);
 });
 
 test("全部预设已添加时可以填写自定义服务商, 删除预设并保存后仅列出可重新添加的预设", async t => {

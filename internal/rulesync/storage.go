@@ -32,19 +32,19 @@ type settings struct {
 }
 
 type saved struct {
-	TaskRetry bool        `json:"taskRetry,omitempty"`
-	Endpoint  string      `json:"endpoint"`
-	Verified  string      `json:"verified"`
-	UseMove   bool        `json:"useMove,omitempty"`
-	Owner     string      `json:"owner,omitempty"`
-	Base      []item      `json:"base"`
-	LastAt    int64       `json:"lastAt"`
-	Error     string      `json:"error,omitempty"`
-	Missing   string      `json:"missing,omitempty"`
-	Conflict  *comparison `json:"conflict,omitempty"`
-	Review    bool        `json:"review,omitempty"`
-	Upload    []item      `json:"upload"`
-	Pending   *pending    `json:"pending,omitempty"`
+	TaskRetry  bool              `json:"taskRetry,omitempty"`
+	Endpoint   string            `json:"endpoint"`
+	Verified   string            `json:"verified"`
+	LockMethod webdav.LockMethod `json:"lockMethod,omitempty"`
+	Owner      string            `json:"owner,omitempty"`
+	Base       []item            `json:"base"`
+	LastAt     int64             `json:"lastAt"`
+	Error      string            `json:"error,omitempty"`
+	Missing    string            `json:"missing,omitempty"`
+	Conflict   *comparison       `json:"conflict,omitempty"`
+	Review     bool              `json:"review,omitempty"`
+	Upload     []item            `json:"upload"`
+	Pending    *pending          `json:"pending,omitempty"`
 }
 
 type comparison struct {
@@ -123,14 +123,28 @@ func (m *Manager) load() (settings, error) {
 }
 
 func (j Job) state(c settings) (saved, error) {
-	var s saved
-	if err := j.read(j.file(), &s); err != nil {
+	var record struct {
+		saved
+		UseMove bool `json:"useMove"`
+	}
+	if err := j.read(j.file(), &record); err != nil {
 		return saved{}, err
 	}
+	s := record.saved
 	if s.Endpoint != c.Endpoint {
 		return saved{Endpoint: c.Endpoint}, nil
 	}
-	if s.Owner != "" && (!s.UseMove || !openwrt.ValidRevision(s.Owner)) {
+	// 旧版 MOVE 记录保留原锁归属供恢复使用. 下次同步重新验证服务端的覆盖行为.
+	if record.UseMove {
+		if s.LockMethod != "" {
+			return saved{}, ErrStorage
+		}
+		s.LockMethod, s.Verified = webdav.LockMove, ""
+	}
+	if s.LockMethod != "" && !s.LockMethod.Valid() {
+		return saved{}, ErrStorage
+	}
+	if s.Owner != "" && (s.LockMethod == "" || !openwrt.ValidRevision(s.Owner)) {
 		return saved{}, ErrStorage
 	}
 	// 单向备份只持久化写锁和状态. 双向同步的本地应用日志仅供规则资源使用.

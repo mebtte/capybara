@@ -7,20 +7,27 @@ import { WebDAVEditor } from "./WebDAVEditor";
 
 export function WebDAVRow({ onChange }: { onChange: (session: null) => void }) {
   const { saved, error, retry, clear, apply } = useSetting(loadWebDAV, onChange);
-  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<"edit" | "clear">();
   return (
     <div className="system-row">
       <Card.Title><Icon name="cloud" />WebDAV</Card.Title>
       {saved ? (
         <>
           <p>{saved.address ? <bdi>{saved.address}</bdi> : <span className="text-muted">未配置</span>}</p>
-          <Button variant="secondary" size="sm" aria-label={saved.address ? "编辑 WebDAV" : "配置 WebDAV"}
-            onPress={() => setOpen(true)}>
-            <Icon name={saved.address ? "edit" : "plus"} />{saved.address ? "编辑" : "配置"}
-          </Button>
-          {open && (
-            <WebDAVEditor saved={saved} close={() => setOpen(false)} apply={apply}
-              reload={() => { setOpen(false); clear(); retry(); }} />
+          <div className="flex items-center gap-2 max-[681px]:row-start-1 max-[681px]:col-start-2 max-[360px]:[&>button]:px-2">
+            <Button variant="secondary" size="sm" aria-label={saved.address ? "编辑 WebDAV" : "配置 WebDAV"}
+              onPress={() => setDialog("edit")}>
+              <Icon name={saved.address ? "edit" : "plus"} />{saved.address ? "编辑" : "配置"}
+            </Button>
+            {saved.address && (
+              <Button variant="danger-soft" size="sm" aria-label="清除 WebDAV 配置" onPress={() => setDialog("clear")}>
+                <Icon name="trash" />清除配置
+              </Button>
+            )}
+          </div>
+          {dialog && (
+            <WebDAVEditor saved={saved} clearing={dialog === "clear"} close={() => setDialog(undefined)} apply={apply}
+              reload={() => { setDialog(undefined); clear(); retry(); }} />
           )}
         </>
       ) : error ? (

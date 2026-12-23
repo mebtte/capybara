@@ -60,17 +60,17 @@ func (j Job) sync(ctx context.Context, c settings, s *saved, cmd Command) error 
 	}
 	// 每次连接配置变更后重新实测并发保护, 整点任务和手动同步沿用同一方式.
 	if s.Verified != c.Revision {
-		useMove, err := c.Config.Probe(ctx)
+		method, err := c.Config.Probe(ctx)
 		if err != nil {
 			return err
 		}
-		s.Verified, s.UseMove = c.Revision, useMove
+		s.Verified, s.LockMethod = c.Revision, method
 	}
 	if j.backup {
 		return j.backupTasks(ctx, c, s)
 	}
 	for range 4 {
-		data, etag, err := j.readRemote(ctx, c.Config, s.UseMove)
+		data, etag, err := j.readRemote(ctx, c.Config, s.LockMethod != "")
 		missing := errors.Is(err, webdav.ErrMissing)
 		if err != nil && !missing {
 			return err

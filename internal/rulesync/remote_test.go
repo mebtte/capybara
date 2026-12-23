@@ -10,22 +10,28 @@ import (
 	"capybara/internal/webdav"
 )
 
-func TestMoveSyncRecovery(t *testing.T) {
+func TestLockedSyncRecovery(t *testing.T) {
+	for _, method := range []webdav.LockMethod{webdav.LockMove, webdav.LockCopy} {
+		t.Run(string(method), func(t *testing.T) { testLockedSyncRecovery(t, method) })
+	}
+}
+
+func testLockedSyncRecovery(t *testing.T, method webdav.LockMethod) {
 	ctx := t.Context()
 	d := newDirectory(t)
-	d.move = true
+	d.lockMethod = method
 	m, a := d.connect(t)
 	j := m.For(false)
 	run(t, j, "enable")
 	c, _ := m.load()
 	s, err := j.state(c)
-	if err != nil || !s.UseMove || s.Verified != c.Revision || s.Owner != "" || len(d.files) != 1 {
+	if err != nil || s.LockMethod != method || s.Verified != c.Revision || s.Owner != "" || len(d.files) != 1 {
 		t.Fatal(s, d.files, err)
 	}
 	// 内容一致时仅下载, 复用已探测的写入方式.
-	moves := d.moves
-	if err := j.Auto(ctx); err != nil || d.moves != moves {
-		t.Fatal(d.moves, err)
+	transfers := d.transfers
+	if err := j.Auto(ctx); err != nil || d.transfers != transfers {
+		t.Fatal(d.transfers, err)
 	}
 	a.rules = []proxy.SyncRule{record("12345678", "first.example", "direct")}
 	d.failUnlock = true
@@ -37,6 +43,9 @@ func TestMoveSyncRecovery(t *testing.T) {
 	if err != nil || !openwrt.ValidRevision(s.Owner) || !strings.Contains(d.files[lock], s.Owner) ||
 		len(s.Upload) != 1 || !strings.Contains(d.files["proxy-rules.json"], "first.example") {
 		t.Fatal(s, d.files, err)
+	}
+	if method == webdav.LockCopy && d.files["capybara-write-proxy-rules.json-"+s.Owner+".json"] != d.files[lock] {
+		t.Fatal("missing COPY source during interrupted cleanup", d.files)
 	}
 	// 清理期间再次中断, 进程重启后用同一标识重试, 保留已提交的上传快照.
 	restart := New(m.root, a, a)
@@ -64,10 +73,39 @@ func TestMoveSyncRecovery(t *testing.T) {
 	}
 }
 
+func TestCopyConcurrentSync(t *testing.T) {
+	d := newDirectory(t)
+	d.lockMethod = webdav.LockCopy
+	m, a := d.connect(t)
+	j := m.For(false)
+	run(t, j, "enable")
+	original, transfers := d.files["proxy-rules.json"], d.transfers
+	a.rules = []proxy.SyncRule{record("12345678", "first.example", "direct")}
+
+	// 另一台路由器刚写入暂存文件, 共享锁仍为空. 本次同步只清理自己的标记.
+	owner := newRevision()
+	competing := "capybara-write-proxy-rules.json-" + owner + ".json"
+	marker := `{"owner":"` + owner + `"}`
+	d.files[competing] = marker
+	if err := j.Auto(t.Context()); err == nil || d.transfers != transfers || d.files["proxy-rules.json"] != original ||
+		len(d.files) != 2 || d.files[competing] != marker {
+		t.Fatal(d.files, err)
+	}
+
+	// 不同资源独立写入. 对方完成规则同步后, 即使还在写域名规则, 本轮也能重试.
+	delete(d.files, competing)
+	other := "capybara-write-hosts.json-" + owner + ".json"
+	d.files[other] = marker
+	run(t, j, "sync")
+	if !strings.Contains(d.files["proxy-rules.json"], "first.example") || len(d.files) != 2 || d.files[other] != marker {
+		t.Fatal(d.files)
+	}
+}
+
 func TestMoveDisableAndRetarget(t *testing.T) {
 	ctx := t.Context()
 	d := newDirectory(t)
-	d.move = true
+	d.lockMethod = webdav.LockMove
 	m, a := d.connect(t)
 	j := m.For(true)
 	cfg := webdav.Config{Address: d.url, Username: "user", Password: "old"}
@@ -111,5 +149,53 @@ func TestMoveDisableAndRetarget(t *testing.T) {
 	}
 	if _, err := m.Configure(ctx, "clear", c.Revision, webdav.Config{}); !errors.Is(err, ErrChanged) {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyMoveState(t *testing.T) {
+	d := newDirectory(t)
+	d.lockMethod = webdav.LockCopy
+	m, _ := d.connect(t)
+	j := m.For(false)
+	c, _ := m.load()
+	owner := newRevision()
+	d.files["capybara-lock-proxy-rules.json"] = `{"owner":"` + owner + `"}`
+	if err := m.write(j.file(), map[string]any{
+		"endpoint": c.Endpoint, "verified": c.Revision, "useMove": true, "owner": owner,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 升级后先按原来的标识清理写锁, 首次同步再检测服务端当前支持的方式.
+	if err := m.RecoverOnStart(t.Context()); err != nil || len(d.files) != 0 {
+		t.Fatal(d.files, err)
+	}
+	s, err := j.state(c)
+	if err != nil || s.Owner != "" || s.LockMethod != webdav.LockMove || s.Verified != "" {
+		t.Fatal(s, err)
+	}
+	run(t, j, "enable")
+	s, err = j.state(c)
+	if err != nil || s.LockMethod != webdav.LockCopy || s.Verified != c.Revision || len(d.files) != 1 {
+		t.Fatal(s, d.files, err)
+	}
+}
+
+func TestInvalidLockState(t *testing.T) {
+	m, _ := newDirectory(t).connect(t)
+	j := m.For(false)
+	c, _ := m.load()
+	for _, record := range []map[string]any{
+		{"lockMethod": "DELETE"},
+		{"useMove": true, "lockMethod": "COPY"},
+		{"owner": newRevision()},
+		{"lockMethod": "COPY", "owner": "invalid"},
+	} {
+		record["endpoint"] = c.Endpoint
+		if err := m.write(j.file(), record); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := j.state(c); !errors.Is(err, ErrStorage) {
+			t.Fatal(record, err)
+		}
 	}
 }

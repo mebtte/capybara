@@ -6,15 +6,15 @@ import { Icon } from "../components/Icon";
 
 interface Props {
   saved: WebDAVSettings;
+  clearing: boolean;
   close: () => void;
   reload: () => void;
   apply: (result: WebDAVSettings | null) => void;
 }
 
-export function WebDAVEditor({ saved, close, reload, apply }: Props) {
+export function WebDAVEditor({ saved, clearing, close, reload, apply }: Props) {
   const [draft, setDraft] = useState({ address: saved.address, username: saved.username, password: "" });
   const [visible, setVisible] = useState(false);
-  const [clearing, setClearing] = useState(false);
   const [sending, setSending] = useState<WebDAVCommand["action"]>();
   const [stale, setStale] = useState(false);
   const [error, setError] = useState("");
@@ -101,10 +101,6 @@ export function WebDAVEditor({ saved, close, reload, apply }: Props) {
                       </InputGroup.Suffix>
                     </InputGroup>
                   </TextField>
-                  {saved.address && (
-                    <Button type="button" size="sm" variant="ghost" className="self-end text-danger" isDisabled={locked}
-                      onPress={() => { setError(""); setClearing(true); }}>清除配置</Button>
-                  )}
                   {tested && <p role="status" className="text-accent">连接成功, 已验证文件读写和并发修改保护.</p>}
                 </>
               )}

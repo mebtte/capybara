@@ -27,8 +27,8 @@ type directory struct {
 	offline    bool
 	competing  string
 	url        string
-	move       bool
-	moves      int
+	lockMethod webdav.LockMethod
+	transfers  int
 	failUnlock bool
 	password   string
 }
@@ -46,8 +46,18 @@ func newDirectory(t *testing.T) *directory {
 			w.WriteHeader(401)
 			return
 		}
+		if r.Method == "PROPFIND" {
+			if d.lockMethod != webdav.LockCopy || r.URL.Path != "/user/" || r.Header.Get("Depth") != "1" {
+				t.Errorf("错误的目录请求 %q, Depth %q", r.URL.Path, r.Header.Get("Depth"))
+				w.WriteHeader(400)
+				return
+			}
+			d.list(w)
+			return
+		}
 		name := strings.TrimPrefix(r.URL.Path, "/user/")
-		marker := d.move && strings.HasPrefix(name, "capybara-")
+		locked := d.lockMethod != ""
+		marker := locked && strings.HasPrefix(name, "capybara-")
 		if strings.Contains(name, "/") || name != "tasks.json" && name != "hosts.json" && name != "dns-subscriptions.json" && name != "proxy-rules.json" && !strings.HasPrefix(name, "capybara-test-") && !marker {
 			t.Errorf("错误路径 %q", r.URL.Path)
 			w.WriteHeader(403)
@@ -64,40 +74,49 @@ func newDirectory(t *testing.T) *directory {
 				w.WriteHeader(404)
 				return
 			}
-			if d.move && r.URL.RawQuery == "" {
+			if locked && r.URL.RawQuery == "" {
 				w.Header().Set("ETag", `"same"`)
 				http.Redirect(w, r, r.URL.Path+"?download", 302)
 				return
 			}
-			if !d.move {
+			if !locked {
 				w.Header().Set("ETag", tag)
 			}
 			io.WriteString(w, content)
 		case "PUT":
-			if !d.move && (found && r.Header.Get("If-Match") != tag || !found && r.Header.Get("If-None-Match") != "*") {
+			if !locked && (found && r.Header.Get("If-Match") != tag || !found && r.Header.Get("If-None-Match") != "*") {
 				w.WriteHeader(412)
 				return
 			}
 			body, _ := io.ReadAll(r.Body)
 			d.files[name] = string(body)
 			w.WriteHeader(201)
-		case "MOVE":
+		case "MOVE", "COPY":
 			dest, err := url.Parse(r.Header.Get("Destination"))
-			if !d.move || !found || err != nil || r.Header.Get("Overwrite") != "F" {
+			if !locked || !found || err != nil || r.Header.Get("Overwrite") != "F" {
 				w.WriteHeader(400)
 				return
 			}
 			target := strings.TrimPrefix(dest.Path, "/user/")
-			if _, exists := d.files[target]; exists {
+			exclusive := r.Method == string(d.lockMethod)
+			if strings.HasPrefix(target, "capybara-lock-") && !exclusive {
+				t.Errorf("使用了可覆盖已有目标的 %s 创建写锁", r.Method)
+			}
+			// COPY 模式下 MOVE 可覆盖已有文件, 只有 COPY 保留源文件并拒绝覆盖.
+			if _, exists := d.files[target]; exists && exclusive {
 				w.WriteHeader(412)
 				return
 			}
-			d.moves++
+			d.transfers++
 			d.files[target] = content
+			if r.Method == "COPY" {
+				w.WriteHeader(204)
+				return
+			}
 			delete(d.files, name)
 			w.WriteHeader(201)
 		case "DELETE":
-			if d.failUnlock && strings.HasPrefix(name, "capybara-lock-") {
+			if d.failUnlock && (strings.HasPrefix(name, "capybara-lock-") || strings.HasPrefix(name, "capybara-write-")) {
 				w.WriteHeader(503)
 				return
 			}
@@ -111,6 +130,16 @@ func newDirectory(t *testing.T) *directory {
 	t.Cleanup(server.Close)
 	d.url = server.URL + "/user/"
 	return d
+}
+
+func (d *directory) list(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/xml")
+	w.WriteHeader(http.StatusMultiStatus)
+	io.WriteString(w, `<D:multistatus xmlns:D="DAV:"><D:response><D:href>/user/</D:href></D:response>`)
+	for name := range d.files {
+		fmt.Fprintf(w, `<D:response><D:href>/user/%s</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`, url.PathEscape(name))
+	}
+	io.WriteString(w, `</D:multistatus>`)
 }
 
 type device struct {

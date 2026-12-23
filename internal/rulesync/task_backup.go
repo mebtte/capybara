@@ -96,8 +96,8 @@ func sameBackupTask(a, b backupTask) bool {
 		a.Interpreter == b.Interpreter && a.Timeout == b.Timeout && slices.Equal(a.Plans, b.Plans)
 }
 
-func (j Job) readTasks(ctx context.Context, c settings, useMove bool) ([]backupTask, string, error) {
-	raw, etag, err := j.readRemote(ctx, c.Config, useMove)
+func (j Job) readTasks(ctx context.Context, c settings, locked bool) ([]backupTask, string, error) {
+	raw, etag, err := j.readRemote(ctx, c.Config, locked)
 	if errors.Is(err, webdav.ErrMissing) {
 		return []backupTask{}, "", nil
 	}
@@ -110,7 +110,7 @@ func (j Job) readTasks(ctx context.Context, c settings, useMove bool) ([]backupT
 
 func (j Job) backupTasks(ctx context.Context, c settings, s *saved) error {
 	for range 4 {
-		remote, tag, err := j.readTasks(ctx, c, s.UseMove)
+		remote, tag, err := j.readTasks(ctx, c, s.LockMethod != "")
 		if err != nil {
 			return err
 		}
@@ -133,8 +133,8 @@ func (j Job) backupTasks(ctx context.Context, c settings, s *saved) error {
 			if err != nil {
 				return err
 			}
-			// MOVE 已读回核对. 条件写入也需核对内容, 再确认本轮消费的删除记录.
-			if !s.UseMove {
+			// 持锁写入已读回核对. 条件写入也需核对内容, 再确认本轮消费的删除记录.
+			if s.LockMethod == "" {
 				got, _, err := j.readRemote(ctx, c.Config, false)
 				if err != nil {
 					return err

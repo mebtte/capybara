@@ -53,11 +53,15 @@ for (const width of [320, 1280]) {
     });
     await visit("proxy-rules");
     await panel.getByRole("link", { name: "前往设置" }).tap();
+    const clear = button("清除 WebDAV 配置");
+    await button("配置 WebDAV").waitFor();
+    assert.ok(await clear.isHidden());
     await button("配置 WebDAV").tap();
     const url = dialog.getByLabel("WebDAV 地址");
     const password = dialog.locator('input[type="password"]');
     const footer = dialog.locator(".modal__footer");
     const probe = footer.getByRole("button", { name: "测试连接" });
+    const cancel = footer.getByRole("button", { name: "取消" });
     assert.ok(await probe.isDisabled());
     assert.ok(await footer.evaluate(el => {
       const [test, cancel, save] = Array.from(el.querySelectorAll("button"), b => b.getBoundingClientRect());
@@ -84,8 +88,14 @@ for (const width of [320, 1280]) {
     await dialog.waitFor({ state: "hidden" });
     await page.getByText(address, { exact: true }).waitFor();
     await layout();
+    assert.ok(await page.locator(".system-row").filter({ has: clear }).evaluate(row => {
+      const [left, right] = Array.from(row.querySelectorAll("button"), b => b.getBoundingClientRect());
+      return row.scrollWidth <= row.clientWidth + 1 && left.right < right.left
+        && Math.abs(left.y + left.height / 2 - right.y - right.height / 2) < 1;
+    }));
     await button("编辑 WebDAV").tap();
     assert.equal(await password.inputValue(), "");
+    assert.equal(await dialog.getByRole("button", { name: /清除/ }).count(), 0);
     assert.equal(await password.getAttribute("placeholder"), "留空保留原密码");
     await url.fill("https://other.lan/");
     await dialog.getByText(/将与新目录首次合并/).waitFor();
@@ -94,12 +104,19 @@ for (const width of [320, 1280]) {
     await dialog.getByText(/将与新目录首次合并/).waitFor({ state: "hidden" });
     await probe.tap();
     await dialog.getByText(/连接成功/).waitFor();
-    await button("清除配置").tap();
+    await cancel.tap();
+    await clear.tap();
     await dialog.getByText(/请先关闭/).waitFor();
+    await dialog.getByText(address, { exact: true }).waitFor();
     assert.ok(await probe.isHidden());
     await layout();
+    await cancel.tap();
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(!writes.some(w => w.action === "clear"));
+    await clear.tap();
     await button("确认清除").tap();
     await button("配置 WebDAV").waitFor();
+    assert.ok(await clear.isHidden());
     assert.deepEqual(writes.map(w => [w.action, w.revision, w.address, w.password]), [
       ["test", revision, address, "wrong"], ["test", revision, address, "first"],
       ["save", revision, address, "second"], ["test", changed, address, ""], ["clear", changed, "", ""],
@@ -191,14 +208,14 @@ test("旧版本清除被拒绝后重新读取 WebDAV, 由用户核对新地址",
     } });
   });
   await visit("settings");
-  await button("编辑 WebDAV").tap();
-  await button("清除配置").tap();
+  await button("清除 WebDAV 配置").tap();
+  await dialog.getByText("https://old.lan/").waitFor();
   await button("确认清除").tap();
   await dialog.getByText(/已变化/).waitFor();
   await button("重新加载").tap();
   await page.getByText("https://new.lan/").waitFor();
-  await button("编辑 WebDAV").tap();
-  await button("清除配置").tap();
+  await button("清除 WebDAV 配置").tap();
+  await dialog.getByText("https://new.lan/").waitFor();
   await button("确认清除").tap();
   await button("配置 WebDAV").waitFor();
   assert.deepEqual(writes.map(w => w.revision), [revision, changed]);
