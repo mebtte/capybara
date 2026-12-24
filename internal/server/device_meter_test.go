@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"path/filepath"
 	"testing"
-	"testing/fstest"
 
 	"capybara/internal/openwrt"
 	"capybara/internal/traffic"
@@ -22,17 +20,16 @@ func (r *scopedDeviceRouter) DeviceMeter(context.Context) (openwrt.DeviceMeter, 
 }
 
 func TestDeviceMeterAPI(t *testing.T) {
-	db := openDatabase(t, filepath.Join(t.TempDir(), "db", "test.db"))
 	r := &scopedDeviceRouter{fakeRouter: &fakeRouter{devices: []openwrt.Device{
 		{MAC: trafficMAC, Connection: "wired"}, {MAC: peerMAC, Connection: "wifi", SSID: "home"},
 	}}, meter: openwrt.DeviceMeter{Epoch: "a", Rows: map[string]openwrt.DeviceCounts{}}}
-	if err := traffic.SampleDeviceMeter(t.Context(), r, db); err != nil {
+	h := newHandler(t, r).(*api)
+	defer h.traffic.Stop()
+	if err := traffic.SampleDeviceMeter(t.Context(), r, h.db); err != nil {
 		t.Fatal(err)
 	}
 	r.meter.Rows[trafficMAC] = openwrt.DeviceCounts{Internet: openwrt.Traffic{Upload: 100, Download: 40}, LAN: openwrt.Traffic{Download: 50}}
 	r.meter.Rows[peerMAC] = openwrt.DeviceCounts{LAN: openwrt.Traffic{Upload: 50}}
-	h := New(r, fstest.MapFS{"index.html": {Data: []byte("home")}}, db).(*api)
-	defer h.traffic.Stop()
 	c := request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
 	list := func(want uint64) {
 		t.Helper()

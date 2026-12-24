@@ -21,6 +21,7 @@ type proxyFixture struct {
 	usageErr    error
 	updateProxy func(context.Context, string) (*url.URL, error)
 	devices     []proxy.Device
+	devicesErr  error
 	action      func(proxy.Command, io.Reader, func(proxy.Progress)) error
 	size        int64
 	pending     bool
@@ -41,7 +42,7 @@ func (f *proxyFixture) Traffic(context.Context) (proxy.TrafficSnapshot, error) {
 func (f *proxyFixture) State(context.Context) (proxy.State, error) {
 	return proxy.State{Service: proxy.Service{Revision: openwrt.Revision("proxy")}}, nil
 }
-func (f *proxyFixture) Devices() ([]proxy.Device, error) { return f.devices, nil }
+func (f *proxyFixture) Devices() ([]proxy.Device, error) { return f.devices, f.devicesErr }
 func (f *proxyFixture) UploadSize(revision string) (int64, error) {
 	return f.size, f.Check(proxy.Command{Action: "upload", Revision: revision})
 }
@@ -388,6 +389,23 @@ func TestProxyRecoveryReport(t *testing.T) {
 			t.Fatal("重试未完成")
 		}
 	})
+}
+
+func TestForgetDeviceProxyConflict(t *testing.T) {
+	h, r, c := newCleanupAPI(t)
+	device := listDevices(t, h, c)[0]
+	// 确认时代理目录发生冲突, 保留设备配置, 待目录恢复后再次确认.
+	f := h.proxy.(*proxyFixture)
+	f.devicesErr = proxy.ErrConflict
+	forget(t, h, c, device, http.StatusUnprocessableEntity)
+	if r.writes != 0 || len(pendingCleanups(t, h)) != 0 {
+		t.Fatal("代理目录冲突时启动了设备清理")
+	}
+	f.devicesErr = nil
+	forget(t, h, c, device, http.StatusNoContent)
+	if len(listDevices(t, h, c)) != 0 {
+		t.Fatal("设备配置残留")
+	}
 }
 
 func TestForgetProxyDeviceVersion(t *testing.T) {

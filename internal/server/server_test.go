@@ -106,10 +106,13 @@ func openDatabase(t *testing.T, path string) *store.Store {
 	return db
 }
 
-func newHandler(t *testing.T, r *fakeRouter) Handler {
+func newHandler(t *testing.T, r router) Handler {
 	t.Helper()
 	db := openDatabase(t, filepath.Join(t.TempDir(), "data", "capybara.db"))
-	return New(r, fstest.MapFS{"index.html": {Data: []byte("home")}}, db)
+	h := New(r, fstest.MapFS{"index.html": {Data: []byte("home")}}, db).(*api)
+	// 设备清理和启动恢复都会检查代理目录. 用独立的代理状态隔离宿主机的 /opt 权限和配置.
+	h.proxy = &proxyFixture{}
+	return h
 }
 
 const valid = `{"password":"correct"}`
