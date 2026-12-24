@@ -43,9 +43,10 @@ var (
 )
 
 type Release struct {
-	Version string
-	Size    int64
-	digest  [sha256.Size]byte
+	Version     string
+	Size        int64
+	UpgradeFrom string
+	digest      [sha256.Size]byte
 }
 
 type Client struct {
@@ -132,6 +133,7 @@ func (c *Client) Latest(ctx context.Context) (Release, error) {
 	}
 	var meta struct {
 		Tag        string `json:"tag_name"`
+		Body       string
 		Draft      bool
 		Prerelease bool
 		Assets     []struct {
@@ -145,7 +147,7 @@ func (c *Client) Latest(ctx context.Context) (Release, error) {
 	if !IsRelease(meta.Tag) {
 		return Release{}, ErrInvalidRelease
 	}
-	var release Release
+	release := Release{UpgradeFrom: upgradeSources(meta.Body)}
 	name := assetName(meta.Tag)
 	for _, asset := range meta.Assets {
 		if asset.Name != name {

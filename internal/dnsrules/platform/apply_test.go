@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	filter "capybara/internal/dnsrules/runtime"
+	"capybara/internal/layout"
 )
 
 func TestDeployService(t *testing.T) {
@@ -93,6 +94,9 @@ func TestDeployService(t *testing.T) {
 	}
 	crash = false
 	apply(true)
+	if !layout.TrustedLink(p.path(service), p.path(layout.AssetTarget(service))) {
+		t.Fatal("启动入口需要指向安装目录中的脚本")
+	}
 	actions = nil
 	write(filter.Root+"/rules", `{"rules":[]}`)
 	apply(true)
@@ -119,6 +123,14 @@ func TestDeployService(t *testing.T) {
 		data, err := os.ReadFile(p.path(name))
 		if err != nil || !strings.Contains(string(data), filter.Root) || strings.Contains(string(data), "capybara-proxy") {
 			t.Fatal(name, err)
+		}
+		if name == keep {
+			paths := strings.Fields(string(data))
+			for _, item := range []string{layout.DNS + "/", layout.LegacyDNS, service, layout.AssetTarget(service), start, stop, keep} {
+				if !slices.Contains(paths, item) {
+					t.Fatal("固件保留清单缺少", item)
+				}
+			}
 		}
 	}
 	// 管理员变更后再次确认会报告冲突, 保留当前服务与脚本.

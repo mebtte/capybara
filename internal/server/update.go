@@ -122,7 +122,7 @@ func (a *api) startUpdate(w http.ResponseWriter, ctx context.Context, action str
 		if !u.status.Supported {
 			return updateStatus{}, http.StatusUnprocessableEntity
 		}
-		if *version != u.release.Version || !update.Newer(u.release.Version, u.status.Current) ||
+		if *version != u.release.Version || u.release.CheckUpgrade(u.status.Current) != nil ||
 			(action == "download" && u.status.State != "available") ||
 			(action == "restart" && u.status.State != "ready") {
 			return updateStatus{}, http.StatusConflict
@@ -188,19 +188,29 @@ func (a *api) runUpdate(ctx context.Context, action string, release update.Relea
 	if action != "restart" || err != nil {
 		u.releaseActivity()
 	}
+	// 仅对更高版本核对兼容名单. 本机已是最新版时仍可读取早期发布的元数据.
+	newer := action == "check" && err == nil && update.Newer(release.Version, u.status.Current)
+	if newer {
+		err = release.CheckUpgrade(u.status.Current)
+	}
 	if err != nil {
 		u.status.State, u.status.RequestID = "failed", diagnostics.RequestID(ctx)
 		u.status.Reason, u.status.Space = updateFailure(err)
 		if proxied && (u.status.Reason == "network" || u.status.Reason == "timeout") {
 			u.status.Reason = "proxy"
 		}
-		diagnostics.Error(ctx, "service."+action, "failed", diagnostics.Reason(u.status.Reason), diagnostics.Elapsed(start))
+		reason := u.status.Reason
+		if reason == "incompatible" {
+			u.status.Latest = release.Version
+			reason = "update_incompatible"
+		}
+		diagnostics.Error(ctx, "service."+action, "failed", diagnostics.Reason(reason), diagnostics.Elapsed(start))
 	} else if action != "restart" {
 		u.release, u.status.Latest, u.status.Size = release, release.Version, release.Size
 		u.status.State = "latest"
 		if action == "download" {
 			u.status.State = "ready"
-		} else if update.Newer(release.Version, u.status.Current) {
+		} else if newer {
 			u.status.State = "available"
 		}
 		diagnostics.Info(ctx, "service."+action, "success", diagnostics.Elapsed(start))
@@ -254,6 +264,8 @@ func updateFailure(err error) (string, *update.SpaceError) {
 		return "rate_limit", nil
 	case errors.Is(err, update.ErrInvalidRelease):
 		return "release", nil
+	case errors.Is(err, update.ErrIncompatible):
+		return "incompatible", nil
 	case errors.Is(err, update.ErrVerification):
 		return "verification", nil
 	case errors.Is(err, update.ErrStorage):

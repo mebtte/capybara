@@ -7,7 +7,7 @@ import { changeSync, loadSync, type SyncCommand } from "../src/api/webdav.ts";
 const signal = new AbortController().signal;
 const timezone = "Asia/Shanghai";
 const backup = { revision: "1".repeat(32), deleteRevision: "2".repeat(32), configured: true,
-  enabled: true, running: false, lastAt: 0, nextAt: 0 };
+  enabled: true, running: false, lastAt: 0, nextAt: 0, plan: { kind: "daily", time: "00:07", day: 0 } };
 const script: RemoteTask = {
   id: "a".repeat(32), revision: "b".repeat(32), name: "磁盘检查", local: false, interpreter: "sh",
   timeout: 4, code: "df -h /", plans: [{ kind: "daily", cron: "0 4 * * *" }],

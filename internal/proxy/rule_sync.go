@@ -2,13 +2,12 @@ package proxy
 
 import (
 	"context"
-	"os"
 	"regexp"
 
 	"capybara/internal/openwrt"
 )
 
-// SyncRule 是可交换的全部字段. 设备、出口和订阅保留在本机.
+// SyncRule 是分流规则任务交换的全部字段.
 type SyncRule struct {
 	ID string `json:"id"`
 	RuleEntry
@@ -68,10 +67,10 @@ func (c *Config) assignIDs(previous map[string]string) {
 	}
 }
 
-func (m *Manager) ReadRules() ([]SyncRule, error) {
-	// 持锁读取已确认配置, 避免把即将回滚的中间版本上传.
-	if _, err := os.Lstat(m.root); os.IsNotExist(err) {
-		return nil, nil
+// 分流规则和代理出口共用已确认的配置快照, 避免把即将回滚的中间版本上传.
+func (m *Manager) readSyncConfig() (*Config, error) {
+	if present, err := m.hasRoot(); !present || err != nil {
+		return nil, err
 	}
 	release, err := m.lock()
 	if err != nil {
@@ -87,6 +86,14 @@ func (m *Manager) ReadRules() ([]SyncRule, error) {
 	}
 	if data == nil {
 		return nil, nil
+	}
+	return &c, nil
+}
+
+func (m *Manager) ReadRules() ([]SyncRule, error) {
+	c, err := m.readSyncConfig()
+	if err != nil || c == nil {
+		return nil, err
 	}
 	rows := c.syncRules()
 	return rows, ValidateSyncRules(rows)

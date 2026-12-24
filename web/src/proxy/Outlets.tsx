@@ -4,8 +4,10 @@ import { loadDevices } from "../api/devices";
 import { Icon } from "../components/Icon";
 import { DeviceLabel } from "../devices/DeviceLabel";
 import { useSetting } from "../hooks/useSetting";
+import { SyncPanel } from "../webdav/SyncPanel";
 import { Editor, type DialogProps } from "./Editor";
 import type { Outlet } from "./model";
+import type { ProxyPanel } from "./useProxy";
 
 export function outletName(outlet: Outlet) {
   return ("members" in outlet ? "分组" : "订阅") + " · " + outlet.name;
@@ -42,22 +44,26 @@ export function OutletSelect({ outlets, value, onChange, busy, allowDirect, labe
 
 interface HeaderProps {
   name: "订阅" | "分组";
-  count: number;
-  busy: boolean;
+  panel: ProxyPanel;
   add: () => void;
   children: ReactNode;
 }
 
-export function OutletHeader({ name, count, busy, add, children }: HeaderProps) {
+export function OutletHeader({ name, panel, add, children }: HeaderProps) {
+  const { state: { subscriptions, groups }, busy, reload, onChange } = panel;
+  const count = name === "订阅" ? subscriptions.length : groups.length;
+  // 订阅和分组在同一份文件中同步. 用有序配置版本跟踪两边的编辑和排序, 排除节点测速等运行数据.
+  const revision = [...subscriptions, ...groups].map(item => item.revision).join();
   return (
     <Card className="proxy-card">
       <div className="proxy-line justify-between">
         <Card.Title><Icon name={name === "订阅" ? "download" : "lan"} />
-          {name === "订阅" ? "代理订阅" : "本地分组"}<Chip variant="secondary" size="sm">{count}</Chip>
+          代理{name}<Chip variant="secondary" size="sm">{count}</Chip>
         </Card.Title>
         <Button onPress={add} isDisabled={busy || count >= (name === "订阅" ? 32 : 64)}><Icon name="plus" />添加{name}</Button>
       </div>
       <p className="text-muted">{children}{count > 1 && " 拖动标签可排序, 触屏请先长按."}</p>
+      <SyncPanel resource="outlets" revision={revision} busy={busy} reload={reload} onChange={onChange} />
     </Card>
   );
 }

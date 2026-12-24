@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestTaskOverlap(t *testing.T) {
@@ -56,10 +57,11 @@ func TestTaskOverlap(t *testing.T) {
 func TestTaskScheduledMinute(t *testing.T) {
 	h := History{Dir: filepath.Join(t.TempDir(), "history")}
 	task := sampleTask("d")
+	base := time.Now().Truncate(time.Minute).Add(-4 * time.Minute).Unix()
 	// 固定时间跨过一分钟边界, 覆盖首次执行尚在运行及已经完成两种重合.
 	claim := func(at int64) Run {
 		t.Helper()
-		run := Run{TaskID: task.ID, Trigger: "scheduled", StartedAt: at, Name: task.Name, Status: "running"}
+		run := Run{TaskID: task.ID, Trigger: "scheduled", StartedAt: base + at, Name: task.Name, Status: "running"}
 		lock, err := h.claim(&run)
 		if lock != nil {
 			defer lock.Close()
@@ -93,15 +95,19 @@ func TestTaskScheduledMinute(t *testing.T) {
 	}
 }
 
-func TestTaskRetention(t *testing.T) {
+func TestTaskHistoryPages(t *testing.T) {
 	h := History{Dir: filepath.Join(t.TempDir(), "history")}
 	task := sampleTask("f")
 	if err := h.Execute(task, "manual", func(active Run) error {
-		// 模拟长任务期间持续产生的跳过记录. 每条任务应保留最新 99 次和当前的运行.
+		// 模拟长任务期间持续产生的跳过记录, 超过一页时仍能查到正在执行的任务.
 		if err := h.transaction(false, func(tx *sql.Tx) error {
-			_, err := tx.Exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<99)
+			start := active.StartedAt - 102*60
+			if _, err := tx.Exec("UPDATE task_runs SET started_at=? WHERE id=?", start, active.ID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<101)
 				INSERT INTO task_runs(task_id,name,trigger,started_at,status,output)
-				SELECT ?,?,'scheduled',n*60,'skipped','' FROM seq`, task.ID, task.Name)
+				SELECT ?,?,'scheduled',?+n*60,'skipped','' FROM seq`, task.ID, task.Name, start)
 			return err
 		}); err != nil {
 			return err
@@ -121,13 +127,32 @@ func TestTaskRetention(t *testing.T) {
 		t.Fatal("global history count", len(all), err)
 	}
 	rows, err := h.List(task.ID)
-	if err != nil || len(rows) != 100 || rows[99].Status != "success" || rows[98].StartedAt != 120 {
-		t.Fatal("task history retention", len(rows), err)
+	if err != nil || len(rows) != 100 || rows[0].ID != 103 || rows[99].ID != 4 {
+		t.Fatal("first page", len(rows), err)
 	}
+	// 翻页期间插入本任务和同名任务的运行记录.
 	if err := h.Execute(task, "manual", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Output(task.ID, rows[99].ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("oldest output retained", err)
+	if err := h.Execute(sampleTask("a"), "manual", nil); err != nil {
+		t.Fatal(err)
+	}
+	if head, err := h.ListBefore(task.ID, 0, 1); err != nil || len(head) != 1 || head[0].ID != 104 {
+		t.Fatal("task filter", head, err)
+	}
+	next, err := h.ListBefore(task.ID, rows[99].ID, 100)
+	if err != nil || len(next) != 3 || next[0].ID != 3 || next[2].ID != 1 || next[2].Status != "success" {
+		t.Fatal("next page", next, err)
+	}
+	if output, err := h.Output(task.ID, next[2].ID); err != nil || output != "ok!" {
+		t.Fatal("oldest output", output, err)
+	}
+	for _, p := range []struct {
+		before int64
+		limit  int
+	}{{-1, 5}, {10, 0}, {0, 101}} {
+		if _, err := h.ListBefore(task.ID, p.before, p.limit); !errors.Is(err, os.ErrInvalid) {
+			t.Fatal("invalid page", p, err)
+		}
 	}
 }

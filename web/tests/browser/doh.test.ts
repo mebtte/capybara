@@ -3,7 +3,6 @@ import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import type { DohCommand, DohState, DohTest } from "../../src/api/doh.ts";
 import { presets } from "../../src/api/dohProviders.ts";
-import { dnsReport } from "../dnsStatsFixture.ts";
 import { proxyState } from "../proxyFixture.ts";
 import { openRouter } from "./router.ts";
 
@@ -24,14 +23,13 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
   proxy.groups[0].members = [{ subscription: proxy.subscriptions[0].id, all: true }];
   proxy.groups[1].id = "g0123456789abcdef";
   const task = { state: "idle", reason: "", failInstall: false };
-  async function open(width = 1280, height = 800, stats = false) {
+  async function open(width = 1280, height = 800) {
     const page = await browser.newPage({
       viewport: { width, height }, hasTouch: true, isMobile: width < 980, reducedMotion: "reduce", locale: "zh-CN",
     });
     t.after(() => page.close());
     page.setDefaultTimeout(6000);
     await openRouter(page);
-    if (stats) await page.route("**/api/session/dns-stats?*", route => route.fulfill({ json: dnsReport() }));
     await page.route("**/api/session/proxy", route => route.fulfill({ json: proxy }));
     await page.route("**/api/session/doh", route => route.fulfill({ json: current }));
     await page.route("**/api/session/doh/setup", route => {
@@ -61,7 +59,7 @@ function router(t: TestContext, initial: DohState["state"] = "missing") {
         i ? { latencyMs: 0, reason: "timeout" } : { latencyMs: 12, reason: "", addresses: req.domain ? ["192.0.2.1"] : [] });
       return route.fulfill({ json: { results } });
     });
-    await page.evaluate(() => { location.hash = "hosts"; });
+    await page.evaluate(() => { location.hash = "dns-doh"; });
     const card = page.locator(".doh-card");
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const dialog = page.getByRole("dialog");
@@ -113,10 +111,10 @@ for (const [width, height] of [[320, 568], [1280, 800]]) {
     current.statsUpdate = true;
     current.config.providers = [{ ...presets[3], target: proxy.subscriptions[0].id }];
     const command = { action: "repair", revision: current.revision, config: current.config };
-    const { page, card, button, toggle, strategy } = await open(width, height, true);
+    const { page, card, button, toggle, strategy } = await open(width, height);
     const update = card.locator("button").filter({ hasText: "更新统计组件" });
     const prompt = card.getByText(/更新时将重启 DoH 服务/);
-    await card.getByRole("slider").waitFor();
+    await prompt.waitFor();
     assert.ok(await prompt.evaluate(el => {
       const row = el.parentElement!;
       const b = row.querySelector("button")!.getBoundingClientRect();
@@ -157,11 +155,11 @@ for (const [width, height] of [[320, 568], [1280, 800]]) {
     assert.deepEqual(writes, [command, command, latest]);
   });
 
-  test(width + "px 展开统计和全部预设时可直接确认停用, 取消保留策略草稿", async t => {
+  test(width + "px 展示全部预设时可直接确认停用, 取消保留策略草稿", async t => {
     const { open, current, writes } = router(t, "running");
-    const { page, card, dialog, toggle, strategy } = await open(width, height, true);
+    const { page, card, dialog, toggle, strategy } = await open(width, height);
     const { revision, config } = current;
-    await card.getByRole("slider").waitFor();
+    assert.equal(await page.locator(".dns-summary,.host-list").count(), 0);
     await strategy("并发查询");
     await toggle("启用 DoH");
     const confirm = dialog.getByRole("button", { name: "确认停用" });
@@ -417,6 +415,7 @@ test("缺少组件仍可停用, 已安装可修复, UCI 待处理时域名规则
   current.state = "pending";
   const pending = await open();
   await pending.card.getByText(/待应用的 DHCP/).waitFor();
+  await pending.button("域名规则").tap();
   await pending.button("添加规则").tap();
   await pending.dialog.getByPlaceholder("nas.lan").waitFor();
 });
@@ -448,15 +447,16 @@ test("重开页面接续后台任务, DoH 状态读取失败时仍可打开域�
     return route.fulfill({ json: { state, reason: "" } });
   });
   await page.route("**/api/session/doh", route => route.fulfill({ status: 503 }), { times: 1 });
-  await page.evaluate(() => { location.hash = "hosts"; });
+  await page.evaluate(() => { location.hash = "dns-doh"; });
   await card.getByText(/正在设置加密 DNS/).waitFor();
   state = "success";
   await card.getByText(/服务繁忙/).waitFor();
   assert.ok(requests >= 2);
-  await page.getByText("添加规则", { exact: true }).click();
-  await page.getByRole("dialog").getByText("取消").click();
   await card.getByText("重新检查").click();
   await card.getByText("安装并启用").waitFor();
+  await page.getByRole("button", { name: "域名规则" }).click();
+  await page.getByText("添加规则", { exact: true }).click();
+  await page.getByRole("dialog").getByText("取消").click();
 });
 
 test("回退时展示健康检查和统计, 长列表和编辑弹窗在手机横竖屏与桌面保持可操作", async t => {

@@ -140,7 +140,11 @@ test("状态页在手机和桌面展示硬盘使用率, 刷新时独立处理缺
 async function navigate(page: Page, name: string) {
   await button(page, "打开主菜单").tap();
   const menu = page.getByRole("navigation", { name: "主菜单" });
-  await menu.getByRole("button", { name, exact: true }).tap();
+  if (["DNS 概览", "加密 DNS", "域名规则"].includes(name)) {
+    const dns = menu.getByRole("button", { name: "DNS", exact: true });
+    if (await dns.getAttribute("aria-expanded") !== "true") await dns.tap();
+    await menu.getByRole("group", { name: "DNS" }).getByRole("button", { name: name === "DNS 概览" ? "概览" : name }).tap();
+  } else await menu.getByRole("button", { name, exact: true }).tap();
   await menu.waitFor({ state: "hidden" });
   await page.getByRole("heading", { name, level: 1, exact: true }).waitFor();
 }
@@ -517,8 +521,11 @@ const pages = {
   "状态": ".network",
   "设备管理": ".device-summary",
   "WiFi": ".wifi-network",
+  "DNS 概览": ".dns-summary",
+  "加密 DNS": ".doh-card .chip",
+  "域名规则": ".host-actions",
   "定时任务": ".task-page .card",
-  "DNS": ".host-actions",
+  "同步与备份": ".sync-row",
   "测速": ".speed-metrics",
   "日志": ".log-row",
   "系统": ".system-row:nth-child(3)",
@@ -555,8 +562,8 @@ for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
 test("短屏编辑表单可滚动到末尾并操作, 关闭后继续浏览", async t => {
   const page = await phone(t, 740, 320);
   for (const [title, trigger] of [
-    ["DNS", "添加规则"], ["WiFi", "添加 WiFi"], ["WiFi", "客厅 编辑 WiFi"], ["WiFi", "radio0 编辑网卡"],
-    ["系统", "编辑系统时区"], ["设置", "编辑运行端口"],
+    ["域名规则", "添加规则"], ["WiFi", "添加 WiFi"], ["WiFi", "客厅 编辑 WiFi"], ["WiFi", "radio0 编辑网卡"],
+    ["同步与备份", "配置 WebDAV"], ["系统", "编辑系统时区"], ["设置", "编辑运行端口"],
   ]) {
     await navigate(page, title);
     await button(page, trigger).tap();

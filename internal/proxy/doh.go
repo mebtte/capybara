@@ -2,11 +2,17 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 
 	"capybara/internal/doh"
 	"capybara/internal/openwrt"
+)
+
+var (
+	errDoHReferenced  = errors.New("加密 DNS 正在使用此出口, 请先在 DNS 页面更换出口或停用 DoH")
+	errFeedReferenced = errors.New("域名规则订阅正在使用此出口, 请先在 DNS 页面更换请求出口")
 )
 
 // DoH 配置只保存稳定 ID. 出口校验和删除共用代理目录锁, 直到 DoH 事务结束.
@@ -19,6 +25,29 @@ func (m *Manager) BindDoH(device *openwrt.Client) {
 // BindDNSRules 在启动时登记订阅出口引用. 删除检查已持有代理锁, 回调只读取原子发布的快照.
 func (m *Manager) BindDNSRules(reference func(string) (bool, error)) {
 	m.feedReference = reference
+}
+
+// 单个删除和同步批量删除在同一把代理锁内核对 DNS 引用.
+func (m *Manager) checkDNSReferences(id string) error {
+	if m.dohReference != nil {
+		used, err := m.dohReference(id)
+		if err != nil {
+			return errors.New("读取加密 DNS 配置失败, 请核对后重试")
+		}
+		if used {
+			return errDoHReferenced
+		}
+	}
+	if m.feedReference != nil {
+		used, err := m.feedReference(id)
+		if err != nil {
+			return errors.New("读取域名规则订阅失败, 请核对后重试")
+		}
+		if used {
+			return errFeedReferenced
+		}
+	}
+	return nil
 }
 
 // LockDoHOutlets 只返回仍存在的出口, 便于一次测试逐个报告已被删除的服务商出口.

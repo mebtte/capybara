@@ -20,7 +20,7 @@ func TestNativeMonitorRefresh(t *testing.T) {
     return 0;
 }
 ` + strings.NewReplacer(
-		"/var/run/capybara-doh/", "./", "/opt/capybara-doh/", "./",
+		"/var/run/capybara-doh/", "./", "/opt/capybara/doh/", "./",
 		`/usr/bin/logger -p user.info -t \"capybara[$$]\"`, "cat >> log",
 		"system(", "command(",
 	).Replace(probe+upstream+monitor)

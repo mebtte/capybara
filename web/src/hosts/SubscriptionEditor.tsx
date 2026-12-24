@@ -53,7 +53,7 @@ export function SubscriptionEditor({ subscriptions, proxy, original, deleting = 
             <Label>订阅地址</Label>
             <Input type="url" placeholder="https://" spellCheck={false} autoCapitalize="none" autoComplete="off" />
           </TextField>
-          <p className="text-muted">开启 WebDAV 同步后, 订阅地址中的访问令牌也会共享.</p>
+          <p className="text-muted">通过 WebDAV 同步时, 订阅地址中的访问令牌也会共享.</p>
           <Choice label="规则格式" value={draft.format} options={formats} disabled={locked} onChange={format => change({ format })} />
           <Choice label="处理方式" value={draft.action} options={actions} disabled={locked} onChange={action => change({ action })} />
           {draft.action === "map" && <p className="text-danger">订阅提供者可以指定域名的目标 IP, 请确认来源可信.</p>}

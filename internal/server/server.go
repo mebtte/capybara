@@ -171,6 +171,7 @@ func NewWithRuntime(client router, web fs.FS, db *store.Store, rt Runtime) Handl
 	mux.Handle(dohPath+"/test", origin.Handler(http.HandlerFunc(a.dohTest)))
 	mux.Handle(webdavPath, origin.Handler(http.HandlerFunc(a.webdavSettings)))
 	mux.Handle(rulesSyncPath, origin.Handler(http.HandlerFunc(a.syncRequest)))
+	mux.Handle(outletsSyncPath, origin.Handler(http.HandlerFunc(a.syncRequest)))
 	mux.Handle(hostsSyncPath, origin.Handler(http.HandlerFunc(a.syncRequest)))
 	mux.Handle(proxyPath, origin.Handler(http.HandlerFunc(a.proxyRequest)))
 	mux.Handle(sessionPath+"/proxy-traffic", origin.Handler(http.HandlerFunc(a.proxyTraffic)))

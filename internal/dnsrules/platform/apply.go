@@ -31,24 +31,11 @@ func Apply(ctx context.Context, enabled bool) error {
 func (p platform) apply(ctx context.Context, enabled bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	old, err := read(p.path(service), 0755)
+	current, err := p.inspect()
 	if err != nil {
 		return err
 	}
-	prev, err := installed(old)
-	if err != nil {
-		return err
-	}
-	count, err := p.links()
-	if err != nil {
-		return err
-	}
-	if prev != "" {
-		existing, e := read(p.path(filter.Root+"/relay-"+prev), 0700)
-		if e != nil || existing != nil && digestOf(existing) != prev {
-			return ErrConflict
-		}
-	}
+	prev, count := current.digest, current.links
 	if !enabled {
 		if prev == "" {
 			return nil
@@ -78,10 +65,7 @@ func (p platform) apply(ctx context.Context, enabled bool) error {
 	if err := publish(p.path(bin), 0700, nil, data); err != nil {
 		return err
 	}
-	if err := publish(p.path(keep), 0644, nil, []byte(backup)); err != nil {
-		return err
-	}
-	if err := publish(p.path(service), 0755, old, script(digest)); err != nil {
+	if err := p.deploy(current, digest); err != nil {
 		return err
 	}
 	if err := p.boot(ctx, count, true); err != nil {

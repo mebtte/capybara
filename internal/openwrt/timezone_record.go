@@ -32,7 +32,7 @@ func (c *Client) saveTimezoneRecord(r timezoneRecord) error {
 
 func (c *Client) timezoneRecord() (*timezoneRecord, error) {
 	var r timezoneRecord
-	_, err := readManagedFile(c.timezoneRecoveryPath, recoverPrivateRecord, maxTimezoneRecord, func(raw []byte) bool {
+	_, err := readManagedFile(c.timezoneRecoveryPath, inspectPrivateRecord, maxTimezoneRecord, func(raw []byte) bool {
 		if json.Unmarshal(raw, &r) != nil || r.Change == nil && !r.Running {
 			return false
 		}

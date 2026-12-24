@@ -3,6 +3,7 @@ import { useState } from "react";
 import { actions, formats, matches } from "../api/dnsConfig";
 import type { SyncStatus, SyncCommand, SyncEntry } from "../api/webdav";
 import { labels } from "../proxy/ruleRows";
+import { outletChoiceError, OutletDetails } from "./OutletDetails";
 import type { useSync } from "./useSync";
 
 interface Props {
@@ -12,13 +13,14 @@ interface Props {
   close: () => void;
 }
 
-function entry(rule?: SyncEntry) {
-  if (!rule) return "已删除";
+function entry(rule?: SyncEntry, outlets = false) {
+  if (!rule) return outlets ? "无此项" : "已删除";
   if ("order" in rule) {
-    return <>订阅顺序{rule.order.map(({ id, name }, i) => (
+    return <>{rule.order[0].id.startsWith("g") ? "分组顺序" : "订阅顺序"}{rule.order.map(({ id, name }, i) => (
       <span key={id} className="block"><span className="text-muted tabular-nums">{i + 1}. </span><bdi>{name}</bdi></span>
     ))}</>;
   }
+  if ("proxySubscription" in rule || "proxyGroup" in rule) return <OutletDetails entry={rule} />;
   if ("dnsRule" in rule) {
     const r = rule.dnsRule;
     return <><bdi>{r.name}</bdi> · {matches[r.match]} · {actions[r.action]} · {r.enabled ? "启用" : "停用"}
@@ -40,7 +42,8 @@ export function SyncDialog({ sync, snapshot, file, close }: Props) {
   const { sending, locked, error, status, submit } = sync;
   const { missing, conflicts = [] } = snapshot;
   const stale = snapshot.revision !== status?.revision;
-  const disabled = locked || stale || (!missing && conflicts.some(c => !choices[c.id]));
+  const choiceError = sync.resource === "outlets" && outletChoiceError(conflicts, choices);
+  const disabled = locked || stale || !!choiceError || (!missing && conflicts.some(c => !choices[c.id]));
 
   async function confirm() {
     // 逐条选择绑定打开时的快照, 由服务端在读取最新远端内容后再次核对.
@@ -66,7 +69,8 @@ export function SyncDialog({ sync, snapshot, file, close }: Props) {
                       <Radio key={side} value={side}>
                         <Radio.Content className="min-h-10 w-full items-start py-2.5">
                           <Radio.Control className="mt-0.5"><Radio.Indicator /></Radio.Control>
-                          <span className="min-w-0">{side === "local" ? "本地" : "远端"} · {entry(side === "local" ? local : remote)}</span>
+                          <span className="min-w-0">{side === "local" ? "本地" : "远端"} ·{" "}
+                            {entry(side === "local" ? local : remote, sync.resource === "outlets")}</span>
                         </Radio.Content>
                       </Radio>
                     ))}
@@ -74,8 +78,8 @@ export function SyncDialog({ sync, snapshot, file, close }: Props) {
                 ))}
               </>
             )}
-            {(stale || sync.loadError || error) && (
-              <p role="alert" className="text-danger">{stale ? "同步状态已变化, 请关闭后核对最新记录." : sync.loadError || error}</p>
+            {(stale || sync.loadError || error || choiceError) && (
+              <p role="alert" className="text-danger">{stale ? "同步状态已变化, 请关闭后核对最新记录." : sync.loadError || error || choiceError}</p>
             )}
           </Modal.Body>
           <Modal.Footer>

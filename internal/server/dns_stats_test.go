@@ -25,11 +25,11 @@ func TestDNSStatsAccessAndRevision(t *testing.T) {
 		return model.Snapshot{Token: token, Since: time.Now().Unix(), Domains: []model.Ranking{{Name: "ads.example", Count: 7}}}, err
 	}}
 	c := request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
-	path := dnsStatsPath + "?range=1h"
+	path := dnsStatsPath
 	if w := settingRequest(h, nil, path, "GET", "", nil); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
-	for _, q := range []string{"?range=3d", "?range=1h&range=1h", "?other=1", "?range=%zz"} {
+	for _, q := range []string{"?range=1h", "?range=24h", "?range=2d", "?range=1d&range=1d", "?other=1", "?range=%zz"} {
 		if w := settingRequest(h, c, dnsStatsPath+q, "GET", "", nil); w.Code != 400 {
 			t.Fatal(q, w.Code)
 		}
@@ -48,8 +48,15 @@ func TestDNSStatsAccessAndRevision(t *testing.T) {
 		return result
 	}
 	initial := call("", 200)
-	if initial.Enhanced || len(initial.Points) != 60 || initial.Domains == nil || len(initial.Domains) > 0 {
+	if initial.Enhanced || len(initial.Points) != 7 || initial.Step != 86400 || initial.Start.Hour() != 0 || initial.Domains == nil || len(initial.Domains) > 0 {
 		t.Fatal(initial.Enhanced, len(initial.Points))
+	}
+	for _, days := range []int{1, 3, 7, 30, 90} {
+		path = fmt.Sprintf("%s?range=%dd", dnsStatsPath, days)
+		report := call("", 200)
+		if len(report.Points) != days || report.Points[days-1].At != report.Start.Unix() {
+			t.Fatal(days, len(report.Points), report.Start)
+		}
 	}
 	cmd := func(rev string, on string) string { return fmt.Sprintf(`{"revision":%q,"enhanced":%s}`, rev, on) }
 	on := cmd(initial.Revision, "true")

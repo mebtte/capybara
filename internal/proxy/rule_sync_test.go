@@ -62,6 +62,13 @@ func TestSyncProcessLock(t *testing.T) {
 	if err := b.ApplyRules(t.Context(), openwrt.Revision([]SyncRule{}), []SyncRule{}); err != ErrBusy {
 		t.Fatal(err)
 	}
+	if _, err := b.ReadOutlets(); err != ErrBusy {
+		t.Fatal(err)
+	}
+	empty := SyncOutlets{[]SyncSubscription{}, []SyncGroup{}}
+	if err := b.ApplyOutlets(t.Context(), openwrt.Revision(empty), empty); err != ErrBusy {
+		t.Fatal(err)
+	}
 	if err := b.Recover(t.Context()); err != ErrBusy {
 		t.Fatal(err)
 	}

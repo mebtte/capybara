@@ -1,7 +1,7 @@
 import { Button, Link } from "@heroui/react";
 import { actions, formats, maxSubscriptions, subscriptionConfig, type DnsSubscription } from "../api/dnsConfig";
 import type { SubscriptionStatus } from "../api/dnsRules";
-import { periods } from "../api/dnsStats";
+import { periods } from "../api/trafficPeriods";
 import { useDnsStats } from "../dnsStats/useDnsStats";
 import { Icon } from "../components/Icon";
 import { ProviderRoute, type DohOutlets } from "../doh/ProviderOutlet";
@@ -69,7 +69,7 @@ export function Subscriptions({ rows, running, proxy, edit, save, update, reorde
               </div>
               {(row.updating || row.pending) && <p role="status">{row.updating ? "正在更新" : "等待更新"}</p>}
               {!!coverage.rules && report && <p className="text-xs text-muted">
-                近 {periods[period].name} 命中 {(report.subscriptionHits[row.id] ?? 0).toLocaleString("zh-CN")} 次
+                {periods[period].name}命中 {(report.subscriptionHits[row.id] ?? 0).toLocaleString("zh-CN")} 次
                 {row.action === "block" && " · 拦截 " + (report.sources[row.id] ?? 0).toLocaleString("zh-CN") + " 次"}
               </p>}
               {!!row.updatedAt && (

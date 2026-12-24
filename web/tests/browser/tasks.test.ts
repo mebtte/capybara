@@ -16,7 +16,7 @@ const initial: Task = {
   interpreter: "sh", timeout: 10, timezone, plans: [{ kind: "daily", cron: "0 3 * * *", enabled: true }], next, last: null,
 };
 
-async function open(t: TestContext, width: number, existing = false) {
+async function open(t: TestContext, width: number, existing = false, others: Task[] = []) {
   const page = await browser.newPage({ viewport: { width, height: 800 }, locale: "zh-CN", timezoneId: "UTC",
     hasTouch: true, isMobile: width < 980, reducedMotion: "reduce" });
   t.after(() => page.close());
@@ -24,6 +24,8 @@ async function open(t: TestContext, width: number, existing = false) {
   await openRouter(page);
   const state = {
     task: existing ? { ...initial } : undefined as Task | undefined, history: [] as Run[],
+    pages: [] as { id: string; before?: number; limit: number }[],
+    outputs: [] as { id: string; runId: number }[],
     writes: [] as { action: string; revision: string }[], cronIssue: existing ? "stopped" as const : undefined,
   };
   await page.route("**/api/session/tasks**", async route => {
@@ -32,14 +34,23 @@ async function open(t: TestContext, width: number, existing = false) {
     if (action === "backup") return route.fallback();
     const { task } = state;
     if (action === "tasks") {
-      const snapshot: Snapshot = { ...clock, interpreters: ["sh", "python3"], tasks: task ? [task] : [], cronIssue: state.cronIssue };
+      const snapshot: Snapshot = { ...clock, interpreters: ["sh", "python3"],
+        tasks: task ? [task, ...others] : others, cronIssue: state.cronIssue };
       return route.fulfill({ json: snapshot });
     }
     const body = req.postDataJSON();
     if (action === "detail") return route.fulfill({ json: task });
     if (action === "preview") return route.fulfill({ json: { ...clock, next } });
-    if (action === "history") return route.fulfill({ json: state.history });
-    if (action === "output") return route.fulfill({ json: { output: "<b>123</b>" + "a".repeat(200) } });
+    if (action === "history") {
+      if (!body.id) return route.fulfill({ json: state.history.slice(0, 30) });
+      state.pages.push(body);
+      const runs = state.history.filter(r => r.taskId === body.id && (!body.before || r.id < body.before));
+      return route.fulfill({ json: runs.slice(0, body.limit) });
+    }
+    if (action === "output") {
+      state.outputs.push(body);
+      return route.fulfill({ json: { output: "<b>123</b>" + "a".repeat(200) } });
+    }
     state.writes.push({ action, revision: body.revision });
     if (body.revision !== (task?.revision ?? "")) return route.fulfill({ status: 412 });
     if (action === "save") {
@@ -69,11 +80,55 @@ async function open(t: TestContext, width: number, existing = false) {
 
 async function fits(page: Page) {
   assert.deepEqual(await page.evaluate(() => [document.documentElement,
-    ...document.querySelectorAll(".task-page,.task-rule,.card,.page-header,.modal__dialog,.task-editor,.task-actions")]
+    ...document.querySelectorAll(".task-page,.task-rule,.card,.page-header,.modal__dialog,.modal__body,.task-history,.task-editor,.task-actions")]
     .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)), []);
 }
 
 for (const width of [320, 1280]) {
+  test(`${width}px 运行日志按任务翻页, 展开时读取输出, 切换到空记录的重启任务`, async t => {
+    const reboot: Task = { id: "c".repeat(32), revision: "d".repeat(64), name: "凌晨重启", action: "reboot",
+      timezone, plans: [], next: [], last: null };
+    const { page, state, button } = await open(t, width, true, [reboot]);
+    // 与其他任务交错的记录 ID 有间隔, 最早一条手动运行在第二页.
+    state.history = Array.from({ length: 31 }, (_, i): Run => ({
+      id: 62 - 2 * i, taskId: initial.id, name: initial.name, trigger: i === 30 ? "manual" : "scheduled",
+      startedAt: clock.time - i * 60, durationMs: 345, exitCode: 0, status: "success",
+    }));
+    const logs = button("运行日志 " + initial.name);
+    await logs.waitFor();
+    assert.equal(await logs.innerText(), "");
+    assert.equal(await logs.locator("svg").count(), 1);
+    if (width === 320) assert.ok(await logs.evaluate(el => {
+      const { width, height } = el.getBoundingClientRect();
+      return width >= 40 && height >= 40;
+    }));
+    await logs.tap();
+    const dialog = page.getByRole("dialog", { name: /运行日志/ });
+    const view = dialog.getByRole("button", { name: "查看", exact: true });
+    await dialog.getByText("2026-12-21 19:00:00").waitFor();
+    assert.match(await dialog.innerText(), /磁盘空间检查/);
+    assert.match(await dialog.innerText(), /90 天/);
+    assert.equal(await view.count(), 30);
+    assert.deepEqual(state.pages, [{ id: initial.id, limit: 31 }]);
+    assert.deepEqual(state.outputs, []);
+    await button("下一页").tap();
+    await dialog.getByText("手动", { exact: true }).waitFor();
+    assert.deepEqual(state.pages.at(-1), { id: initial.id, before: 4, limit: 31 });
+    await view.tap();
+    await dialog.locator(".task-output pre").waitFor();
+    assert.deepEqual(state.outputs, [{ id: initial.id, runId: 2 }]);
+    await fits(page);
+    await button("上一页").tap();
+    await dialog.getByText("2026-12-21 19:00:00").waitFor();
+    await button("关闭").tap();
+    await button("运行日志 " + reboot.name).tap();
+    await dialog.getByText("暂无运行记录").waitFor();
+    assert.deepEqual(state.pages.at(-1), { id: reboot.id, limit: 31 });
+    assert.match(await dialog.innerText(), /凌晨重启/);
+    assert.equal(await view.count(), 0);
+    assert.deepEqual(state.writes, []);
+  });
+
   test(`${width}px 脚本编辑, 预览, 保存, 手动执行及删除`, async t => {
     const { page, button, state } = await open(t, width);
     await button("新建任务").click();

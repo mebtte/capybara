@@ -6,7 +6,6 @@ import { useSetting } from "../hooks/useSetting";
 import { PortEditor } from "./PortEditor";
 import { RecoveryPanel } from "./RecoveryPanel";
 import { UpdateRow } from "./UpdateRow";
-import { WebDAVRow } from "./WebDAVRow";
 
 interface Props {
   runtimeUser: Session["runtimeUser"];
@@ -44,7 +43,6 @@ export function SettingsPage({ runtimeUser, onChange }: Props) {
           <Card.Title><Icon name="user" />运行用户</Card.Title>
           <p><RuntimeUser user={runtimeUser} /></p>
         </div>
-        <WebDAVRow onChange={onChange} />
         <UpdateRow onChange={onChange} />
       </Card>
     </div>

@@ -61,11 +61,11 @@ func (c *Client) readDoH(ctx context.Context) (dohSnapshot, error) {
 		if err != nil {
 			return snapshot, err
 		}
-		if value != "" && value != content && Revision(value) != settings.Assets[path] {
+		if value != "" && value != content && Revision(value) != settings.assetRevision(path) {
 			return snapshot, doh.ErrConflict
 		}
 		image.Files[path] = value
-		info, err := os.Lstat(c.dohPath(path))
+		info, err := os.Stat(c.dohPath(path))
 		if value != content && !settings.compatibleAsset(path, value) || err != nil || info.Mode() != dohMode(path) {
 			snapshot.Drift = true
 		}

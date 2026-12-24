@@ -69,7 +69,7 @@ reload_service
 	if !strings.HasPrefix(parts[0], "prepare\n") ||
 		!strings.Contains(parts[0], "upstream19553 "+old) || !strings.Contains(parts[0], "upstream19555 "+old) ||
 		strings.Contains(parts[0], "upstream19554") || strings.Contains(parts[0], "dns2.example") ||
-		!strings.Contains(parts[0], "monitor command mock_ucode /opt/capybara-doh/monitor.uc watch") ||
+		!strings.Contains(parts[0], "monitor command mock_ucode /opt/capybara/doh/monitor.uc watch") ||
 		strings.Count(parts[0], old) != 2 {
 		t.Fatalf("startup: %s", parts[0])
 	}
@@ -90,7 +90,7 @@ func TestNativeProviderInstances(t *testing.T) {
 		{"url":"https://proxy.example/dns-query","bootstrap":[],"target":"s0123456789abcdef"},
 		{"url":"https://direct.example/dns-query","bootstrap":["192.0.2.1"]},
 		{"url":"https://group.example/dns-query","bootstrap":["192.0.2.2"],"target":"g0123456789abcdef"}]}`)
-	script := strings.NewReplacer("/var/run/capybara-doh", "./run", "/opt/capybara-doh/config.json", "./config.json").Replace(service) + `
+	script := strings.NewReplacer("/var/run/capybara-doh", "./run", "/opt/capybara/doh/config.json", "./config.json").Replace(service) + `
 . /usr/share/libubox/jshn.sh
 wan_route() { :; }
 procd_open_instance() { instance=$1; }

@@ -7,11 +7,12 @@ import (
 
 	"capybara/internal/openwrt"
 	"capybara/internal/proxy"
+	"capybara/internal/webdav"
 )
 
 // 域名映射以规范域名和地址族区分. 同名的 A 和 AAAA 独立参与合并.
 func hostItem(h openwrt.Host) item {
-	return item{openwrt.Revision([]any{h.Name, strings.Contains(h.IP, ":")}), Entry{Name: h.Name, IP: h.IP}}
+	return item{ID: openwrt.Revision([]any{h.Name, strings.Contains(h.IP, ":")}), Entry: Entry{Name: h.Name, IP: h.IP}}
 }
 
 func hostsOf(rows []item) []openwrt.Host {
@@ -31,13 +32,16 @@ func rulesOf(rows []item) []proxy.SyncRule {
 }
 
 func (j Job) validate(rows []item) error {
+	if j.resource == webdav.ProxyOutlets {
+		return validateOutlets(rows)
+	}
 	if j.extended() {
 		return j.validateDNS(rows)
 	}
 	if rows == nil {
 		return errFormat
 	}
-	if j.hosts {
+	if j.resource == webdav.Hosts {
 		hosts, err := openwrt.NormalizeHosts(hostsOf(rows))
 		if err != nil {
 			return errors.New("请检查域名映射格式、重复地址族及 256 条上限")
@@ -50,7 +54,8 @@ func (j Job) validate(rows []item) error {
 		return nil
 	}
 	for _, v := range rows {
-		if v.Name != "" || v.IP != "" {
+		// 分流规则与代理出口共用代理配置, 各自的同步快照只允许对应字段.
+		if v.Sub != nil || v.Group != nil || v.Entry != (Entry{Value: v.Value, Mode: v.Mode, Remark: v.Remark}) {
 			return errFormat
 		}
 	}
@@ -61,10 +66,13 @@ func (j Job) validate(rows []item) error {
 }
 
 func (j Job) local(ctx context.Context, history *saved) ([]item, string, error) {
+	if j.resource == webdav.ProxyOutlets {
+		return j.localOutlets()
+	}
 	if j.extended() {
 		return j.localDNS(ctx, history)
 	}
-	if j.hosts {
+	if j.resource == webdav.Hosts {
 		raw, err := j.device.Hosts(ctx)
 		if err != nil {
 			return nil, "", errHosts
@@ -89,7 +97,7 @@ func (j Job) local(ctx context.Context, history *saved) ([]item, string, error) 
 	}
 	rows := make([]item, len(rules))
 	for i, v := range rules {
-		rows[i] = item{v.ID, Entry{Mode: v.Mode, Value: v.Value, Remark: v.Remark}}
+		rows[i] = item{ID: v.ID, Entry: Entry{Mode: v.Mode, Value: v.Value, Remark: v.Remark}}
 	}
 	return rows, openwrt.Revision(rules), nil
 }
@@ -97,10 +105,13 @@ func (j Job) local(ctx context.Context, history *saved) ([]item, string, error) 
 var errHosts = errors.New("请检查本机域名映射及 dnsmasq 服务")
 
 func (j Job) apply(ctx context.Context, revision string, rows []item) error {
+	if j.resource == webdav.ProxyOutlets {
+		return j.applyOutlets(ctx, revision, rows)
+	}
 	if j.extended() {
 		return j.applyDNS(ctx, revision, rows)
 	}
-	if !j.hosts {
+	if j.resource != webdav.Hosts {
 		err := j.rules.ApplyRules(ctx, revision, rulesOf(rows))
 		if errors.Is(err, proxy.ErrChanged) {
 			return ErrChanged

@@ -2,7 +2,6 @@ package openwrt
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"slices"
 
@@ -33,8 +32,8 @@ func (c *Client) DoHUsesOutlet(id string) (bool, error) {
 		return false, err
 	}
 	if body != "" {
-		var tx dohTransaction
-		if json.Unmarshal([]byte(body), &tx) != nil || !tx.valid() {
+		tx, err := parseDoHTransaction(body)
+		if err != nil {
 			return false, doh.ErrConflict
 		}
 		// 配置文件发布与原子更新事务记录之间可能掉电. 两份配置的出口都要保留到提交.

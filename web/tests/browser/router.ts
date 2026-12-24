@@ -4,6 +4,7 @@ import { dnsState, mapped } from "../dnsFixture.ts";
 import { proxyState } from "../proxyFixture.ts";
 import { proxyReport } from "../proxyTrafficFixture.ts";
 import { presets } from "../../src/api/dohProviders.ts";
+import type { SyncStatus } from "../../src/api/webdav.ts";
 
 const routerTime = "2026-12-20T09:10:11+08:00";
 const mac = "02:12:34:56:78:9a";
@@ -23,16 +24,24 @@ export const session = {
   },
 };
 
+export function syncStatus(time: string, configured = false): SyncStatus {
+  return {
+    revision: "a".repeat(32), configured, enabled: false, running: false, lastAt: 0, nextAt: 0,
+    plan: { kind: "daily", time, day: 0 }, timezone: "Asia/Shanghai",
+  };
+}
+
 // 覆盖窄屏上容易撑开布局的长文本, 双频网络和多地址设备.
 const responses = {
   proxy: proxyState(),
-  "proxy/rules-sync": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
+  "proxy/rules-sync": syncStatus("00:00"),
+  "proxy/outlets-sync": syncStatus("00:09"),
   "dns-rules": dnsState([mapped("home.lan", "192.168.1.1"), mapped("a".repeat(63) + ".lan", "", ipv6)]),
-  "dns-subscriptions/sync": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
-  "hosts/sync": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
+  "dns-subscriptions/sync": syncStatus("00:05"),
+  "hosts/sync": syncStatus("00:03"),
   hostname: { hostname: session.system.hostname, configured: session.system.hostname },
   tasks: { time: Date.parse(routerTime) / 1000, timezone: "Asia/Shanghai", interpreters: ["sh"], tasks: [] },
-  "tasks/backup": { revision: "a".repeat(32), configured: false, enabled: false, running: false, lastAt: 0, nextAt: 0 },
+  "tasks/backup": syncStatus("00:07"),
   "power-history": { history: [{ started: routerTime, stopped: null, current: true }] },
   doh: { revision: "c".repeat(32), state: "missing",
     config: { enabled: false, fallback: true, strategy: "auto", providers: presets } },

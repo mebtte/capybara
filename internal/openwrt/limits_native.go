@@ -75,19 +75,12 @@ func (c *Client) lockLimitEvents(ctx context.Context) (*os.File, error) {
 }
 
 func trustedLimitFile(path, name string) bool {
-	return checkLimitAsset(path, name, inspectAsset) == nil
-}
-
-func checkLimitAsset(path, name string, mode managedRead) error {
 	h, err := hookFor(strings.TrimSuffix(path, name), name)
 	if err != nil {
-		return err
+		return false
 	}
-	data, err := h.read(mode)
-	if err == nil && name == LimitKeepPath && data != h.content(limitKeep) {
-		return os.ErrInvalid
-	}
-	return err
+	data, err := h.read()
+	return err == nil && (name != LimitKeepPath || data == h.content(limitKeep))
 }
 
 func (c *Client) hasLimitHooks() bool {

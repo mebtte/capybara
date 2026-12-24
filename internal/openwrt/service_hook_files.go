@@ -13,7 +13,7 @@ func (h serviceHook) ensure(content string) (string, error) {
 	if err := h.migrate(true); err != nil {
 		return "", err
 	}
-	current, err := h.read(recoverAsset)
+	current, err := h.read()
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return current, err
 	}
@@ -31,7 +31,7 @@ func (h serviceHook) ensure(content string) (string, error) {
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
-	if found, err := h.readFrom(h.target, recoverAsset); err != nil || found != content {
+	if found, err := h.readFrom(h.target); err != nil || found != content {
 		return "", os.ErrPermission
 	}
 	if err := syncConfigDir(filepath.Dir(h.target)); err != nil {
@@ -50,7 +50,7 @@ func (h serviceHook) ensure(content string) (string, error) {
 func (h serviceHook) remove(content string) error {
 	if h.entry != h.target {
 		if _, err := os.Lstat(h.entry); err == nil {
-			current, err := h.read(recoverAsset)
+			current, err := h.read()
 			if err != nil || current != h.content(content) || !layout.TrustedLink(h.entry, h.target) {
 				return nil
 			}
@@ -71,8 +71,8 @@ func (h serviceHook) remove(content string) error {
 	if err != nil {
 		return err
 	}
-	current, err := h.readFrom(h.target, recoverAsset)
-	if err != nil || current != h.content(content) || !sameManagedFile(h.target, info, 1) {
+	current, err := h.readFrom(h.target)
+	if err != nil || current != h.content(content) || !sameManagedFile(h.target, info) {
 		return nil
 	}
 	if err := os.Remove(h.target); err != nil && !os.IsNotExist(err) {
@@ -100,12 +100,12 @@ func (h serviceHook) replace(old, next string) error {
 		return os.ErrPermission
 	}
 	if err == nil {
-		current, readErr := h.read(recoverAsset)
+		current, readErr := h.read()
 		if readErr != nil || current != old {
 			err = os.ErrPermission
 		}
 	}
-	if !sameManagedFile(f.Name(), info, 1) {
+	if !sameManagedFile(f.Name(), info) {
 		return os.ErrPermission
 	}
 	if err == nil {

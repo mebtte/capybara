@@ -1,12 +1,15 @@
+.dns-card { padding: 24px 26px; gap: 16px; font-size: 14px; overflow-wrap: anywhere; }
+.dns-card .card__title { flex-wrap: wrap; }
+@media (max-width: 680px) {
+  .dns-card { padding: 16px; gap: 14px; }
+}
 .dns-summary, .dns-rankings {
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
 .dns-summary, .dns-ranking { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
-.doh-card .dns-summary { border-block: 1px solid var(--separator); padding-block: 12px; }
 .dns-heading { display: flex; gap: 8px; font-size: 15px; font-weight: 600; align-items: center; min-height: 32px; }
-.dns-heading svg, .dns-summary .activity { color: var(--accent); }
-.dns-range .button { padding-inline: 12px; }
+.dns-heading svg { color: var(--accent); }
 .dns-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -14,7 +17,8 @@
   gap: 4px;
 }
 .dns-metrics[data-doh="true"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.dns-metric.button {
+.dns-metric {
+  display: flex;
   flex-direction: column;
   justify-content: flex-start;
   align-items: start;
@@ -65,7 +69,7 @@
 .dns-dates span:first-child { transform: none; }
 .dns-dates span:last-child { transform: translateX(-100%); }
 .dns-dates:last-child { display: none; }
-.dns-rankings { display: flex; flex-wrap: wrap; gap: 24px; padding-top: 16px; border-top: 1px solid var(--separator); }
+.dns-rankings { display: flex; flex-wrap: wrap; gap: 24px; }
 .dns-ranking { flex: 1; min-width: 0; }
 .dns-ranking + .dns-ranking { border-left: 1px solid var(--separator); padding-left: 24px; }
 .dns-ranking .host-line { min-height: 32px; }
@@ -83,19 +87,17 @@
   .dns-ranking + .dns-ranking { border: 0; padding-left: 0; padding-top: 16px; border-top: 1px solid var(--separator); }
 }
 @container (max-width: 480px) {
-  .dns-range { width: 100%; }
-  .dns-range .button { flex: 1; padding-inline: 4px; height: 40px; min-width: 0; font-size: 13px; }
-  .dns-metric.button { padding: 10px 6px; }
+  .dns-metric { padding: 10px 6px; }
   .dns-metric strong { font-size: 15px; }
   .dns-metric > span { gap: 4px; font-size: 12px; }
   .dns-readout { font-size: 12px; gap: 4px 12px; }
-  .dns-readout time { width: 100%; }
+  .dns-readout .traffic-day-picker { width: 100%; }
   .dns-plot { height: 132px; }
   .dns-dates { display: none; }
   .dns-dates:last-child { display: block; }
 }
 @container (max-width: 365px) {
   .dns-metrics[data-doh="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dns-metric.button { padding: 10px 4px; }
+  .dns-metric { padding: 10px 4px; }
   .dns-metric strong { font-size: 14px; }
 }

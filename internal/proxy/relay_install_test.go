@@ -162,10 +162,10 @@ func TestRelayMigrationOnStart(t *testing.T) {
 }
 
 func TestRelayUpgradeService(t *testing.T) {
-	files := platformAssets()
+	files := platformAssetsAt(t.TempDir())
 	entry := files[len(files)-1]
-	entry.path = filepath.Join(t.TempDir(), initScript)
-	if err := os.MkdirAll(filepath.Dir(entry.path), 0700); err != nil {
+	path := filepath.Join(entry.root, initScript)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
 	previous, err := os.ReadFile("testdata/service-meter")
@@ -183,7 +183,7 @@ func TestRelayUpgradeService(t *testing.T) {
 	if !entry.legacy(withDNS) {
 		t.Fatal("升级前的 DNS 服务脚本摘要不匹配")
 	}
-	if err := os.WriteFile(entry.path, before, 0755); err != nil {
+	if err := os.WriteFile(path, before, 0755); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -191,10 +191,10 @@ func TestRelayUpgradeService(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, _ := os.ReadFile(entry.path); !bytes.Equal(got, entry.content) {
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, entry.content) {
 		t.Fatal("旧脚本未升级")
 	}
-	if err := os.WriteFile(entry.path, append(before, '#'), 0755); err != nil {
+	if err := os.WriteFile(path, append(before, '#'), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := entry.ensure(true); !errors.Is(err, ErrConflict) {

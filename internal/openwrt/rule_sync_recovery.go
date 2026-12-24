@@ -22,12 +22,31 @@ type ruleSyncRecord struct {
 	Before, After    bool
 	Running, Enabled bool
 	Original         string
-	Daily            bool `json:",omitempty"`
+	Daily            bool   `json:",omitempty"`
+	BeforeLine       string `json:",omitempty"`
+	AfterLine        string `json:",omitempty"`
 }
 
 // 替换任务表到重载完成之间, 原来的每小时触发仍可能到达.
 func (r ruleSyncRecord) pending(cmd syncCommand, line string) bool {
-	return r.Command == cmd || line != "" && (line != cmd.line() || r.Daily && cmd.previousLine() != "")
+	return r.Command == cmd || line != "" && cmd.previousLine() != "" &&
+		(line == cmd.previousLine() || r.Daily && line == cmd.line())
+}
+
+// 旧事务只记录开关. 新事务还核对受管行版本, 区分开关相同的周期变更和手工调整.
+func (r ruleSyncRecord) matches(entry syncEntry, after bool) bool {
+	enabled, version := r.Before, r.BeforeLine
+	if after {
+		enabled, version = r.After, r.AfterLine
+	}
+	return entry.enabled == enabled && (version == "" || version == Revision(entry.line))
+}
+
+// 已开启的任务只改周期时, 保留管理员暂停的 cron 或关闭的自启.
+// 显式开启和修复仍负责启动服务. 中断后按原操作的范围恢复.
+func (r ruleSyncRecord) activateCron() bool {
+	editing := r.Before && r.After && r.BeforeLine != r.AfterLine
+	return r.After && (!editing || r.Running && r.Enabled)
 }
 
 func (m cronManager) saveRuleSync(r ruleSyncRecord) error {
@@ -51,7 +70,8 @@ func (m cronManager) ruleSyncRecord() (ruleSyncRecord, string, error) {
 			if r.Daily {
 				return r == (ruleSyncRecord{Daily: true, Original: r.Original})
 			}
-			return IsSyncCommand(string(r.Command)) && (r.Before || r.After)
+			validLines := r.BeforeLine == "" && r.AfterLine == "" || ValidRevision(r.BeforeLine) && ValidRevision(r.AfterLine)
+			return IsSyncCommand(string(r.Command)) && (r.Before || r.After) && validLines
 		})
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -92,14 +112,13 @@ func (m cronManager) resumeRuleSync(ctx context.Context) error {
 	if r.Daily {
 		return m.upgradeSyncSchedules(ctx, r)
 	}
-	file, line, err := m.readRuleSync(r.Command)
+	file, entry, err := m.readRuleSync(r.Command)
 	if err != nil {
 		return err
 	}
-	// 上一版本的开关事务先按实际启用状态完成恢复, 随后统一迁移运行时间.
-	enabled := line != ""
-	applied := enabled == r.After
-	if !applied && enabled != r.Before {
+	enabled := entry.enabled
+	applied := r.matches(entry, true)
+	if !applied && !r.matches(entry, false) {
 		return ErrCronConflict
 	}
 	var deps []string
@@ -127,7 +146,7 @@ func (m cronManager) resumeRuleSync(ctx context.Context) error {
 			return err
 		}
 	default:
-		if err := m.apply(ctx, state, enabled, r.Before != r.After); err != nil {
+		if err := m.apply(ctx, state, r.activateCron(), r.Before != r.After || r.BeforeLine != r.AfterLine); err != nil {
 			return err
 		}
 	}
@@ -135,11 +154,7 @@ func (m cronManager) resumeRuleSync(ctx context.Context) error {
 }
 
 func (m cronManager) finishRuleSync(ctx context.Context, r ruleSyncRecord, applied bool) error {
-	target := r.Before
-	if applied {
-		target = r.After
-	}
-	if applied && target {
+	if applied && r.activateCron() {
 		state, err := m.state(ctx, layout.Bin)
 		if err != nil {
 			return err
@@ -148,11 +163,11 @@ func (m cronManager) finishRuleSync(ctx context.Context, r ruleSyncRecord, appli
 			return ErrCronStopped
 		}
 	}
-	_, line, err := m.readRuleSync(r.Command)
+	_, entry, err := m.readRuleSync(r.Command)
 	if err != nil {
 		return err
 	}
-	if (line != "") != target {
+	if !r.matches(entry, applied) {
 		return ErrCronConflict
 	}
 	return m.completeRuleSync(r)

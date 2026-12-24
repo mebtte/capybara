@@ -17,7 +17,7 @@ func (c *Client) checkManagementUpgrade(ctx context.Context, root string) error 
 	assets := accessChanges{root: root, files: accessFiles(c.managementPorts)}
 	deny := accessDeny
 	for _, name := range AccessAssetPaths {
-		current, err := assets.readAsset(name, inspectAsset)
+		current, err := assets.read(name)
 		if err != nil {
 			return ErrManagementAccess
 		}

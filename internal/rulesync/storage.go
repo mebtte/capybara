@@ -96,17 +96,21 @@ func (j Job) running() bool {
 	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
 }
 
+const outletFile = "webdav-proxy-outlets.json"
+
 func (j Job) file() string {
-	if j.backup {
+	switch j.resource {
+	case webdav.ProxyOutlets:
+		return outletFile
+	case webdav.Tasks:
 		return "webdav-tasks.json"
-	}
-	if j.feeds {
+	case webdav.Subscriptions:
 		return "webdav-dns-subscriptions.json"
-	}
-	if j.hosts {
+	case webdav.Hosts:
 		return "webdav-hosts.json"
+	default:
+		return "webdav-rules.json"
 	}
-	return "webdav-rules.json"
 }
 
 func (m *Manager) load() (settings, error) {
@@ -148,13 +152,13 @@ func (j Job) state(c settings) (saved, error) {
 		return saved{}, ErrStorage
 	}
 	// 单向备份只持久化写锁和状态. 双向同步的本地应用日志仅供规则资源使用.
-	if j.backup {
+	if j.resource == webdav.Tasks {
 		if s.Pending != nil || s.Base != nil || s.Upload != nil || s.Conflict != nil || s.Missing != "" || s.Review {
 			return saved{}, ErrStorage
 		}
 		return s, nil
 	}
-	if j.hosts && j.extended() {
+	if j.resource == webdav.Hosts && j.extended() {
 		s.Base = upgradeHosts(s.Base)
 		s.Upload = upgradeHosts(s.Upload)
 		if s.Pending != nil {
@@ -166,6 +170,14 @@ func (j Job) state(c settings) (saved, error) {
 		return saved{}, ErrStorage
 	}
 	return s, nil
+}
+
+func stateLimit(name string) int64 {
+	// 代理快照可包含大批节点. 中断恢复时需同时保存基线, 目标及远端版本.
+	if name == outletFile {
+		return 20 << 20
+	}
+	return 3 << 20
 }
 
 func (m *Manager) read(name string, out any) error {
@@ -182,7 +194,7 @@ func (m *Manager) read(name string, out any) error {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || st.Mode() != 0600 || st.Size() > 3<<20 || st.Sys().(*syscall.Stat_t).Nlink != 1 ||
+	if err != nil || st.Mode() != 0600 || st.Size() > stateLimit(name) || st.Sys().(*syscall.Stat_t).Nlink != 1 ||
 		st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return ErrStorage
 	}
@@ -202,7 +214,7 @@ func (m *Manager) write(name string, s any) error {
 		return err
 	}
 	data, err := json.Marshal(s)
-	if err != nil {
+	if err != nil || int64(len(data)) > stateLimit(name) {
 		return ErrStorage
 	}
 	// 周期检查和恢复共用同一文件, 原子替换前将全部内容刷盘.

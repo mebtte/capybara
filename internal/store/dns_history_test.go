@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"capybara/internal/dnsstats/model"
 )
@@ -29,7 +30,7 @@ func TestDNSArchiveWindowsAndRetry(t *testing.T) {
 	// 先归档前一个整点, 验证新一轮归档同时删除各粒度刚过期的记录.
 	for _, until := range []int64{end - 3600, end, end} {
 		var rows []model.Minute
-		for at := until - 30*day; at < until; {
+		for at := until - 90*day; at < until; {
 			rows = append(rows, model.Minute{
 				At: at, Rules: true, Queries: 5, Blocked: 2, DoH: true, Checks: 2, Healthy: 1,
 				LatencyMS: 12, LatencyCount: 1, Upstream: true, Requests: 4, Failures: 1,
@@ -43,7 +44,7 @@ func TestDNSArchiveWindowsAndRetry(t *testing.T) {
 		}
 		// 正在进行的小时留在暂存中.
 		rows = append(rows, model.Minute{At: until, Queries: 999})
-		if err := db.ArchiveDNS(t.Context(), until, rows); err != nil {
+		if err := db.ArchiveDNS(t.Context(), time.Unix(until, 0).UTC(), rows); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -51,7 +52,7 @@ func TestDNSArchiveWindowsAndRetry(t *testing.T) {
 		step, keep, size int64
 		count            uint64
 	}{
-		{60, 3600, 60, 1}, {300, day, 288, 5}, {3600, 30 * day, 720, 60}, {day, 30 * day, 720, 60},
+		{60, 3600, 60, 1}, {300, day, 288, 5}, {3600, 90 * day, 2160, 60}, {day, 90 * day, 2160, 60},
 	} {
 		points := readDNSHistory(t, db, tc.step, end+3600)
 		if int64(len(points)) != tc.size || points[0].At != end-tc.keep {
@@ -72,7 +73,7 @@ func TestDNSArchiveLimitAndRollback(t *testing.T) {
 	row := model.Minute{At: end - 3600, Rules: true, Queries: 5, Hits: map[string]uint64{"x": 1}}
 	raw, _ := json.Marshal(row)
 	row.Hits = map[string]uint64{strings.Repeat("x", dnsBucketLimit-len(raw)+1): 1}
-	if err := db.ArchiveDNS(t.Context(), end, []model.Minute{row}); err != nil {
+	if err := db.ArchiveDNS(t.Context(), time.Unix(end, 0).UTC(), []model.Minute{row}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readDNSHistory(t, db, 60, end); len(got) != 1 || got[0].Queries != 5 {
@@ -81,7 +82,7 @@ func TestDNSArchiveLimitAndRollback(t *testing.T) {
 	// 两个合法的分钟桶在合并到小时后超限, 分钟与 5 分钟的写入都应回滚.
 	next := model.Minute{At: row.At + 300, Rules: true, Queries: 12, Hits: map[string]uint64{"y": 1}}
 	row.Queries = 7
-	if err := db.ArchiveDNS(t.Context(), end, []model.Minute{row, next}); !errors.Is(err, errDNSBucketLarge) {
+	if err := db.ArchiveDNS(t.Context(), time.Unix(end, 0).UTC(), []model.Minute{row, next}); !errors.Is(err, errDNSBucketLarge) {
 		t.Fatal(err)
 	}
 	for _, step := range []int64{60, 300, 3600} {
@@ -97,7 +98,7 @@ func TestDNSHistorySkipsDamagedBuckets(t *testing.T) {
 	const end = 20000 * 86400
 	const start = end - 3600
 	points := []model.Minute{{At: start, Queries: 4}, {At: end - 60, Queries: 9}}
-	if err := db.ArchiveDNS(t.Context(), end, points); err != nil {
+	if err := db.ArchiveDNS(t.Context(), time.Unix(end, 0).UTC(), points); err != nil {
 		t.Fatal(err)
 	}
 	compress := func(raw string) []byte {

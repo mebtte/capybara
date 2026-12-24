@@ -1,5 +1,5 @@
 #!/bin/sh
 # fw4 及接口/DHCP 事件共用一把锁. 以子进程执行, 隔离其它热插拔脚本的环境.
 if [ -e /var/run/capybara-proxy/active ]; then
-    (umask 077; /usr/bin/ucode /opt/capybara-proxy/network.uc event) || logger -t capybara-proxy 'network reload failed'
+    (umask 077; /usr/bin/ucode @root@/network.uc event) || logger -t capybara-proxy 'network reload failed'
 fi

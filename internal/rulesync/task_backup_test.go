@@ -16,21 +16,15 @@ import (
 
 type backupFixture struct {
 	*device
-	on      bool
 	local   []tasks.Task
 	deleted []openwrt.TaskDeletion
 }
 
-func (d *backupFixture) TaskBackupEnabled() (bool, error) { return d.on, nil }
-func (d *backupFixture) TaskBackupSchedule(context.Context) (openwrt.RuleSyncSchedule, error) {
-	return openwrt.RuleSyncSchedule{Enabled: d.on, Revision: openwrt.Revision(d.on)}, nil
+func (d *backupFixture) TaskBackupEnabled() (bool, error) {
+	return d.plans["backup-tasks"].Enabled, nil
 }
-func (d *backupFixture) SetTaskBackupSchedule(_ context.Context, on bool, expected string) error {
-	if expected != openwrt.Revision(d.on) {
-		return ErrChanged
-	}
-	d.on = on
-	return nil
+func (d *backupFixture) TaskBackupSchedule(context.Context) (openwrt.RuleSyncSchedule, error) {
+	return d.schedule("backup-tasks"), nil
 }
 func (d *backupFixture) PendingTaskDeletions() bool { return len(d.deleted) > 0 }
 func (d *backupFixture) BackupSnapshot(context.Context) ([]tasks.Task, []openwrt.TaskDeletion, error) {

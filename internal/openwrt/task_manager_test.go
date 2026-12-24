@@ -87,11 +87,11 @@ func TestTaskLifecycle(t *testing.T) {
 	if err := json.Unmarshal(ack.Bytes(), &result); err != nil || result.Run == nil || result.Run.ID != 1 {
 		t.Fatal(ack.String(), err)
 	}
-	runs, err := f.History(ctx, first.ID, 0)
+	runs, err := f.History(ctx, TaskHistoryQuery{ID: first.ID, Limit: tasks.MaxHistoryLimit})
 	if err != nil || runs.([]tasks.Run)[0].Status != "success" {
 		t.Fatal(runs, err)
 	}
-	output, err := f.History(ctx, first.ID, 1)
+	output, err := f.History(ctx, TaskHistoryQuery{ID: first.ID, RunID: 1})
 	if err != nil || output.(map[string]string)["output"] != "hello error" {
 		t.Fatal(output, err)
 	}
@@ -127,6 +127,10 @@ func TestTaskLifecycle(t *testing.T) {
 	all, err := h.List("")
 	if err != nil || len(all) != 2 || all[0].Trigger != "scheduled" {
 		t.Fatal(all, err)
+	}
+	page, err := f.History(ctx, TaskHistoryQuery{ID: first.ID, Before: all[0].ID, Limit: 1})
+	if err != nil || len(page.([]tasks.Run)) != 1 || page.([]tasks.Run)[0].ID != result.Run.ID {
+		t.Fatal(page, err)
 	}
 	f.service.running = false
 	index, err = f.Index(ctx, "")

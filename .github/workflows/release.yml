@@ -10,7 +10,7 @@ jobs:
     # 仅处理目标仓库新建的版本标签.
     if: github.repository == 'mebtte/capybara' && github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
-    # 依次检查发布记录和上传附件, 让并发标签共用一次旧包名过渡.
+    # 依次发布, 让下一个标签的兼容名单包含已完成的正式发布.
     concurrency:
       group: capybara-release
       queue: max
@@ -35,6 +35,11 @@ jobs:
       - name: 检查前端依赖安全性
         working-directory: web
         run: npm audit --package-lock-only --include=dev --audit-level=critical
+
+      - name: 读取最近 30 个可升级的正式版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 deploy/release.py prepare >> "$GITHUB_ENV"
 
       - name: 运行测试并构建 Linux ARM64 程序
         env:

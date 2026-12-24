@@ -25,6 +25,7 @@ export function SubscriptionEditor({ original, ...props }: DialogProps & { origi
       </TextField>
       <UpdateFrequency value={updateHours} disabled={busy} onChange={setHours} />
       <p className="text-muted">从订阅导入节点, 分流策略使用卡皮巴拉的本地配置.</p>
+      <p className="text-muted">通过 WebDAV 同步时, 订阅地址中的账号, 密码和令牌也会共享.</p>
     </Editor>
   );
 }

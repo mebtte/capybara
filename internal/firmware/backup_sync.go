@@ -18,7 +18,7 @@ const (
 var (
 	webDAVFiles = []string{
 		"webdav.json", "webdav-rules.json", "webdav-hosts.json", "webdav-dns-subscriptions.json",
-		"webdav-tasks.json", "webdav-task-deletions.json",
+		"webdav-proxy-outlets.json", "webdav-tasks.json", "webdav-task-deletions.json",
 	}
 	syncJournals = []string{dnsDir + "/transaction.json", "/etc/crontabs/.capybara-sync-rules.pending", "/etc/crontabs/.capybara-sync-rules.cleanup", proxyDir + "/transaction.json"}
 )
@@ -30,6 +30,11 @@ func webDAVData(base string) bool {
 }
 
 func checkSyncPending(root string) error {
+	for _, dir := range serviceDirs {
+		if err := layout.CheckService(root, dir); err != nil {
+			return err
+		}
+	}
 	for _, name := range syncJournals {
 		if _, err := os.Lstat(filepath.Join(root, name)); !os.IsNotExist(err) {
 			return os.ErrInvalid

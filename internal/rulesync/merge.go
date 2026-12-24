@@ -6,11 +6,16 @@ import (
 
 	"capybara/internal/dnsrules"
 	"capybara/internal/openwrt"
+	"capybara/internal/proxy"
+	"capybara/internal/webdav"
 )
 
 type item struct {
 	ID string `json:"id"`
 	Entry
+	// 完整地址只写入私有快照和 WebDAV 文件. 冲突响应单独构造.
+	Sub   *proxy.SyncSubscription `json:"sub,omitempty"`
+	Group *proxy.SyncGroup        `json:"group,omitempty"`
 }
 
 type Entry struct {
@@ -33,12 +38,17 @@ type Conflict struct {
 // 顺序作为独立的冲突项展示, 各订阅的内容仍逐条合并.
 type ConflictEntry struct {
 	Entry
-	Order []FeedPosition `json:"order,omitempty"`
+	Order             []FeedPosition       `json:"order,omitempty"`
+	ProxySubscription *subscriptionPreview `json:"proxySubscription,omitempty"`
+	ProxyGroup        *groupPreview        `json:"proxyGroup,omitempty"`
 }
 
-func entry(r item) *ConflictEntry {
+func entry(r item, rows map[string]item) *ConflictEntry {
 	if r.ID == "" {
 		return nil
+	}
+	if r.Sub != nil || r.Group != nil {
+		return outletPreview(r, rows)
 	}
 	return &ConflictEntry{Entry: r.Entry}
 }
@@ -82,7 +92,7 @@ func alignAdded(base map[string]item, local, remote []item) []item {
 // 对每个稳定 ID 比较三份快照. 零值代表该端没有此条目, 因而可以区分删除与新增.
 func (j Job) merge(base, local, remote []item, choices map[string]string, review bool) ([]item, []Conflict, error) {
 	b := index(base)
-	if !j.hosts && !j.feeds {
+	if j.resource == webdav.ProxyRules {
 		local = alignAdded(b, local, remote)
 	}
 	l, r := index(local), index(remote)
@@ -107,9 +117,9 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 		}
 		ids = append(ids, id)
 		switch {
-		case l[id] == r[id], !review && r[id] == b[id]:
+		case sameItem(l[id], r[id]), !review && sameItem(r[id], b[id]):
 			selected[id] = l[id]
-		case !review && l[id] == b[id]:
+		case !review && sameItem(l[id], b[id]):
 			selected[id] = r[id]
 		default:
 			manual[id] = true
@@ -119,8 +129,12 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 		check(selected[id])
 	}
 	result := resolution{choices: choices}
-	if j.feeds {
+	if j.resource == webdav.Subscriptions {
 		ids = result.feedOrder(base, local, remote, review)
+	}
+	if j.resource == webdav.ProxyOutlets {
+		markOutletConflicts(selected, manual, l, r)
+		ids = result.outletOrder(base, local, remote, review)
 	}
 	out := []item{}
 	for _, id := range ids {
@@ -128,7 +142,7 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 		if manual[id] {
 			next = l[id]
 			key := openwrt.Revision([]item{b[id], l[id], r[id]})
-			if result.chooseRemote(Conflict{key, entry(b[id]), entry(l[id]), entry(r[id])}) {
+			if result.chooseRemote(Conflict{key, entry(b[id], b), entry(l[id], l), entry(r[id], r)}) {
 				next = r[id]
 			}
 		}
@@ -151,7 +165,7 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 	if err := j.validate(out); err != nil {
 		return nil, nil, err
 	}
-	if j.feeds || j.hosts {
+	if j.resource != webdav.ProxyRules {
 		return out, nil, nil
 	}
 	// 本机以直连, 代理两个列表保存. 同一组内的顺序只影响展示.
@@ -169,8 +183,8 @@ func (j Job) merge(base, local, remote []item, choices map[string]string, review
 
 func (j Job) equalRules(a, b []item) bool {
 	// 订阅在数组中的位置决定匹配优先级, 写入核验和中断恢复也须核对顺序.
-	if j.feeds {
-		return slices.Equal(a, b)
+	if j.resource == webdav.Subscriptions || j.resource == webdav.ProxyOutlets {
+		return slices.EqualFunc(a, b, sameItem)
 	}
 	if len(a) != len(b) {
 		return false

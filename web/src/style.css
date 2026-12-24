@@ -6,6 +6,7 @@
 @import "./reboot/power.css";
 @import "./tasks/tasks.css";
 @import "./system/system.css";
+@import "./webdav/sync.css";
 @import "./speed/speed.css";
 @import "./hosts/hosts.css";
 @import "./doh/doh.css";

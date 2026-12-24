@@ -127,24 +127,37 @@ func validText(s string, n int) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= n && strings.IndexFunc(s, unicode.IsControl) < 0 && !strings.ContainsRune(s, utf8.RuneError)
 }
 
+// 分组与订阅共用一个出口名称空间. 手动编辑和同步导入都按同一规则校验.
+func (c Config) checkOutletName(id, name string) error {
+	if !validText(name, 64) || strings.TrimSpace(name) != name {
+		return ErrInvalid
+	}
+	for _, sub := range c.Subscriptions {
+		if sub.ID != id && strings.EqualFold(sub.Name, name) {
+			return errors.New("代理出口名称已使用")
+		}
+	}
+	for _, group := range c.Groups {
+		if group.ID != id && strings.EqualFold(group.Name, name) {
+			return errors.New("代理出口名称已使用")
+		}
+	}
+	return nil
+}
+
+func (c Config) usesOutlet(id string) bool {
+	return c.Rules.UpdateTarget == id || c.ProgramUpdateTarget == id ||
+		slices.ContainsFunc(c.Devices, func(d Device) bool { return d.Target == id })
+}
+
 func (c *Config) edit(q Command) error {
 	if err := c.check(q); err != nil {
 		return err
 	}
 	q.Name = strings.TrimSpace(q.Name)
 	if q.Action == "subscription" || q.Action == "group" {
-		if !validText(q.Name, 64) {
-			return ErrInvalid
-		}
-		for _, sub := range c.Subscriptions {
-			if sub.ID != q.ID && strings.EqualFold(sub.Name, q.Name) {
-				return errors.New("代理出口名称已使用")
-			}
-		}
-		for _, group := range c.Groups {
-			if group.ID != q.ID && strings.EqualFold(group.Name, q.Name) {
-				return errors.New("代理出口名称已使用")
-			}
+		if err := c.checkOutletName(q.ID, q.Name); err != nil {
+			return err
 		}
 	}
 	switch q.Action {
@@ -197,13 +210,8 @@ func (c *Config) edit(q Command) error {
 		}
 		c.GroupOrder = slices.Clone(q.IDs)
 	case "delete":
-		if c.Rules.UpdateTarget == q.ID || c.ProgramUpdateTarget == q.ID {
+		if c.usesOutlet(q.ID) {
 			return ErrReferenced
-		}
-		for _, d := range c.Devices {
-			if d.Target == q.ID {
-				return ErrReferenced
-			}
 		}
 		for _, g := range c.Groups {
 			for _, m := range g.Members {

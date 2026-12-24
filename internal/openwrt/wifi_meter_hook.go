@@ -52,7 +52,7 @@ func ensureWiFiMeterHook(root string) error {
 		if _, err := h.ensure(asset.data); err != nil {
 			return err
 		}
-		current, err := h.read(inspectAsset)
+		current, err := h.read()
 		if err != nil || current != h.content(asset.data) {
 			return errUnavailable
 		}

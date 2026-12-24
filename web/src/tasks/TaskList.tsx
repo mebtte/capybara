@@ -4,6 +4,7 @@ import { Icon } from "../components/Icon";
 import { RebootNow } from "../reboot/RebootNow";
 import { useSync } from "../webdav/useSync";
 import { BackupPanel } from "./backup/BackupPanel";
+import { HistoryDialog } from "./HistoryDialog";
 import { describe } from "./plans";
 import { RunStatus } from "./RunStatus";
 import { localTime, RouterTime } from "./Time";
@@ -71,6 +72,7 @@ export function TaskList({ snapshot, busy, onChange, refresh, edit, run, remove 
                       <Button size="sm" variant="secondary" aria-label={label + " " + task.name}
                         isDisabled={busy || running || missing} onPress={() => run(task)}><Icon name="play" />{label}</Button>
                     )}
+                    <HistoryDialog task={task} timezone={timezone} busy={busy} onChange={onChange} />
                     <Tooltip delay={400}>
                       <Button size="sm" isIconOnly variant="ghost" aria-label={"编辑 " + task.name}
                         isDisabled={busy} onPress={() => edit(task)}><Icon name="edit" /></Button>

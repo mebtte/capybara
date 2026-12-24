@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"net/url"
-	"os"
 )
 
 // ProgramUpdateProxy 在检查版本或下载前重新核对已保存的出口. 代理地址和凭据仅取自本机配置.
@@ -13,7 +12,11 @@ func (m *Manager) ProgramUpdateProxy(ctx context.Context, expected string) (*url
 		return nil, err
 	}
 	// 首次配置代理前保持目录原状, 默认直连.
-	if _, err := os.Lstat(m.root); os.IsNotExist(err) {
+	present, err := m.hasRoot()
+	if err != nil {
+		return nil, err
+	}
+	if !present {
 		if expected != "" {
 			return nil, ErrChanged
 		}

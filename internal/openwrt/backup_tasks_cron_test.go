@@ -34,7 +34,7 @@ func TestTaskBackupSchedule(t *testing.T) {
 		t.Fatal("timezone reload", err, s.changes)
 	}
 	now := time.Date(2026, 12, 22, 23, 47, 0, 0, time.FixedZone("UTC+05:45", 345*60))
-	if got := backupTasksCommand.next(now); got != now.Add(20*time.Minute).Unix() {
+	if got := backupTasksCommand.defaultPlan().next(now); got != now.Add(20*time.Minute).Unix() {
 		t.Fatal("unexpected preview", got)
 	}
 	state, err = s.client.TaskBackupSchedule(ctx)

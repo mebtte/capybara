@@ -3,30 +3,12 @@ import { useState } from "react";
 import type { DohCommand, DohConfig, DohState } from "../api/doh";
 import { Icon } from "../components/Icon";
 import { ServiceSetupButton } from "../components/ServiceSetup";
-import { StatsPanel } from "../dnsStats/StatsPanel";
 import { DohSettings } from "./DohSettings";
 import { DohToggleDialog } from "./DohToggleDialog";
 import type { Edit } from "./ProviderEditor";
 import { useDohOutlets } from "./ProviderOutlet";
+import { dohStatus } from "./status";
 import { useDoh, type SessionChange } from "./useDoh";
-
-const status = {
-  missing: ["未安装", "启用后, 独立的 DoH 服务随路由器启动."],
-  disabled: ["已停用", "启用后, 使用路由器 DNS 的设备将通过 HTTPS 查询默认上游."],
-  running: ["运行正常", "默认上游查询使用 HTTPS 加密. 路由器继续处理本地域名."],
-  fallback: ["已回退", "加密 DNS 暂时不可用, 正在使用原系统 DNS. 每 30 秒复查, 上游恢复后将自动切回."],
-  failed: ["解析异常", "加密 DNS 暂时不可用, 请测试上游连接."],
-  stopped: ["服务停止", "DoH 服务已停止, 请重新启动."],
-  conflict: ["配置冲突", "请先在 OpenWrt 核对现有 DNS 服务和上游配置."],
-  pending: ["待处理", "请核对 OpenWrt 待应用的 DHCP 修改和设置页中的系统恢复进度."],
-  mismatch: ["配置异常", "DoH 配置与运行状态有差异, 请核对后修复."],
-} as const;
-
-function stateColor(state: DohState["state"]) {
-  if (state === "running") return "success";
-  if (state === "disabled" || state === "missing") return "default";
-  return state === "fallback" || state === "pending" ? "warning" : "danger";
-}
 
 function actionLabel(action: DohCommand["action"], state: DohState) {
   if (action === "install") return "安装并启用";
@@ -71,7 +53,7 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
   const command = { revision, config: action === "install" ? { ...config, enabled: true } : config };
   // 绑定位于同一配置快照中的服务商和健康检查结果, 编辑或排序后暂停显示旧统计.
   const health = config.providers === saved.config.providers ? saved.health : undefined;
-  const checking = state === "running" && saved.health?.results.every(row => row.reason);
+  const status = dohStatus(saved);
 
   function update(patch: Partial<DohConfig>) {
     panel.clear();
@@ -96,7 +78,7 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
     <Card className="doh-card">
       <div className="doh-line">
         <Card.Title><Icon name="lock" />加密 DNS (DoH)
-          <Chip size="sm" variant="soft" color={checking ? "warning" : stateColor(state)}>{checking ? "正在复查" : status[state][0]}</Chip>
+          <Chip size="sm" variant="soft" color={status.color}>{status.label}</Chip>
         </Card.Title>
         {(!missing || saved.config.enabled) && !blocked && (
           <Switch isSelected={saved.config.enabled} isDisabled={disabled} onChange={confirmToggle}>
@@ -105,8 +87,7 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
         )}
       </div>
       <div className="flex flex-col gap-1 text-muted">
-        <p role="status">{checking ? "所有服务商本次检查失败, 正在复查连接." : missing && saved.config.enabled
-          ? "DoH 组件缺失, 请重新安装或停用以恢复原系统 DNS." : status[state][1]} {blocked && (
+        <p role="status">{status.detail} {blocked && (
           <Button size="sm" variant="ghost" onPress={retry}>重新检查</Button>
         )}</p>
         {health && health.checkedAt > 0 && <div className="flex flex-wrap gap-x-4">
@@ -124,7 +105,6 @@ export default function DohCard({ onChange }: { onChange: SessionChange }) {
           isDisabled={disabled || !!draft || !!edit || !!toggle}
           onPress={() => send({ action: "repair", revision: saved.revision, config: saved.config })} />
       </div>}
-      <StatsPanel doh />
       {!blocked && <DohSettings config={config} health={health} disabled={disabled} proxy={proxy}
         edit={edit} setEdit={setEdit} onChange={onChange} update={update} />}
       {submit && failure}

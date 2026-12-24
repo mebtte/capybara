@@ -1,7 +1,7 @@
 import { Button, Drawer, Tooltip } from "@heroui/react";
 import { Icon } from "./Icon";
-import { isProxyPage, pages, type Page, type useNavigation } from "./navigation";
-import { ProxyMenu } from "./ProxyMenu";
+import { isDnsPage, isProxyPage, pages, type Page, type useNavigation } from "./navigation";
+import { SidebarGroup } from "./SidebarGroup";
 import { SignOutButton } from "./SignOutButton";
 
 const version = import.meta.env.VITE_CAPYBARA_VERSION || "开发版";
@@ -38,7 +38,8 @@ export function Sidebar({ navigation, signingOut, onSignOut }: Props) {
       </div>
       <nav aria-label="主菜单" data-slot={narrow ? "drawer-body" : undefined}>
         {(Object.keys(pages) as Page[]).map(key => {
-          if (isProxyPage(key)) return key === "proxy" ? <ProxyMenu key={key} navigation={navigation} /> : null;
+          if (key === "proxy" || key === "dns") return <SidebarGroup key={key} root={key} navigation={navigation} />;
+          if (isProxyPage(key) || isDnsPage(key)) return null;
           const { title, icon } = pages[key];
           return (
             <Tooltip key={key} isDisabled={!collapsed} delay={250}>

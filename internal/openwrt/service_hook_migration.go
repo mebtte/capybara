@@ -47,14 +47,10 @@ func (h serviceHook) migrate(apply bool) error {
 	if h.entry == h.target {
 		return nil
 	}
-	mode := inspectAsset
-	if apply {
-		mode = recoverAsset
-	}
 	info, err := os.Lstat(h.entry)
 	if os.IsNotExist(err) {
 		// 入口尚未发布或已撤回时, 仅接受完整且可识别的目标文件.
-		_, err = h.readFrom(h.target, mode)
+		_, err = h.readFrom(h.target)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -64,7 +60,7 @@ func (h serviceHook) migrate(apply bool) error {
 		return err
 	}
 	if info.Mode().IsRegular() {
-		if _, err := h.readFrom(h.entry, mode); err != nil {
+		if _, err := h.readFrom(h.entry); err != nil {
 			return err
 		}
 		if _, err := os.Lstat(h.target); !os.IsNotExist(err) && !layout.TrustedLink(h.target, h.target) {
@@ -80,7 +76,7 @@ func (h serviceHook) migrate(apply bool) error {
 			return err
 		}
 	}
-	current, err := h.read(mode)
+	current, err := h.read()
 	if errors.Is(err, os.ErrNotExist) && layout.TrustedLink(h.entry, h.target) {
 		return nil
 	}

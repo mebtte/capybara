@@ -15,6 +15,7 @@ import (
 
 	"capybara/internal/openwrt"
 	"capybara/internal/proxy"
+	"capybara/internal/webdav"
 )
 
 const proxyPath = sessionPath + "/proxy"
@@ -257,8 +258,13 @@ func (a *api) saveProxy(ctx context.Context, q proxy.Command) error {
 	if err == nil && (q.Action == "subscription" || q.Action == "delete" || q.Action == "device" && q.Mode == "direct") {
 		a.sampleProxyUsage(ctx)
 	}
-	if err == nil && (q.Action == "rules" || q.Action == "rule" || q.Action == "delete-rule") {
-		a.syncAfterSave(ctx, false)
+	if err == nil {
+		switch q.Action {
+		case "rules", "rule", "delete-rule":
+			a.syncAfterSave(ctx, false)
+		case "subscription", "group", "subscription-order", "group-order", "delete":
+			a.syncResource(ctx, webdav.ProxyOutlets)
+		}
 	}
 	return err
 }

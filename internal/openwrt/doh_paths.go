@@ -1,14 +1,16 @@
 package openwrt
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
 	"capybara/internal/doh"
+	"capybara/internal/layout"
 )
 
 const (
-	dohDir     = "/opt/capybara-doh"
+	dohDir     = layout.DoH
 	dohFile    = dohDir + "/config.json"
 	dohJournal = dohDir + "/transaction.json"
 	dohService = "/etc/init.d/capybara-doh"
@@ -19,6 +21,31 @@ const (
 )
 
 func (c *Client) dohPath(path string) string { return filepath.Join(c.dohRoot, path) }
+
+// 与安装目录迁移共用临时故障分类, 由 DoH 恢复任务重试磁盘和设备故障.
+func dohLayoutError(err error) error {
+	if errors.Is(migrationError(err), ErrMigrationConflict) {
+		return doh.ErrConflict
+	}
+	return doh.ErrConfig
+}
+
+// 系统入口只接受旧版普通文件和指向受管脚本的链接. 数据始终读写实际目录.
+func (c *Client) dohStoragePath(name string) (string, error) {
+	switch name {
+	case dohFile, dohJournal, dohMonitor:
+		if err := layout.CheckService(c.dohRoot, dohDir); err != nil {
+			return "", dohLayoutError(err)
+		}
+	case dohService:
+		path, err := layout.AssetPath(c.dohRoot, name)
+		if err != nil {
+			return "", dohLayoutError(err)
+		}
+		return path, nil
+	}
+	return c.dohPath(name), nil
+}
 
 const (
 	dohStartLink = "/etc/rc.d/S18capybara-doh"

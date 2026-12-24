@@ -6,6 +6,7 @@ export const weekdays = ["周日", "周一", "周二", "周三", "周四", "周�
 export const dayOrder = [1, 2, 3, 4, 5, 6, 0];
 export const limit = 32;
 export const pad = (n: number) => String(n).padStart(2, "0");
+export const minutes = Object.fromEntries(Array.from({ length: 60 }, (_, n) => [n, `第 ${pad(n)} 分`]));
 export type Rule = Plan & { time: string; day: number; days: number[]; interval: number };
 
 export function newRule(): Rule {

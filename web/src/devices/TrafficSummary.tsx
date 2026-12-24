@@ -13,13 +13,14 @@ interface Props {
   includePartial?: boolean;
 }
 
-export function TrafficRange({ selected, onSelect, options = periods }: Pick<Props, "selected" | "onSelect"> & {
+export function TrafficRange({ selected, onSelect, options = periods, disabled = false }: Pick<Props, "selected" | "onSelect"> & {
   options?: readonly { name: string }[];
+  disabled?: boolean;
 }) {
   return (
     <ButtonGroup size="sm" aria-label="统计范围" className="traffic-range">
       {options.map(({ name }, i) => (
-        <Button key={name} variant={i === selected ? "primary" : "secondary"}
+        <Button key={name} isDisabled={disabled} variant={i === selected ? "primary" : "secondary"}
           aria-pressed={i === selected} onPress={() => onSelect(i)}>{name}</Button>
       ))}
     </ButtonGroup>

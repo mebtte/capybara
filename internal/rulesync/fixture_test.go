@@ -58,12 +58,13 @@ func newDirectory(t *testing.T) *directory {
 		name := strings.TrimPrefix(r.URL.Path, "/user/")
 		locked := d.lockMethod != ""
 		marker := locked && strings.HasPrefix(name, "capybara-")
-		if strings.Contains(name, "/") || name != "tasks.json" && name != "hosts.json" && name != "dns-subscriptions.json" && name != "proxy-rules.json" && !strings.HasPrefix(name, "capybara-test-") && !marker {
+		files := []string{"tasks.json", "hosts.json", "dns-subscriptions.json", "proxy-outlets.json", "proxy-rules.json"}
+		if strings.Contains(name, "/") || !slices.Contains(files, name) && !strings.HasPrefix(name, "capybara-test-") && !marker {
 			t.Errorf("错误路径 %q", r.URL.Path)
 			w.WriteHeader(403)
 			return
 		}
-		if r.Method == "PUT" && d.competing != "" && (name == "proxy-rules.json" || name == "tasks.json") {
+		if r.Method == "PUT" && d.competing != "" && (name == "proxy-rules.json" || name == "proxy-outlets.json" || name == "tasks.json") {
 			d.files[name], d.competing = d.competing, ""
 		}
 		content, found := d.files[name]
@@ -143,22 +144,40 @@ func (d *directory) list(w http.ResponseWriter) {
 }
 
 type device struct {
-	on        map[bool]bool
+	plans     map[string]openwrt.RuleSyncSchedule
 	rules     []proxy.SyncRule
 	hosts     []openwrt.Host
 	hostError error
 	reloads   int
 }
 
-func (d *device) RuleSyncEnabled(hosts bool) (bool, error) { return d.on[hosts], nil }
-func (d *device) RuleSyncSchedule(_ context.Context, hosts bool) (openwrt.RuleSyncSchedule, error) {
-	return openwrt.RuleSyncSchedule{Revision: openwrt.Revision(d.on[hosts]), Enabled: d.on[hosts]}, nil
+func testRuleCommand(hosts bool) string {
+	if hosts {
+		return "sync-hosts"
+	}
+	return "sync-rules"
 }
-func (d *device) SetRuleSyncSchedule(_ context.Context, hosts, on bool, rev string) error {
-	if openwrt.Revision(d.on[hosts]) != rev {
+
+func (d *device) schedule(command string) openwrt.RuleSyncSchedule {
+	s := d.plans[command]
+	if s.Plan.Kind == "" {
+		s.Plan = openwrt.SyncPlan{Kind: "daily", Time: "00:00"}
+	}
+	s.Revision = openwrt.Revision([]any{command, s.Plan, s.Enabled})
+	return s
+}
+
+func (d *device) RuleSyncEnabled(hosts bool) (bool, error) {
+	return d.plans[testRuleCommand(hosts)].Enabled, nil
+}
+func (d *device) RuleSyncSchedule(_ context.Context, hosts bool) (openwrt.RuleSyncSchedule, error) {
+	return d.schedule(testRuleCommand(hosts)), nil
+}
+func (d *device) SetSyncPlan(_ context.Context, command string, on bool, plan openwrt.SyncPlan, rev string) error {
+	if d.schedule(command).Revision != rev {
 		return openwrt.ErrRuleSyncChanged
 	}
-	d.on[hosts] = on
+	d.plans[command] = openwrt.RuleSyncSchedule{Enabled: on, Plan: plan}
 	return nil
 }
 func (d *device) RecoverRuleSyncSchedule(context.Context) error { return nil }
@@ -185,7 +204,7 @@ func (d *device) SetHosts(_ context.Context, rev string, next []openwrt.Host) er
 
 func (dir *directory) connect(t *testing.T) (*Manager, *device) {
 	t.Helper()
-	d := &device{on: map[bool]bool{}, rules: []proxy.SyncRule{}, hosts: []openwrt.Host{}}
+	d := &device{plans: map[string]openwrt.RuleSyncSchedule{}, rules: []proxy.SyncRule{}, hosts: []openwrt.Host{}}
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, layout.DataLink), 0700); err != nil {
 		t.Fatal(err)

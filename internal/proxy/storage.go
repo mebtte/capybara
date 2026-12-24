@@ -202,6 +202,9 @@ func loadConfig(data []byte) (Config, error) {
 }
 
 func (m *Manager) load() (Config, []byte, error) {
+	if err := m.checkLayout(); err != nil {
+		return Config{}, nil, err
+	}
 	data, err := readFile(m.path(configFile))
 	if err != nil {
 		return Config{}, nil, err

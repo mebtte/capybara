@@ -28,7 +28,8 @@ func redirect(url string) *http.Response {
 }
 
 func metadata(content string) string {
-	return fmt.Sprintf(`{"tag_name":"1.12.3","draft":false,"prerelease":false,"assets":[
+	return fmt.Sprintf(`{"tag_name":"1.12.3","draft":false,"prerelease":false,
+		"body":"<!-- capybara-upgrade-from:1.12.2 -->\r\nRelease notes","assets":[
 		{"name":"other"},
 		{"name":"capybara-1.12.3-linux-arm64.tar.gz","state":"uploaded","size":%d,"digest":"sha256:%x",
 		"browser_download_url":"https://example.invalid/untrusted"}

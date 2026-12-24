@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sort"
 	"time"
 
 	"capybara/internal/dnsstats/model"
@@ -19,6 +20,7 @@ type Report struct {
 	Since            int64             `json:"since"`
 	Live             bool              `json:"live"`
 	SampledAt        int64             `json:"sampledAt"`
+	Start            time.Time         `json:"start"`
 	Step             int64             `json:"step"`
 	Points           []model.Minute    `json:"points"`
 	Sources          map[string]uint64 `json:"sources"`
@@ -29,49 +31,45 @@ type Report struct {
 	Warning          string            `json:"warning,omitempty"`
 }
 
-type Window struct{ Step, Size int64 }
-
-func Period(period string) (Window, bool) {
+// 五档与流量统计共用自然日口径, 当天也占一个日期.
+func Period(period string) (int, bool) {
 	switch period {
-	case "1h":
-		return Window{60, 60}, true
-	case "24h":
-		return Window{300, 288}, true
+	case "1d":
+		return 1, true
+	case "3d":
+		return 3, true
 	case "7d":
-		return Window{3600, 168}, true
+		return 7, true
 	case "30d":
-		return Window{86400, 30}, true
+		return 30, true
+	case "90d":
+		return 90, true
 	}
-	return Window{}, false
+	return 0, false
 }
 
 func (r *Report) add(v model.Minute) {
-	diff := v.At - r.Points[0].At
-	if diff < 0 || diff/r.Step >= int64(len(r.Points)) {
+	// 夏令时切换日可能有 23 或 25 小时, 按相邻的本地零点归属采样.
+	i := sort.Search(len(r.Points), func(i int) bool { return r.Points[i].At > v.At }) - 1
+	if i < 0 {
 		return
 	}
 	r.Sources = model.Merge(r.Sources, v.Sources)
 	r.SubscriptionHits = model.Merge(r.SubscriptionHits, v.SubscriptionHits)
 	r.Hits = model.Merge(r.Hits, v.Hits)
 	v.Sources, v.SubscriptionHits, v.Hits = nil, nil, nil
-	r.Points[diff/r.Step].Add(v)
+	r.Points[i].Add(v)
 }
 
 // 页面读取先复制内存缓冲, 再叠加服务最新计数. GET 始终保留 cron 的原始游标.
-func (c Collector) Report(ctx context.Context, db History, now time.Time, w Window, revision string, enhanced bool) Report {
+func (c Collector) Report(ctx context.Context, db History, now time.Time, days int, revision string, enhanced bool) Report {
 	sec := now.Unix()
-	r := Report{Revision: revision, Enhanced: enhanced, Step: w.Step, Points: make([]model.Minute, w.Size),
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	r := Report{Revision: revision, Enhanced: enhanced, Start: today, Step: 86400, Points: make([]model.Minute, days),
 		Sources: map[string]uint64{}, Hits: map[string]uint64{}, SubscriptionHits: map[string]uint64{},
 		Domains: []model.Ranking{}, Devices: []model.Ranking{}}
-	// 小时历史按 UTC 整点保存, 日视图以路由器当前时区相邻的整点作为边界.
-	var offset int64
-	if w.Step == 86400 {
-		_, n := now.Zone()
-		offset = int64(n/3600) * 3600
-	}
-	first := (sec+offset)/w.Step*w.Step - offset - (w.Size-1)*w.Step
 	for i := range r.Points {
-		r.Points[i].At = first + int64(i)*w.Step
+		r.Points[i].At = today.AddDate(0, 0, i+1-days).Unix()
 	}
 	p, err := c.load()
 	if err != nil || p.At > sec {
@@ -89,7 +87,7 @@ func (c Collector) Report(ctx context.Context, db History, now time.Time, w Wind
 			r.Warning = "历史归档待重试, 正在显示内存中的统计"
 		}
 	}
-	if err := db.ReadDNS(ctx, w.Step, first, until, r.add); err != nil {
+	if err := db.ReadDNS(ctx, r.Step, r.Points[0].At, until, r.add); err != nil {
 		r.Warning = "部分 DNS 历史读取失败"
 	}
 	s, err := c.Rules(ctx)

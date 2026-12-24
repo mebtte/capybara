@@ -3,7 +3,7 @@ import { useState } from "react";
 import { actions, matches, type DnsRule } from "../api/dnsConfig";
 import { Icon } from "../components/Icon";
 import { SearchInput } from "../components/SearchInput";
-import { periods } from "../api/dnsStats";
+import { periods } from "../api/trafficPeriods";
 import { useDnsStats } from "../dnsStats/useDnsStats";
 import type { RuleEdit } from "./HostEditor";
 import { Choice, RowAction, Toggle } from "./RuleControls";
@@ -50,7 +50,7 @@ export function CustomRules({ rules, busy, edit, save }: Props) {
                     <strong className="block leading-6 font-medium">{r.name}</strong>
                     <p className="text-xs text-muted">{matches[r.match]}</p>
                     {!!coverage.rules && report && <p className="text-xs text-muted">
-                      近 {periods[period].name} 命中 {(report.hits[r.match + ":" + r.name] ?? 0).toLocaleString("zh-CN")} 次
+                      {periods[period].name}命中 {(report.hits[r.match + ":" + r.name] ?? 0).toLocaleString("zh-CN")} 次
                     </p>}
                     {r.remark && <p dir="auto" className="mt-1 text-muted">{r.remark}</p>}
                   </div>

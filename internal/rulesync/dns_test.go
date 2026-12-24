@@ -17,20 +17,14 @@ import (
 type dnsDevice struct {
 	root string
 	*device
-	enabled bool
 }
 
 func (d *dnsDevice) SetDNSUpdates(context.Context, bool) error { return nil }
-func (d *dnsDevice) SubscriptionSyncEnabled() (bool, error)    { return d.enabled, nil }
-func (d *dnsDevice) SubscriptionSyncSchedule(context.Context) (openwrt.RuleSyncSchedule, error) {
-	return openwrt.RuleSyncSchedule{Enabled: d.enabled, Revision: openwrt.Revision(d.enabled)}, nil
+func (d *dnsDevice) SubscriptionSyncEnabled() (bool, error) {
+	return d.plans["sync-dns-subscriptions"].Enabled, nil
 }
-func (d *dnsDevice) SetSubscriptionSyncSchedule(_ context.Context, on bool, rev string) error {
-	if rev != openwrt.Revision(d.enabled) {
-		return ErrChanged
-	}
-	d.enabled = on
-	return nil
+func (d *dnsDevice) SubscriptionSyncSchedule(context.Context) (openwrt.RuleSyncSchedule, error) {
+	return d.schedule("sync-dns-subscriptions"), nil
 }
 func (d *dnsDevice) LockDoHOutlets(_ context.Context, ids []string, _ bool) (map[string]*url.URL, func(), error) {
 	return map[string]*url.URL{ids[0]: {}}, func() {}, nil

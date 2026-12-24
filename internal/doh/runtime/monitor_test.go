@@ -72,7 +72,7 @@ function command(line) {
     return 0;
 }
 `, tc.interrupt) + strings.NewReplacer(
-				"/var/run/capybara-doh/", "./", "/opt/capybara-doh/", "./",
+				"/var/run/capybara-doh/", "./", "/opt/capybara/doh/", "./",
 				"sleep(500);", "",
 				`/usr/bin/logger -p user.info -t \"capybara[$$]\"`, "cat >> log",
 				"system(", "command(", "results = probe(cfg.providers)", "results = rounds[tick++]",

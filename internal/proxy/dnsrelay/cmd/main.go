@@ -10,6 +10,7 @@ import (
 	"time"
 
 	filter "capybara/internal/dnsrules/runtime"
+	"capybara/internal/layout"
 	"capybara/internal/proxy/dnsrelay"
 	"capybara/internal/proxy/meter"
 )
@@ -45,7 +46,7 @@ func main() {
 		}
 		return
 	}
-	const root, dir = "/opt/capybara-proxy", "/var/run/capybara-proxy"
+	const root, dir = layout.Proxy, "/var/run/capybara-proxy"
 	go meter.Watch(ctx, root, dir)
 	if err := dnsrelay.RunAt(ctx, root, dir); err != nil {
 		os.Exit(1)

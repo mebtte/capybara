@@ -1,7 +1,9 @@
 package openwrt
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,14 @@ import (
 
 	"capybara/internal/rebootlock"
 )
+
+// 迁移按完整命令识别 0.0.1 到 0.0.7 的受管计划. 用已发布的摘要固定原始字节.
+func TestCronPublishedCommand(t *testing.T) {
+	const want = "06555b860334320254214485e259d1a530f4c03d1277b01f3c53fe74fef8c26b"
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(scheduledCommand))); got != want {
+		t.Fatalf("published reboot command changed: %s", got)
+	}
+}
 
 // 在 OpenWrt 上执行实际的 ucode 和 shell. 所有外部副作用均定向到临时目录.
 func TestCronGuardUCode(t *testing.T) {

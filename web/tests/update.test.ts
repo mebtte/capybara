@@ -22,6 +22,16 @@ test("更新中断后读取原版本及自动恢复提示", async t => {
   assert.match(updateError(result), /已自动恢复原版本/);
 });
 
+test("版本不兼容时提示 30 个正式版的升级范围和分步升级方法", async t => {
+  const failed = { ...idle, state: "failed", reason: "incompatible", requestId: "1234567890abcdef" };
+  const api = t.mock.method(globalThis, "fetch", async () => Response.json({ ...failed, latest: "1.2.40" }));
+  assert.match(updateError((await updateStatus())!), /版本不兼容.*1\.2\.40.*最近 30 个正式版.*中间版本.*1234567890abcdef/);
+  api.mock.mockImplementation(() => Response.json(failed));
+  assert.match(updateError((await updateStatus())!), /版本不兼容.*目标版本.*最近 30 个正式版/);
+  api.mock.mockImplementation(() => Response.json({ ...release, reason: "incompatible" }));
+  await assert.rejects(updateStatus(), SessionError);
+});
+
 test("同名文件被替换时提示先核对文件", async t => {
   const status = { ...idle, state: "failed", reason: "conflict" };
   t.mock.method(globalThis, "fetch", async () => Response.json(status));

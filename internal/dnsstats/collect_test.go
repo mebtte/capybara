@@ -77,7 +77,7 @@ func TestLiveAndArchivedCounts(t *testing.T) {
 	}
 	s.Minutes[0].Queries++
 	for i := 0; i < 2; i++ {
-		r := c.Report(ctx, db, start.Add(10*time.Second), Window{60, 60}, "enabled", true)
+		r := c.Report(ctx, db, start.Add(10*time.Second), 7, "enabled", true)
 		if !r.Live || len(r.Domains) != 1 || len(r.Devices) != 1 || total(r.Points).Queries != 7 || r.Sources["feed"] != 2 {
 			t.Fatal("预览重复累计", total(r.Points))
 		}
@@ -88,7 +88,7 @@ func TestLiveAndArchivedCounts(t *testing.T) {
 	tick(35 * time.Second)
 	s.Minutes = nil
 	tick(8 * time.Minute)
-	for period, n := range map[string]int{"1h": 60, "24h": 288, "7d": 168, "30d": 30} {
+	for period, n := range map[string]int{"1d": 1, "3d": 3, "7d": 7, "30d": 30, "90d": 90} {
 		w, ok := Period(period)
 		r := c.Report(ctx, db, start.Add(9*time.Minute), w, "changed", true)
 		v := total(r.Points)
@@ -111,10 +111,10 @@ func TestRetryInterruptedArchive(t *testing.T) {
 	now := start.Add(7 * time.Minute)
 	c.Rules = func(context.Context) (model.Snapshot, error) { return model.Snapshot{}, os.ErrNotExist }
 	problem := errors.New("interrupted")
-	w, _ := Period("24h")
+	w, _ := Period("1d")
 	// 分别在数据库提交之前, 提交之后与清理之前中断, 观察读取和重试.
 	for _, commit := range []bool{false, true, true} {
-		c.Archive = func(ctx context.Context, until int64, rows []model.Minute) error {
+		c.Archive = func(ctx context.Context, until time.Time, rows []model.Minute) error {
 			if commit {
 				if err := db.ArchiveDNS(ctx, until, rows); err != nil {
 					return err
@@ -164,11 +164,11 @@ func TestCollectorLockAndMissingSamples(t *testing.T) {
 	if err := c.Collect(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	r := c.Report(ctx, db, now, Window{60, 60}, "", false)
-	if !r.Points[59].Rules || r.Points[58].Rules || r.Points[59].Upstream || r.Points[59].DoH {
-		t.Fatal(r.Points[59])
+	r := c.Report(ctx, db, now, 7, "", false)
+	if !r.Points[6].Rules || r.Points[5].Rules || r.Points[6].Upstream || r.Points[6].DoH {
+		t.Fatal(r.Points[6])
 	}
-	if r := c.Report(ctx, db, now.Add(4*time.Minute), Window{60, 60}, "", false); r.Warning == "" {
+	if r := c.Report(ctx, db, now.Add(4*time.Minute), 7, "", false); r.Warning == "" {
 		t.Fatal("采样中断缺少提示")
 	}
 }

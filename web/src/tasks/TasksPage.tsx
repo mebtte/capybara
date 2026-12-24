@@ -5,7 +5,7 @@ import { ServiceSetupButton } from "../components/ServiceSetup";
 import { Confirm } from "./Confirm";
 import { definition, edit } from "./draft";
 import { Editor } from "./Editor";
-import { History } from "./History";
+import { History, historySequence } from "./History";
 import { TaskList } from "./TaskList";
 import { useTasks } from "./useTasks";
 
@@ -17,8 +17,7 @@ interface Props {
 export default function TasksPage({ actions, onChange }: Props) {
   const { snapshot, busy, error, refresh, draft, change, show, leave, command, ask, detail, submit } = useTasks(onChange);
   const id = draft?.base?.id ?? "";
-  const sequence = snapshot?.tasks.filter(t => !id || id === t.id)
-    .map(t => [t.id, t.last?.id, t.last?.status, t.next[0]].join()).join() ?? "";
+  const sequence = snapshot?.tasks.filter(t => !id || id === t.id).map(historySequence).join() ?? "";
   const active = snapshot?.tasks.find(t => !t.missingAction && t.plans.some(p => p.enabled));
   const stopped = snapshot?.cronIssue === "stopped";
   return (

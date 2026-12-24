@@ -1,19 +1,16 @@
+import { validRouterTime } from "./time.ts";
+import { periods } from "./trafficPeriods.ts";
 import { isRevision } from "./revision.ts";
 import { readJSON, request, responseError, SessionError } from "./session.ts";
 
-export const periods = {
-  "1h": { name: "1 小时", step: 60, size: 60 },
-  "24h": { name: "24 小时", step: 300, size: 288 },
-  "7d": { name: "7 天", step: 3600, size: 168 },
-  "30d": { name: "30 天", step: 86400, size: 30 },
-};
-export type Period = keyof typeof periods;
+export type Period = `${typeof periods[number]["days"]}d`;
 export interface EnhancedCommand { revision: string; enhanced: boolean }
 export interface Count { name: string; count: number }
 const fields = ["queries", "blocked", "mapped", "allowed", "requests", "failures", "checks", "healthy",
   "latencyMs", "latencyCount", "fallbacks", "fallbackSeconds"] as const;
 export type Point = Record<typeof fields[number], number> & { at: number; rules: boolean; doh: boolean; upstream: boolean };
 export interface DnsStats extends EnhancedCommand {
+  start: string;
   since: number;
   live: boolean;
   sampledAt: number;
@@ -35,14 +32,20 @@ function timestamp(n: number) {
   return natural(n) && n < 8640000000000;
 }
 
-function validStats(data: DnsStats, period: Period) {
+function validStats(data: DnsStats, days: number) {
   if (!isRevision(data?.revision) || typeof data.enhanced !== "boolean" || !timestamp(data.since)
-    || typeof data.live !== "boolean" || !timestamp(data.sampledAt) || data.step !== periods[period].step
-    || !Array.isArray(data.points) || data.points.length !== periods[period].size
+    || typeof data.live !== "boolean" || !timestamp(data.sampledAt) || data.step !== 86400
+    || !Array.isArray(data.points) || data.points.length !== days
+    || !validRouterTime(data.start) || data.points.at(-1)?.at !== Date.parse(data.start) / 1000
     || (data.warning !== undefined && typeof data.warning !== "string")) return false;
   for (const [i, p] of data.points.entries()) {
-    if (!timestamp(p?.at) || i > 0 && p.at !== data.points[i - 1].at + data.step ||
+    // 每个点是路由器当地的日界线. 夏令时切换会改变两个零点之间的秒数.
+    if (!timestamp(p?.at) || p.at % 60 !== 0 ||
       [p.rules, p.doh, p.upstream].some(v => typeof v !== "boolean")) return false;
+    if (i > 0) {
+      const elapsed = p.at - data.points[i - 1].at;
+      if (elapsed < 22 * 3600 || elapsed > 26 * 3600) return false;
+    }
     // 有效样本中省略的计数按 0 处理. 三个采集标记各自决定相应曲线是否留空.
     for (const key of fields) {
       if (p[key] === undefined) p[key] = 0;
@@ -64,13 +67,14 @@ function validStats(data: DnsStats, period: Period) {
 }
 
 export async function dnsStats(period: Period, signal: AbortSignal, command?: EnhancedCommand) {
-  if (!Object.hasOwn(periods, period) || command && (!isRevision(command.revision) || typeof command.enhanced !== "boolean")) {
+  const option = periods.find(p => p.days + "d" === period);
+  if (!option || command && (!isRevision(command.revision) || typeof command.enhanced !== "boolean")) {
     throw new SessionError(400, "dnsStats");
   }
   const response = await request(`/api/session/dns-stats?range=${period}`, command ? "POST" : "GET", command, signal);
   if (response.status === 401) return null;
   if (!response.ok) throw responseError(response, "dnsStats");
   const data = await readJSON<DnsStats>(response, "dnsStats");
-  if (!validStats(data, period)) throw responseError(response, "dnsStats", 0);
+  if (!validStats(data, option.days)) throw responseError(response, "dnsStats", 0);
   return data;
 }

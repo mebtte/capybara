@@ -18,7 +18,7 @@ func (r *resolution) feedOrder(base, local, remote []item, review bool) []string
 		var order []FeedPosition
 		for _, row := range rows {
 			if localIDs[row.ID].ID != "" && remoteIDs[row.ID].ID != "" {
-				order = append(order, FeedPosition{row.ID, row.Subscription.Name})
+				order = append(order, FeedPosition{row.ID, row.displayName()})
 			}
 		}
 		return order

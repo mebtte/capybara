@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"capybara/internal/openwrt"
+	"capybara/internal/webdav"
 )
 
 const formatVersion = 1
@@ -42,10 +43,13 @@ func fields(data []byte, targets map[string]any) bool {
 }
 
 func (j Job) encode(rows []item) ([]byte, error) {
+	if j.resource == webdav.ProxyOutlets {
+		return encodeOutlets(rows)
+	}
 	if j.extended() {
 		return j.encodeDNS(rows)
 	}
-	if j.hosts {
+	if j.resource == webdav.Hosts {
 		return json.MarshalIndent(struct {
 			Version int            `json:"version"`
 			Hosts   []openwrt.Host `json:"hosts"`
@@ -62,8 +66,8 @@ func (j Job) decode(data []byte) ([]item, error) {
 		return nil, errFormat
 	}
 	if j.extended() {
-		if j.hosts && header.Version == 1 {
-			rows, err := (Job{hosts: true}).decode(data)
+		if j.resource == webdav.Hosts && header.Version == 1 {
+			rows, err := (Job{resource: webdav.Hosts}).decode(data)
 			if err != nil {
 				return nil, err
 			}
@@ -76,8 +80,11 @@ func (j Job) decode(data []byte) ([]item, error) {
 	if header.Version > formatVersion {
 		return nil, errors.New("WebDAV 文件版本较新, 请升级卡皮巴拉后同步")
 	}
+	if j.resource == webdav.ProxyOutlets {
+		return decodeOutlets(data)
+	}
 	key, limit := "rules", 512
-	if j.hosts {
+	if j.resource == webdav.Hosts {
 		key, limit = "hosts", openwrt.MaxHosts
 	}
 	var raw []json.RawMessage
@@ -87,7 +94,7 @@ func (j Job) decode(data []byte) ([]item, error) {
 	}
 	rows := make([]item, len(raw))
 	for i, data := range raw {
-		if j.hosts {
+		if j.resource == webdav.Hosts {
 			var h openwrt.Host
 			if !fields(data, map[string]any{"name": &h.Name, "ip": &h.IP}) {
 				return nil, errFormat

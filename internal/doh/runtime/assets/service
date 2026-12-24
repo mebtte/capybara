@@ -11,7 +11,7 @@ service_triggers() {
 
 reload_service() {
     [ -f /var/run/capybara-doh/active ] || return 0
-    /usr/bin/ucode /opt/capybara-doh/monitor.uc refresh || return 1
+    /usr/bin/ucode @doh@/monitor.uc refresh || return 1
     start network
 }
 
@@ -34,7 +34,7 @@ wan_route() {
 }
 
 start_service() {
-    local config=/opt/capybara-doh/config.json monitor=/opt/capybara-doh/monitor.uc
+    local config=@doh@/config.json monitor=@doh@/monitor.uc
     local ids id url bootstrap target route port=19553
     umask 022
     mkdir -p /var/run/capybara-doh || return 1
@@ -74,5 +74,5 @@ start_service() {
 }
 
 service_stopped() {
-    [ ! -d /var/run/capybara-doh ] || /usr/bin/ucode /opt/capybara-doh/monitor.uc clear
+    [ ! -d /var/run/capybara-doh ] || /usr/bin/ucode @doh@/monitor.uc clear
 }

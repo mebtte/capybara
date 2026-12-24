@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,15 @@ import (
 	"testing"
 	"time"
 )
+
+// 交接时原程序也是测试二进制. 仅在隔离的子进程中模拟其只读版本命令.
+func TestMain(m *testing.M) {
+	if os.Getenv("CAPYBARA_TEST_HANDOFF") != "" && len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Println("0.0.7")
+		return
+	}
+	m.Run()
+}
 
 // 用两份测试程序代替新旧服务, 实际执行内核进程切换和失败回退, 所有文件均位于测试目录.
 func TestProcessHandoff(t *testing.T) {
@@ -133,7 +143,14 @@ func testHandoffProcess(t *testing.T, dir string) {
 		t.Fatal(tx.Rollback())
 	}
 	if mode == "rollback" {
+		// 模拟早期更新器直接交接到超出兼容范围的程序. 由候选版本拒绝并回退.
+		if err := tx.CheckUpgrade(t.Context(), "1.0.0", "0.0.8"); !errors.Is(err, ErrIncompatible) {
+			t.Fatal("unexpected compatibility result", err)
+		}
 		t.Fatal(tx.Rollback())
+	}
+	if err := tx.CheckUpgrade(t.Context(), "1.0.0", "0.0.8,0.0.7"); err != nil {
+		t.Fatal(err)
 	}
 	if err := tx.Activate(); err != nil || !running(target) {
 		t.Fatal("failed to activate installed executable", err)

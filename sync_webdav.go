@@ -27,17 +27,21 @@ func syncCommand(command string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	p := proxy.New()
-	if command == "sync-rules" && p.Pending() {
+	if (command == "sync-rules" || command == "sync-proxy-outlets") && p.Pending() {
 		if err := p.Recover(ctx); err != nil {
 			return err
 		}
 	}
 	device := openwrt.New()
 	d := dnsconfig.New(dnsconfig.Root, device, p, platform.Apply)
+	// 独立进程也要保护本机 DoH 和域名订阅正在使用的代理出口.
+	p.BindDoH(device)
 	p.BindDNSRules(d.UsesOutlet)
 	m := rulesync.New("/", device, p)
 	m.BindDNS(d)
 	switch command {
+	case "sync-proxy-outlets":
+		return m.Job(webdav.ProxyOutlets).Auto(ctx)
 	case "backup-tasks":
 		m.BindTasks(openwrt.NewTaskManager(device))
 		return m.Job(webdav.Tasks).Auto(ctx)

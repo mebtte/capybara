@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"capybara/internal/openwrt"
+	"capybara/internal/webdav"
 )
 
 // 只在应用远端数据需要修改本机时写入. 已提交的目标和原值分别对应不同的合并基线.
@@ -29,7 +30,7 @@ func (j Job) recoverLocal(ctx context.Context, s *saved) error {
 	}
 	if j.equalRules(current, p.Target) {
 		// UCI 原子提交后可能还没重载 dnsmasq, 原有 SetHosts 重试会补做此步.
-		if j.hosts && !j.extended() {
+		if j.resource == webdav.Hosts && !j.extended() {
 			if err := j.apply(ctx, p.Before, p.Target); err != nil {
 				return err
 			}
@@ -61,7 +62,7 @@ func (m *Manager) Recover(ctx context.Context) error        { return m.recover(c
 
 func (j Job) pendingBackup(s saved) bool {
 	// 本地事务可能刚提交删除, 还没来得及启动异步上传.
-	return j.backup && (s.TaskRetry || s.Error == "" && j.tasks.PendingTaskDeletions() && j.Enabled())
+	return j.resource == webdav.Tasks && (s.TaskRetry || s.Error == "" && j.tasks.PendingTaskDeletions() && j.Enabled())
 }
 
 func (m *Manager) recover(ctx context.Context, startup bool) error {
@@ -77,7 +78,7 @@ func (m *Manager) recover(ctx context.Context, startup bool) error {
 		if s, err := j.state(c); err != nil {
 			result = errors.Join(result, err)
 		} else if s.Pending != nil || s.Owner != "" || j.pendingBackup(s) {
-			if j.backup && startup {
+			if j.resource == webdav.Tasks && startup {
 				result = errors.Join(result, ErrBusy)
 				continue
 			}

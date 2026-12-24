@@ -18,21 +18,20 @@ func TestRuleSyncIntervals(t *testing.T) {
 	zone := time.FixedZone("UTC+05:45", 345*60)
 	now := time.Date(2026, 12, 31, 11, 47, 0, 0, zone)
 	midnight := time.Date(2027, 1, 1, 0, 0, 0, 0, zone)
-	for cmd, minute := range map[syncCommand]int{rulesCommand: 0, hostsCommand: 3, backupTasksCommand: 7} {
+	for cmd, minute := range map[syncCommand]int{rulesCommand: 0, hostsCommand: 3, feedsCommand: 5, backupTasksCommand: 7, outletsCommand: 9} {
+		plan := cmd.defaultPlan()
 		next := midnight.Add(time.Duration(minute) * time.Minute)
 		for _, from := range []time.Time{now, next.Add(-time.Minute)} {
-			if got := cmd.next(from); got != next.Unix() {
+			if got := plan.next(from); got != next.Unix() {
 				t.Fatal("daily preview", cmd, from, got)
 			}
 		}
-		if got := cmd.next(next); got != next.AddDate(0, 0, 1).Unix() {
+		if got := plan.next(next); got != next.AddDate(0, 0, 1).Unix() {
 			t.Fatal("expected next day", cmd, got)
 		}
 	}
-	for _, cmd := range []syncCommand{feedsCommand, updateDNSCommand} {
-		if cmd.next(now) != now.Add(13*time.Minute).Unix() {
-			t.Fatal("expected next hour", cmd)
-		}
+	if updateDNSCommand.defaultPlan().next(now) != now.Add(13*time.Minute).Unix() {
+		t.Fatal("expected next hour for content updates")
 	}
 }
 
@@ -55,8 +54,9 @@ func TestRuleSyncUpgrade(t *testing.T) {
 	if !slices.Equal(s.changes, []string{"reload"}) {
 		t.Fatal(s.changes)
 	}
+	// 旧任务迁移后, 新增的代理订阅与分组计划仍由用户手动开启.
 	for _, cmd := range syncCommands {
-		if on, err := s.client.syncEnabled(cmd); err != nil || !on {
+		if on, err := s.client.syncEnabled(cmd); err != nil || on != (cmd != outletsCommand) {
 			t.Fatal("after upgrade", cmd, on, err)
 		}
 	}

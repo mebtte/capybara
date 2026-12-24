@@ -33,7 +33,7 @@ func (m cronManager) upgradeSyncSchedules(ctx context.Context, r ruleSyncRecord)
 		if previous == "" || !strings.Contains(file.body, previous) {
 			continue
 		}
-		if line, err := cmd.match(file.body); err == nil && line == previous {
+		if entry, err := cmd.match(file.body); err == nil && entry.line == previous {
 			next.body = strings.Replace(next.body, previous, cmd.line(), 1)
 			changed = append(changed, cmd)
 		}
@@ -66,7 +66,7 @@ func (m cronManager) upgradeSyncSchedules(ctx context.Context, r ruleSyncRecord)
 	}
 	// 管理员可能在重载期间新增其它任务, 只确认本轮迁移的行.
 	for _, cmd := range changed {
-		if line, err := cmd.match(current.body); err != nil || line != cmd.line() {
+		if entry, err := cmd.match(current.body); err != nil || entry.line != cmd.line() {
 			return ErrCronConflict
 		}
 	}

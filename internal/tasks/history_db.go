@@ -7,12 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"capybara/internal/rebootlock"
 	"capybara/internal/store"
 )
 
 type History struct{ Dir string }
+
+const historyRetention = 90 * 24 * time.Hour
 
 var (
 	ErrBusy      = errors.New("任务仍在运行")
@@ -106,10 +109,14 @@ func initHistory(tx *sql.Tx) error {
 		if populated {
 			return os.ErrInvalid
 		}
-		_, err := tx.Exec(historySchema)
-		return err
+		if _, err := tx.Exec(historySchema); err != nil {
+			return err
+		}
+		fallthrough
 	case 1:
-		return nil
+		// 旧库首次读写时补齐索引. 保留版本 1, 供升级前启动的执行器写回结果.
+		_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS runs_expiry ON task_runs(started_at) WHERE status <> 'running'`)
+		return err
 	default:
 		return os.ErrInvalid
 	}
@@ -128,6 +135,10 @@ func (h History) transaction(create bool, fn func(*sql.Tx) error) error {
 		return err
 	}
 	defer db.Close()
+	return h.runTransaction(db, fn)
+}
+
+func (h History) runTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
 	// BEGIN IMMEDIATE 使执行器登记, 中断恢复和清理跨进程串行提交.
 	tx, err := db.Begin()
 	if err != nil {
@@ -140,8 +151,15 @@ func (h History) transaction(create bool, fn func(*sql.Tx) error) error {
 	if err := h.recoverRuns(tx); err != nil {
 		return err
 	}
-	if err := fn(tx); err != nil {
+	// 读写均按开始时间清理所有任务, 包括已经停用的计划. 持锁记录保留到执行器写回.
+	before := time.Now().Add(-historyRetention).Unix()
+	if _, err := tx.Exec(`DELETE FROM task_runs WHERE started_at < ? AND status <> 'running'`, before); err != nil {
 		return err
+	}
+	if fn != nil {
+		if err := fn(tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -157,5 +175,8 @@ func (h History) Snapshot(ctx context.Context, file *os.File) error {
 		return err
 	}
 	defer db.Close()
+	if err := h.runTransaction(db, nil); err != nil {
+		return err
+	}
 	return store.SnapshotDB(ctx, db, file)
 }

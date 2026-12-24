@@ -17,21 +17,9 @@ import (
 	"capybara/internal/tasks"
 )
 
-type backupDevice struct {
-	*davDevice
-	on bool
-}
-
-func (d *backupDevice) TaskBackupEnabled() (bool, error) { return d.on, nil }
-func (d *backupDevice) TaskBackupSchedule(context.Context) (openwrt.RuleSyncSchedule, error) {
-	return openwrt.RuleSyncSchedule{Enabled: d.on, Revision: openwrt.Revision(d.on)}, nil
-}
-func (d *backupDevice) SetTaskBackupSchedule(_ context.Context, on bool, rev string) error {
-	if openwrt.Revision(d.on) != rev {
-		return openwrt.ErrRuleSyncChanged
-	}
-	d.on = on
-	return nil
+func (d *davDevice) TaskBackupEnabled() (bool, error) { return d.plans["backup-tasks"].Enabled, nil }
+func (d *davDevice) TaskBackupSchedule(context.Context) (openwrt.RuleSyncSchedule, error) {
+	return d.schedule("backup-tasks"), nil
 }
 
 type backupStore struct {
@@ -90,7 +78,7 @@ func newBackupAPI(t *testing.T) (davAPI, *backupStore) {
 	}
 	s := new(backupStore)
 	f.h.runtime.Tasks = s
-	f.h.dav = rulesync.New(root, &backupDevice{davDevice: f.device}, f.device)
+	f.h.dav = rulesync.New(root, f.device, f.device)
 	f.h.dav.BindTasks(s)
 	return f, s
 }

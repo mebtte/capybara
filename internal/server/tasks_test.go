@@ -16,6 +16,7 @@ import (
 
 type fakeTasks struct {
 	change         openwrt.TaskChange
+	history        openwrt.TaskHistoryQuery
 	starts, writes int
 	failure        error
 	recoverErr     func() error
@@ -36,7 +37,10 @@ func (f *fakeTasks) Start(context.Context, string, string) (tasks.Run, error) {
 	f.starts++
 	return tasks.Run{ID: 1}, f.failure
 }
-func (f *fakeTasks) History(context.Context, string, int64) (any, error) { return []tasks.Run{}, nil }
+func (f *fakeTasks) History(_ context.Context, query openwrt.TaskHistoryQuery) (any, error) {
+	f.history = query
+	return []tasks.Run{}, f.failure
+}
 func (f *fakeTasks) Recover(context.Context) error {
 	if f.recoverErr != nil {
 		return f.recoverErr()
@@ -123,6 +127,39 @@ func TestTaskRequest(t *testing.T) {
 	for err, status := range map[error]int{openwrt.ErrTaskChanged: 412, openwrt.ErrCronMissing: 424, tasks.ErrBusy: 423, openwrt.ErrCronConflict: 409, openwrt.ErrTaskNotFound: 404} {
 		f.failure = err
 		send("/run", target, status)
+	}
+}
+
+func TestTaskHistoryQuery(t *testing.T) {
+	h := newHandler(t, &fakeRouter{}).(*api)
+	defer h.WaitForSetup()
+	f := new(fakeTasks)
+	h.runtime.Tasks = f
+	c := request(h, "POST", valid, nil, "http://example.com").Result().Cookies()[0]
+	id := strings.Repeat("a", 32)
+	task := `{"id":"` + id + `"`
+	for _, tc := range []struct {
+		path, body string
+		want       openwrt.TaskHistoryQuery
+	}{
+		{"/history", `{"id":""}`, openwrt.TaskHistoryQuery{}},
+		{"/history", task + `}`, openwrt.TaskHistoryQuery{ID: id, Limit: 100}},
+		{"/history", task + `,"before":78,"limit":31}`, openwrt.TaskHistoryQuery{ID: id, Before: 78, Limit: 31}},
+		{"/output", task + `,"runId":78}`, openwrt.TaskHistoryQuery{ID: id, RunID: 78}},
+	} {
+		w := settingRequest(h, c, tasksPath+tc.path, "POST", tc.body, archiveHeaders)
+		if w.Code != 200 || f.history != tc.want {
+			t.Fatal(tc.body, w.Code, f.history)
+		}
+	}
+	for _, body := range []string{
+		`{"id":null}`, `{"id":"","before":12}`, `{"id":"","limit":1}`, task + `,"runId":1}`,
+		task + `,"before":0}`, task + `,"before":null}`, task + `,"before":1,"before":2}`,
+		task + `,"limit":0}`, task + `,"limit":101}`, task + `,"limit":null}`, task + `,"limit":0.5}`,
+	} {
+		if w := settingRequest(h, c, tasksPath+"/history", "POST", body, archiveHeaders); w.Code != 400 {
+			t.Fatal(body, w.Code)
+		}
 	}
 }
 

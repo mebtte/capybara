@@ -1,6 +1,6 @@
 import { Button, Input, Label, ListBox, Select, TextField } from "@heroui/react";
 import { useMemo, useState } from "react";
-import type { Group } from "../api/proxy";
+import { groupStrategies, type Group } from "../api/proxy";
 import { Editor, type DialogProps } from "./Editor";
 import { Members } from "./Members";
 import { NodeList } from "./NodeList";
@@ -11,7 +11,6 @@ import { useOutletOrder } from "./useOutletOrder";
 import type { ProxyPanel } from "./useProxy";
 
 type Dialog = { edit?: Group } | { remove: Group };
-const labels = { "url-test": "自动选择", fallback: "故障转移" };
 
 function GroupEditor({ original, ...props }: DialogProps & { original?: Group }) {
   const [name, setName] = useState(original?.name ?? "");
@@ -32,7 +31,7 @@ function GroupEditor({ original, ...props }: DialogProps & { original?: Group })
         <Label>选择策略</Label>
         <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
         <Select.Popover><ListBox>
-          {Object.entries(labels).map(([id, label]) => <ListBox.Item key={id} id={id} textValue={label}>{label}</ListBox.Item>)}
+          {Object.entries(groupStrategies).map(([id, label]) => <ListBox.Item key={id} id={id} textValue={label}>{label}</ListBox.Item>)}
         </ListBox></Select.Popover>
       </Select>
       <p className="text-muted">{strategy === "fallback"
@@ -52,7 +51,7 @@ export function Groups({ panel }: { panel: ProxyPanel }) {
   const close = () => setDialog(undefined);
   return (
     <>
-      <OutletHeader name="分组" count={state.groups.length} busy={busy} add={() => open({})}>
+      <OutletHeader name="分组" panel={panel} add={() => open({})}>
         可添加整个<a href="#proxy-subscriptions">订阅</a>或单个节点. 分组为空时, 关联设备自动直连.
       </OutletHeader>
       <OutletTabs name="分组" outlets={groups} counts={list.counts} order={order}>{group => {
@@ -63,7 +62,7 @@ export function Groups({ panel }: { panel: ProxyPanel }) {
           return list.unknown.has(m.subscription) ? name + " (待核对)" : name;
         });
         return (
-          <NodeList rows={rows} badge={group && labels[group.strategy]} actions={group && (
+          <NodeList rows={rows} badge={group && groupStrategies[group.strategy]} actions={group && (
             <div className="proxy-line">
               <span className="text-sm font-medium whitespace-nowrap text-muted">
                 {state.devices.filter(d => d.target === group.id).length} 台设备

@@ -90,7 +90,7 @@ capybara config -session-ttl 72h
 
 ### WebDAV 同步测试
 
-在项目根目录执行 `go test -race ./internal/webdav ./internal/rulesync ./internal/server ./internal/openwrt ./internal/proxy ./internal/firmware`. 用例通过本机临时 HTTP 服务模拟两台路由器共用一个目录, 覆盖条件写入, 离线删除, 逐条冲突确认, DNS 重载中断, 计划恢复和备份. 前端构建后在 `web` 目录执行 `node --test tests/browser/webdav.test.ts tests/browser/taskBackup.test.ts` 检查手机和桌面交互.
+在项目根目录执行 `go test -race ./internal/webdav ./internal/rulesync ./internal/server ./internal/openwrt ./internal/proxy ./internal/firmware`. 用例通过本机临时 HTTP 服务模拟两台路由器共用一个目录, 覆盖条件写入, 离线删除, 逐条冲突确认, DNS 重载中断, 计划恢复和备份. 前端构建后在 `web` 目录执行 `node --test tests/browser/webdav.test.ts tests/browser/outletSync.test.ts tests/browser/taskBackup.test.ts tests/browser/syncPlan.test.ts` 检查手机和桌面交互.
 
 在 OpenWrt ARM64 调试机验证独立命令时, 先在开发机编译 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -ldflags="-s -w" -o build/webdav-openwrt.test .`. 将测试程序放到调试虚拟机的私有临时目录, 执行以下命令.
 
@@ -98,7 +98,7 @@ capybara config -session-ttl 72h
 CAPYBARA_TEST_WEBDAV=1 ./webdav-openwrt.test -test.run '^TestWebDAVStandaloneOpenWrt$' -test.timeout=60s -test.v
 ```
 
-[集成测试](../sync_webdav_linux_test.go)为每次调用创建独立进程, 在临时根目录将旧版每小时计划迁移到每日计划, 重复启动后检查 cron 只重载一次. 通过回环 WebDAV 服务和真实 UCI 验证下载, 重复执行, 保留管理员记录及上传本机修改. 测试用 cron 和 dnsmasq 脚本记录重载次数. 任务备份用例验证独立进程间的上传, 删除回执, 停用后保留副本及逐条恢复. 恢复重启预设后检查原 ID, 关闭的计划, root 任务表和 ubus 调用记录.
+[集成测试](../sync_webdav_linux_test.go)为每次调用创建独立进程, 在临时根目录迁移已有的 WebDAV 凭据, 代理目录和 DNS 目录, 将旧版每小时计划迁移到每日计划, 再设置每小时备份, 重复启动后核对周期和 cron 重载次数. 通过回环 WebDAV 服务和真实 UCI 验证下载, 重复执行, 保留管理员记录及上传本机修改. 测试用 cron 和 dnsmasq 脚本记录重载次数. 代理同步用例验证独立进程应用订阅和分组, 保护本机 DoH 引用, 并在更换出口后重试删除. 任务备份用例验证独立进程间的上传, 删除回执, 停用后保留副本, 逐条恢复和手动备份. 恢复重启预设后检查原 ID, 关闭的计划, root 任务表和 ubus 调用记录.
 
 ### 代理集成测试
 
@@ -119,7 +119,7 @@ CAPYBARA_TEST_MIHOMO="$PWD/build/mihomo" go test -race ./internal/proxy/... -cou
 - [`TestCoreMihomoNodeDNS`](../internal/proxy/core_node_dns_test.go) 用独立解析器核对订阅首次下载、自动更新、手动更新、节点连接及普通直连域名的解析路径.
 - [`TestCoreMihomoDNSTunnels`](../internal/proxy/core_dns_test.go) 核对两个回环隧道的出口, 以及空分组和未知来源的拒绝行为.
 
-执行 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o build/dns-proxy.test ./internal/proxy`, 将测试程序放到 OpenWrt 调试机的私有临时目录. 在该目录运行 `CAPYBARA_TEST_MIHOMO=/opt/capybara-proxy/mihomo ./dns-proxy.test -test.run '^TestPlatform(NodeDNS|NodeDNSWAN|SystemDoH|DNSRelay|Lifecycle|Netfilter|Traffic)$' -test.v`. [节点与订阅 DNS 测试](../internal/proxy/node_dns_linux_test.go) 使用本地 TLS 证书和独立 WAN DNS 验证顺序切换、全部故障时按需回退及恢复. [DNS 转发集成测试](../internal/proxy/relay_linux_test.go)使用独立网络命名空间, 真实 Mihomo 和模拟 HTTPS 上游, 验证切换系统 DNS, 多出口隔离, 本地解析和空分组直连. [系统 DoH 集成测试](../internal/proxy/doh_linux_test.go) 验证无代理时的失败、按服务商选择出口、dnsmasq 转发、TCP 与 UDP 查询、切换分组和空分组拒绝.
+执行 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o build/dns-proxy.test ./internal/proxy`, 将测试程序放到 OpenWrt 调试机的私有临时目录. 在该目录运行 `CAPYBARA_TEST_MIHOMO=/opt/capybara/proxy/mihomo ./dns-proxy.test -test.run '^TestPlatform(NodeDNS|NodeDNSWAN|SystemDoH|DNSRelay|Lifecycle|Netfilter|Traffic)$' -test.v`. [节点与订阅 DNS 测试](../internal/proxy/node_dns_linux_test.go) 使用本地 TLS 证书和独立 WAN DNS 验证顺序切换、全部故障时按需回退及恢复. [DNS 转发集成测试](../internal/proxy/relay_linux_test.go)使用独立网络命名空间, 真实 Mihomo 和模拟 HTTPS 上游, 验证切换系统 DNS, 多出口隔离, 本地解析和空分组直连. [系统 DoH 集成测试](../internal/proxy/doh_linux_test.go) 验证无代理时的失败、按服务商选择出口、dnsmasq 转发、TCP 与 UDP 查询、切换分组和空分组拒绝.
 
 [代理流量集成测试](../internal/proxy/traffic_linux_test.go)使用两个模拟设备和两个含同名节点的订阅, 核对上下行计数, 订阅切换和卡皮巴拉自身的四类用量. 单独编译 `./internal/proxy/meter` 的测试程序后, 设置 `CAPYBARA_TEST_PROXY_METER=1` 并运行 `-test.run '^TestProxyMeterOpenWrt$' -test.v` 可验证已知长度的 UDP 包, 路由掩码冲突和计数表恢复. 这两项测试均在独立网络命名空间内运行.
 
@@ -140,6 +140,8 @@ CAPYBARA_TEST_ARM64_MIHOMO_GZ="$PWD/build/mihomo-linux-arm64-v1.19.35.gz" go tes
 
 标签 `1.2.3` 对应 `build/capybara-1.2.3-linux-arm64.tar.gz`. 在线更新器按发布标签匹配包名. 压缩包根目录只包含 `capybara`, 属主和组为 `root:root` (UID 和 GID 均为 0), 权限为 `0755`. 构建时会核对这些属性和解包后的程序内容.
 
-[发布脚本](../deploy/release.py)在首次过渡时将同一份压缩包以版本名和旧名 `capybara-linux-arm64.tar.gz` 同时上传. 后续发布检测到已有双包正式版后, 只上传带版本号的压缩包. 使用旧版更新器的设备需在过渡版仍为最新版时在线升级, 错过后可手动安装新版.
+[发布脚本](../deploy/release.py)在构建前分页读取 GitHub Releases, 筛选低于目标版本的正式版, 按三段数字降序去重, 取前 30 个作为直接升级的来源. 草稿和预发布跳过. 名单中仍有 0.0.1 至 0.0.6 时, 同时上传内容相同的旧名附件 `capybara-linux-arm64.tar.gz`, 供这些版本的更新器使用.
+
+工作流通过 `CAPYBARA_UPGRADE_FROM` 将同一份名单编入程序并写入发布说明首行, 例如 `<!-- capybara-upgrade-from:1.0.2,1.0.1 -->`. 编辑发布说明时保留这一行. 检查更新时从这行读取名单, 试运行时用程序内置的名单复核. 发布前核对即将移出名单的版本, 移除仅用于这些旧版本的兼容代码和测试. 仍可由受支持版本保留下来的旧数据格式和配置继续按实际内容迁移.
 
 本地执行 `make build` 时默认使用当前提交上最高的 `x.y.z` 标签, 缺少匹配标签时显示 "开发版", 生成 `build/capybara-linux-arm64.tar.gz`. 执行 `make deploy-dev` 时始终构建并部署开发版, 包括当前提交带有发布标签的情况.

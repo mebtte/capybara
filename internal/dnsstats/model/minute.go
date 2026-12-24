@@ -1,7 +1,9 @@
 // Package model 只包含采样和转发进程之间的轻量数据类型.
 package model
 
-const EnhancedPath = "/opt/capybara-dns/enhanced"
+import "capybara/internal/layout"
+
+const EnhancedPath = layout.DNS + "/enhanced"
 
 // At 为分钟起点. 三个可用标记分别区分真实的零计数和采集空缺.
 type Minute struct {

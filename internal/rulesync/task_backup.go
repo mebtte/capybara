@@ -108,7 +108,7 @@ func (j Job) readTasks(ctx context.Context, c settings, locked bool) ([]backupTa
 	return rows, etag, err
 }
 
-func (j Job) backupTasks(ctx context.Context, c settings, s *saved) error {
+func (j Job) backupTasks(ctx context.Context, c settings, s *saved, automatic bool) error {
 	for range 4 {
 		remote, tag, err := j.readTasks(ctx, c, s.LockMethod != "")
 		if err != nil {
@@ -118,6 +118,10 @@ func (j Job) backupTasks(ctx context.Context, c settings, s *saved) error {
 		if err != nil {
 			return taskStorageError(err)
 		}
+		// 仅手动备份时保留远程副本. 停用前已确认的离线删除留到重新开启后处理.
+		if !automatic {
+			deleted = nil
+		}
 		rows, changed := mergeTasks(remote, local, deleted, c.Endpoint)
 		if changed || tag == "" {
 			body, err := json.MarshalIndent(taskDocument{formatVersion, rows}, "", "  ")
@@ -125,7 +129,7 @@ func (j Job) backupTasks(ctx context.Context, c settings, s *saved) error {
 				return errTaskFormat
 			}
 			// 在首个远程写入前持久化重试标记, 恢复时重新核对本机和远端的当前内容.
-			s.TaskRetry = true
+			s.TaskRetry = automatic
 			err = j.writeRemote(ctx, c.Config, s, body, tag)
 			if errors.Is(err, webdav.ErrChanged) && s.Owner == "" {
 				continue

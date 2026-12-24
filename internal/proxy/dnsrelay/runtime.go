@@ -13,6 +13,7 @@ import (
 	"time"
 
 	filter "capybara/internal/dnsrules/runtime"
+	"capybara/internal/layout"
 )
 
 // 两个运行时文件都原子替换. 每次新请求先核对配置 inode, 旧出口连接池随之释放.
@@ -114,10 +115,25 @@ func (rt *runtime) query(ctx context.Context, ip netip.Addr, packet []byte) []by
 	return resp
 }
 
+// 代理和 DoH 可以分步迁移. 旧目录已存在时沿用它直至原子交换,
+// 交换后兼容链接会继续指向同一份配置. 运行状态仍由 /var/run 提供.
+func dohConfigPath(root string) string {
+	parent := filepath.Dir(root)
+	current := filepath.Join(parent, filepath.Base(layout.DoH))
+	legacy := filepath.Join(parent, filepath.Base(layout.LegacyDoH))
+	if prefix, ok := strings.CutSuffix(root, layout.Proxy); ok {
+		legacy = filepath.Join(prefix, layout.LegacyDoH)
+	}
+	if layout.TrustedDir(legacy) && !layout.TrustedDir(current) {
+		return filepath.Join(legacy, "config.json")
+	}
+	return filepath.Join(current, "config.json")
+}
+
 func RunAt(ctx context.Context, root, dir string) error {
 	rt := &runtime{root: root, dir: dir}
 	providers := &dohRuntime{
-		config: filepath.Join(root, "../capybara-doh/config.json"),
+		config: dohConfigPath(root),
 		active: filepath.Join(dir, "../capybara-doh/active"), dir: dir,
 	}
 	return serve(ctx, "[::]:19053", rt.query, providers)

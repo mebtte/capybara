@@ -13,7 +13,7 @@ import (
 
 type Scheduler interface {
 	RuleSyncSchedule(context.Context, bool) (openwrt.RuleSyncSchedule, error)
-	SetRuleSyncSchedule(context.Context, bool, bool, string) error
+	SetSyncPlan(context.Context, string, bool, openwrt.SyncPlan, string) error
 	RecoverRuleSyncSchedule(context.Context) error
 	RuleSyncEnabled(bool) (bool, error)
 }
@@ -30,27 +30,32 @@ type Rules interface {
 }
 
 type Manager struct {
-	root   string
-	device Device
-	rules  Rules
-	dns    *dnsconfig.Manager
-	tasks  TaskStore
+	root    string
+	device  Device
+	rules   Rules
+	outlets outletStore
+	dns     *dnsconfig.Manager
+	tasks   TaskStore
 	// 仅串行化任务备份设置的本地提交和删除确认. 上传期间仍可编辑或删除任务.
 	taskSettings sync.Mutex
 }
 
 func New(root string, device Device, rules Rules) *Manager {
-	return &Manager{root: root, device: device, rules: rules}
+	outlets, _ := rules.(outletStore)
+	return &Manager{root: root, device: device, rules: rules, outlets: outlets}
 }
 
 type Job struct {
 	*Manager
-	hosts  bool
-	feeds  bool
-	backup bool
+	resource webdav.Resource
 }
 
-func (m *Manager) For(hosts bool) Job { return Job{Manager: m, hosts: hosts} }
+func (m *Manager) For(hosts bool) Job {
+	if hosts {
+		return m.Job(webdav.Hosts)
+	}
+	return m.Job(webdav.ProxyRules)
+}
 
 type Settings struct {
 	Revision    string `json:"revision"`
@@ -107,7 +112,16 @@ func (m *Manager) Configure(ctx context.Context, action, revision string, cfg we
 		return s.settings(), nil
 	}
 	if cfg.Address != s.Config.Address || cfg.Username != s.Config.Username {
-		// 任务备份含明文脚本. 变更目标时由用户在新目录明确开启.
+		// 订阅地址可能包含凭据, 任务备份含明文脚本. 在新目录由用户重新开启.
+		if m.outlets != nil {
+			on, err := m.Job(webdav.ProxyOutlets).enabled()
+			if err != nil {
+				return Settings{}, err
+			}
+			if on {
+				return Settings{}, errors.New("请先关闭代理订阅与分组的自动同步, 再更换目录或账号")
+			}
+		}
 		if m.tasks != nil {
 			on, err := m.Job(webdav.Tasks).enabled()
 			if err != nil {

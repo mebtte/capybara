@@ -6,17 +6,19 @@ import { Icon } from "../components/Icon";
 
 interface Props {
   saved: WebDAVSettings;
+  changed: boolean;
   clearing: boolean;
   close: () => void;
   reload: () => void;
   apply: (result: WebDAVSettings | null) => void;
 }
 
-export function WebDAVEditor({ saved, clearing, close, reload, apply }: Props) {
+export function WebDAVEditor({ saved, changed, clearing, close, reload, apply }: Props) {
   const [draft, setDraft] = useState({ address: saved.address, username: saved.username, password: "" });
   const [visible, setVisible] = useState(false);
   const [sending, setSending] = useState<WebDAVCommand["action"]>();
-  const [stale, setStale] = useState(false);
+  const [rejected, setRejected] = useState(false);
+  const stale = changed || rejected;
   const [error, setError] = useState("");
   const [tested, setTested] = useState(false);
   const address = draft.address.trim();
@@ -45,7 +47,7 @@ export function WebDAVEditor({ saved, clearing, close, reload, apply }: Props) {
       if (action === "test" && result) setTested(true);
       else { apply(result); close(); }
     } catch (cause) {
-      setStale(cause instanceof SessionError && cause.status === 412);
+      setRejected(cause instanceof SessionError && cause.status === 412);
       setError(message(cause));
     } finally {
       setSending(undefined);
@@ -65,7 +67,7 @@ export function WebDAVEditor({ saved, clearing, close, reload, apply }: Props) {
               {clearing ? (
                 <>
                   <p>确认清除本机保存的地址 <bdi>{saved.address}</bdi> 和登录凭据? 远端文件将保留.</p>
-                  <p className="text-muted">请先关闭定时任务的自动备份, 以及分流规则, 域名规则和自定义订阅的 WebDAV 同步.</p>
+                  <p className="text-muted">请先关闭所有自动同步和自动备份.</p>
                 </>
               ) : (
                 <>
@@ -86,7 +88,8 @@ export function WebDAVEditor({ saved, clearing, close, reload, apply }: Props) {
                   </TextField>
                   {saved.address && !same && !invalidAddress && (
                     <p role="status" className="text-warning-soft-foreground bg-warning-soft rounded-lg p-3">
-                      更换地址或用户名时请先关闭定时任务的自动备份. 保存后, 已开启同步的内容将与新目录首次合并.
+                      更换地址或用户名时请先关闭代理订阅与分组的自动同步和定时任务的自动备份.
+                      保存后, 其他已开启同步的内容将与新目录首次合并.
                     </p>
                   )}
                   <TextField fullWidth type={visible ? "text" : "password"} value={password} isReadOnly={locked}
@@ -101,13 +104,15 @@ export function WebDAVEditor({ saved, clearing, close, reload, apply }: Props) {
                       </InputGroup.Suffix>
                     </InputGroup>
                   </TextField>
-                  {tested && <p role="status" className="text-accent">连接成功, 已验证文件读写和并发修改保护.</p>}
+                  {tested && !stale && <p role="status" className="text-accent">连接成功, 已验证文件读写和并发修改保护.</p>}
                 </>
               )}
-              {error && <p role="alert" className="text-danger">{error}</p>}
+              {(changed || error) && <p role="alert" className="text-danger">
+                {changed ? "WebDAV 配置已变化, 请重新加载后核对最新连接." : error}
+              </p>}
             </Modal.Body>
             <Modal.Footer>
-              {stale ? <Button type="button" onPress={reload}>重新加载</Button> : (
+              {stale ? <Button type="button" isDisabled={!!sending} onPress={reload}>重新加载</Button> : (
                 <>
                   {!clearing && (
                     <Button type="button" className="mr-auto" size="sm" variant="secondary" isDisabled={disabled}

@@ -7,16 +7,6 @@ import (
 	"testing"
 )
 
-// 还原旧版进程刚发布正式硬链接就中断的目录状态.
-func managedTempLink(t *testing.T, path, name string) string {
-	t.Helper()
-	alias := filepath.Join(filepath.Dir(path), name)
-	if err := os.Link(path, alias); err != nil {
-		t.Fatal(err)
-	}
-	return alias
-}
-
 func TestManagedFilePublication(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "asset")
@@ -46,7 +36,6 @@ func TestManagedFileAccessRestart(t *testing.T) {
 	if err := installManagedFile(path, accessTable); err != nil {
 		t.Fatal(err)
 	}
-	tmp := managedTempLink(t, path, ".capybara-1234567")
 	for range 2 {
 		assets := accessChanges{root: root, files: accessFiles("80 443 8080")}
 		if err := assets.install(); err != nil {
@@ -54,9 +43,6 @@ func TestManagedFileAccessRestart(t *testing.T) {
 		}
 		if data, err := assets.read(AccessTablePath); err != nil || data != accessTable {
 			t.Fatal(data, err)
-		}
-		if _, err := os.Lstat(tmp); !os.IsNotExist(err) {
-			t.Fatal("stale temporary link", err)
 		}
 	}
 }
@@ -73,7 +59,17 @@ func TestManagedFileWiFiRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, j.Name+".json")
-	tmp := managedTempLink(t, path, ".capybara-4294967295")
+	alias := filepath.Join(dir, ".capybara-1234")
+	if err := os.Link(path, alias); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.RecoverWiFi(t.Context()); got == WiFiRecovered || len(z.events) != 0 {
+		t.Fatal(got, z.events)
+	}
+	// 管理员解除额外链接后, 按原记录恢复并确认重试幂等.
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
 	if got := c.RecoverWiFi(t.Context()); got != WiFiRecovered || len(z.events) == 0 {
 		t.Fatal(got, z.events)
 	}
@@ -81,10 +77,8 @@ func TestManagedFileWiFiRestart(t *testing.T) {
 	if got := c.RetryWiFi(t.Context()); got != WiFiRecovered || len(z.events) != 0 {
 		t.Fatal("repeated recovery", got, z.events)
 	}
-	for _, name := range []string{path, tmp} {
-		if _, err := os.Lstat(name); !os.IsNotExist(err) {
-			t.Fatal(name, err)
-		}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal(path, err)
 	}
 }
 
@@ -94,71 +88,38 @@ func TestManagedFileLimitsAndTimezone(t *testing.T) {
 	if err := installManagedFile(path, limitKeep); err != nil {
 		t.Fatal(err)
 	}
-	link := managedTempLink(t, path, ".capybara-123")
-	if trustedLimitFile(path, LimitKeepPath) {
-		t.Fatal("accepted linked script on read")
-	}
-	if _, err := os.Lstat(link); err != nil {
-		t.Fatal("read changed file", err)
-	}
-	if err := checkLimitAsset(path, LimitKeepPath, recoverAsset); err != nil || !trustedLimitFile(path, LimitKeepPath) {
-		t.Fatal("failed to recover script", err)
+	if !trustedLimitFile(path, LimitKeepPath) {
+		t.Fatal("rejected managed script")
 	}
 	c := &Client{timezoneRecoveryPath: filepath.Join(dir, "timezone.json")}
 	record := timezoneRecord{Running: true, Enabled: true}
 	if err := c.saveTimezoneRecord(record); err != nil {
 		t.Fatal(err)
 	}
-	managedTempLink(t, c.timezoneRecoveryPath, ".capybara-246")
 	if got, err := c.timezoneRecord(); err != nil || got == nil || *got != record {
 		t.Fatal(got, err)
 	}
 }
 
-func TestManagedFileRecoveryRejectsForeignLinks(t *testing.T) {
-	for _, name := range []string{"backup", "third", "writable", "mode", "invalid", "directory", "alias", "overflow"} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, AccessTablePath)
-			body := accessTable
-			if name == "invalid" {
-				body += "# external"
+// 即使额外的硬链接符合临时文件命名, 也应保留全部路径, 等待管理员核对.
+func TestManagedFileRecoveryRejectsExtraLinks(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, AccessTablePath)
+	if err := installManagedFile(path, accessTable); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".capybara-1234", "backup"} {
+		alias := filepath.Join(filepath.Dir(path), name)
+		if err := os.Link(path, alias); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (accessChanges{root: root}).read(AccessTablePath); !errors.Is(err, ErrManagementAccess) {
+			t.Fatal("accepted unsafe linked file", err)
+		}
+		for _, file := range []string{path, alias} {
+			if data, err := os.ReadFile(file); err != nil || string(data) != accessTable {
+				t.Fatal("foreign file changed", file, err)
 			}
-			if err := installManagedFile(path, body); err != nil {
-				t.Fatal(err)
-			}
-			temp := ".capybara-1234"
-			switch name {
-			case "backup":
-				temp = "backup"
-			case "third":
-				managedTempLink(t, path, "backup")
-			case "writable":
-				if err := os.Chmod(path, 0622); err != nil {
-					t.Fatal(err)
-				}
-			case "mode":
-				if err := os.Chmod(path, 0644); err != nil {
-					t.Fatal(err)
-				}
-			case "directory":
-				if err := os.Chmod(filepath.Dir(path), 0777); err != nil {
-					t.Fatal(err)
-				}
-			case "alias":
-				temp = ".capybara-0001234"
-			case "overflow":
-				temp = ".capybara-4294967296"
-			}
-			alias := managedTempLink(t, path, temp)
-			if _, err := (accessChanges{root: root}).read(AccessTablePath); !errors.Is(err, ErrManagementAccess) {
-				t.Fatal("accepted unsafe linked file", err)
-			}
-			for _, file := range []string{path, alias} {
-				if data, err := os.ReadFile(file); err != nil || string(data) != body {
-					t.Fatal("foreign file changed", file, err)
-				}
-			}
-		})
+		}
 	}
 }

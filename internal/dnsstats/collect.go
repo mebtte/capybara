@@ -11,6 +11,7 @@ import (
 	"capybara/internal/dnsstats/model"
 	"capybara/internal/rebootlock"
 	"capybara/internal/store"
+	"capybara/internal/tasks"
 )
 
 const RunDir = "/var/run/capybara-dns-stats"
@@ -18,7 +19,7 @@ const fileName = "pending"
 
 type SampleFunc func(context.Context, time.Time, model.DoHState) (model.DoHState, []model.Minute, error)
 type SnapshotFunc func(context.Context) (model.Snapshot, error)
-type ArchiveFunc func(context.Context, int64, []model.Minute) error
+type ArchiveFunc func(context.Context, time.Time, []model.Minute) error
 
 type Collector struct {
 	Dir     string
@@ -154,7 +155,7 @@ func (c Collector) Collect(ctx context.Context, now time.Time) error {
 	if len(archive) == 0 {
 		return nil
 	}
-	if err := c.Archive(ctx, until, archive); err != nil {
+	if err := c.Archive(ctx, time.Unix(until, 0).In(now.Location()), archive); err != nil {
 		return err
 	}
 	for _, v := range archive {
@@ -165,7 +166,11 @@ func (c Collector) Collect(ctx context.Context, now time.Time) error {
 
 // 仅封存已结束的小时才打开数据库, 每分钟采样沿用内存文件系统.
 func Archive(path string) ArchiveFunc {
-	return func(ctx context.Context, until int64, rows []model.Minute) error {
+	return func(ctx context.Context, until time.Time, rows []model.Minute) error {
+		// 仅在每小时归档时读取 OpenWrt 的时区, 采样和重试仍以同一个 UTC 整点为界.
+		if local, _, err := tasks.RouterTime(ctx); err == nil {
+			until = until.In(local.Location())
+		}
 		db, err := store.Open(path)
 		if err != nil {
 			return err

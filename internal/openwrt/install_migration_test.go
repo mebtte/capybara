@@ -204,3 +204,49 @@ func TestMigrateServiceGuards(t *testing.T) {
 		t.Fatal("temporary failure should retry", err)
 	}
 }
+
+// 模拟已经完成主程序迁移的设备. 某个独立目录冲突时, 其它目录先行迁移,
+// 管理员核对冲突并重新检查后继续剩余步骤.
+func TestServiceDirectoryRetry(t *testing.T) {
+	s, source := legacyService(t)
+	if err := s.migrate(t.Context(), source, testInit); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{layout.LegacyDoH, layout.LegacyDNS, layout.LegacyProxy, layout.Proxy} {
+		dir := filepath.Join(s.root, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		err := s.migrate(t.Context(), source, testInit)
+		if issue := MigrationProblem(err); issue == nil || issue.Reason != "migration_occupied" || issue.Path != layout.Proxy {
+			t.Fatal(issue, err)
+		}
+		for _, name := range []string{layout.DoH, layout.DNS} {
+			if !layout.TrustedLink(filepath.Join(s.root, layout.LegacyService(name)), filepath.Join(s.root, name)) {
+				t.Fatal("unrelated service skipped", name)
+			}
+		}
+		for _, name := range []string{layout.LegacyProxy, layout.Proxy} {
+			if value, err := os.ReadFile(filepath.Join(s.root, name, "config.json")); err != nil || string(value) != name {
+				t.Fatal("conflicting config changed", err)
+			}
+		}
+	}
+	target := filepath.Join(s.root, layout.Proxy)
+	if err := os.Rename(target, target+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.migrate(t.Context(), source, testInit); err != nil {
+			t.Fatal(err)
+		}
+		if value, err := os.ReadFile(filepath.Join(target, "config.json")); err != nil || string(value) != layout.LegacyProxy {
+			t.Fatal("lost proxy configuration", err)
+		}
+	}
+}

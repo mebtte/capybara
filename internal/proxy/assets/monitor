@@ -2,5 +2,5 @@
 # 邻居变动也包括静态 IPv4 和 IPv6 临时地址, 无 DHCP 事件时由 procd 监督补查.
 umask 077
 while sleep 10; do
-    /usr/bin/ucode /opt/capybara-proxy/network.uc watch || logger -t capybara-proxy 'address refresh failed'
+    /usr/bin/ucode @root@/network.uc watch || logger -t capybara-proxy 'address refresh failed'
 done

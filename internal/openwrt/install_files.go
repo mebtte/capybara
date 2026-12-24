@@ -53,7 +53,7 @@ func (a *installAsset) prepare() error {
 func (a *installAsset) verify() error {
 	// 内容校验后绑定已打开的文件. 后续服务操作前再确认身份, 权限和修改时间.
 	if a.installed != nil {
-		if !sameManagedFile(a.path, a.installed, 1) {
+		if !sameManagedFile(a.path, a.installed) {
 			return fmt.Errorf("安装期间文件已变化, 请核对 %s", a.path)
 		}
 		return nil
@@ -74,7 +74,7 @@ func (a *installAsset) verify() error {
 	if err != nil {
 		return err
 	}
-	if !sameManagedFile(a.path, info, 1) {
+	if !sameManagedFile(a.path, info) {
 		return fmt.Errorf("安装期间文件已变化, 请核对 %s", a.path)
 	}
 	if !match {
@@ -150,7 +150,7 @@ func (a installAsset) stage(f *os.File) error {
 		return err
 	}
 	n := info.Size()
-	if !sameManagedFile(f.Name(), info, 1) || n > a.size || info.Mode() != 0600 && !(info.Mode() == 0755 && n == a.size) {
+	if !sameManagedFile(f.Name(), info) || n > a.size || info.Mode() != 0600 && !(info.Mode() == 0755 && n == a.size) {
 		return os.ErrPermission
 	}
 	if n > 0 && !a.matches(f, n) {
@@ -175,7 +175,7 @@ func (a installAsset) stage(f *os.File) error {
 		return err
 	}
 	info, err = f.Stat()
-	if err != nil || info.Size() != a.size || info.Mode() != 0755 || !sameManagedFile(f.Name(), info, 1) {
+	if err != nil || info.Size() != a.size || info.Mode() != 0755 || !sameManagedFile(f.Name(), info) {
 		return os.ErrPermission
 	}
 	return nil

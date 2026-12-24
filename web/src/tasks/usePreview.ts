@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { message, SessionError } from "../api/session";
-import { PlanError, taskRequest, type Preview, type Snapshot } from "../api/tasks";
+import { PlanError, taskRequest, type Preview } from "../api/tasks";
 import { encode, ruleProblem, type Rule } from "./plans";
 
-export function usePreview(rules: Rule[], snapshot: Snapshot, onChange: (session: null) => void) {
+export function usePreview(rules: Rule[], snapshot: { time: number; timezone?: string }, onChange: (session: null) => void) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ rules: Rule[]; data?: Preview; error?: string }>();
   const invalid = ruleProblem(rules);
@@ -32,9 +32,10 @@ export function usePreview(rules: Rule[], snapshot: Snapshot, onChange: (session
   // 输入变化后立即使上次预览失效, 避免把未经校验的计划提交给路由器.
   const current = result?.rules === rules ? result : undefined;
   const data = current?.data;
-  const error = invalid || current?.error || (data && data.timezone !== snapshot.timezone ? "系统时区已变化, 请刷新任务" : "");
+  const changed = data && snapshot.timezone && data.timezone !== snapshot.timezone;
+  const error = invalid || current?.error || (changed ? "系统时区已变化, 请刷新任务" : "");
   return {
-    next: data?.next ?? [], error, loading: !!rules.length && !data && !error,
+    next: data?.next ?? [], timezone: data?.timezone, error, loading: !!rules.length && !data && !error,
     retry: current?.error ? () => { setResult(undefined); setAttempt(n => n + 1); } : undefined,
   };
 }

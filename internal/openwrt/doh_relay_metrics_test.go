@@ -14,10 +14,9 @@ import (
 
 // 使用私有套接字模拟多个时点. 测试根目录隔离 dnsmasq, 等效于原生计数缺失.
 func TestDoHRelaySampling(t *testing.T) {
+	// Darwin 的 Unix 套接字路径长度有限. 服务脚本链接仍按绝对路径校验.
+	t.Setenv("TMPDIR", "/tmp")
 	f := newDoHFixture(t, false)
-	// Darwin 的 Unix 套接字路径长度有限.
-	t.Chdir(f.dohRoot)
-	f.dohRoot = "."
 	f.SetDoHProxy(&dohOutletFixture{})
 	cmd := dohProxyCommand(f.status("disabled"), dohSubscription, true)
 	cmd.Config.Providers = append(cmd.Config.Providers, doh.Provider{

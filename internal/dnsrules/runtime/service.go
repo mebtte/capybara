@@ -20,11 +20,12 @@ import (
 
 	"capybara/internal/dnsrules"
 	"capybara/internal/dnsstats/model"
+	"capybara/internal/layout"
 	"capybara/internal/proxy/assets"
 )
 
 const (
-	Root     = "/opt/capybara-dns"
+	Root     = layout.DNS
 	Dir      = "/var/run/capybara-dns"
 	Socket   = "lookup.sock"
 	Listener = "[::]:19058"

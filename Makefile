@@ -18,7 +18,7 @@ guest := ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgen
 
 # 发布包名包含版本标签和平台, 开发包名仅包含平台. 解压后直接得到 capybara.
 build: web dnsrelay
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$$VITE_CAPYBARA_VERSION" -o $(bin) .
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$$VITE_CAPYBARA_VERSION -X main.upgradeFrom=$$CAPYBARA_UPGRADE_FROM" -o $(bin) .
 	# OpenWrt 以 root 解压时会恢复归档属主. 同时固定名称和数字 ID, 与 procd 服务账号一致.
 	chmod 0755 $(bin)
 	COPYFILE_DISABLE=1 tar --owner=root:0 --group=root:0 -czf "$(archive)" -C $(dir $(bin)) capybara

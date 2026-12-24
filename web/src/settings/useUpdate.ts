@@ -25,7 +25,11 @@ export function useUpdate(onChange: (session: null) => void, reloadOutlet: () =>
         // 另一端可能更换了更新出口. 同时回读版本与出口, 等待用户核对后再次操作.
         setNotice(message(cause));
         reloadOutlet();
-        return followUpdate(undefined, controller.signal, setStatus);
+        return followUpdate(undefined, controller.signal, latest => {
+          setStatus(latest);
+          // 另一端可能刚检查到超出升级范围的版本. 优先展示本机与目标版本的兼容性提示.
+          if (latest.reason === "incompatible") setNotice("");
+        });
       });
       if (controller.signal.aborted) return;
       if (result === "expired") return onChange(null);

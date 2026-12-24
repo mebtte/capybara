@@ -143,13 +143,7 @@ func (s startup) run(ctx context.Context, web fs.FS, program *update.Program, fa
 	}
 	rt.RetryWiFi = func(ctx context.Context) bool { return device.RetryWiFi(ctx) == openwrt.WiFiRetry }
 	rt.WiFiRecoveryStatus = device.WiFiRecoveryStatus
-	rt.UpgradeRebootGuard = func(ctx context.Context) error {
-		// 先识别各版受管重启命令, 再用任务事务原位接管计划.
-		if err := device.UpgradeRebootGuard(ctx); err != nil {
-			return err
-		}
-		return tasks.MigrateReboot(ctx)
-	}
+	rt.UpgradeRebootGuard = tasks.MigrateReboot
 	rt.FinishUpdate = func() error { return s.recovery.Finish(s.trial) }
 	if s.addr == "" && s.cronPath == store.DefaultPath && failure != "rollback" && program.Supported() {
 		rt.MigrateInstallation = func(ctx context.Context) error {

@@ -144,8 +144,8 @@ func TestRuleSyncScheduleProtectEdits(t *testing.T) {
 	for _, body := range []string{
 		rulesCommand.line() + "\n" + rulesCommand.line(), "# " + rulesCommand.line(),
 		strings.Replace(rulesCommand.line(), "-v1", "-v2", 1),
-		strings.Replace(rulesCommand.line(), rulesCommand.expression(), "15 * * * *", 1),
-		rulesCommand.expression() + " " + layout.Bin + " sync-rules",
+		strings.Replace(rulesCommand.line(), rulesCommand.defaultPlan().expression(), "15 * * * *", 1),
+		rulesCommand.defaultPlan().expression() + " " + layout.Bin + " sync-rules",
 		strings.Replace(rulesCommand.line(), layout.Bin+" sync-rules", "/usr/bin/other", 1),
 	} {
 		s.writeTable(t, body)
@@ -205,7 +205,7 @@ func TestRuleSyncScheduleAfterServiceRemoval(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	now := time.Date(2026, 12, 22, 23, 47, 0, 0, time.FixedZone("UTC+05:45", 345*60))
-	if got := rulesCommand.next(now); got != now.Add(13*time.Minute).Unix() {
+	if got := rulesCommand.defaultPlan().next(now); got != now.Add(13*time.Minute).Unix() {
 		t.Fatal(got)
 	}
 }

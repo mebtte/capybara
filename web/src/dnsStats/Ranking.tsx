@@ -61,10 +61,16 @@ function Enhanced() {
   );
 }
 
-export function RuleRanking({ subscriptions }: { subscriptions: SubscriptionStatus[] }) {
+interface RankingProps {
+  subscriptions?: SubscriptionStatus[];
+  error: string;
+  retry: () => void;
+}
+
+export function RuleRanking({ subscriptions, error, retry }: RankingProps) {
   const { report, period } = useDnsStats();
   if (!report) return null;
-  const sources = Object.entries(report.sources).map(([id, count]) => ({
+  const sources = subscriptions && Object.entries(report.sources).map(([id, count]) => ({
     name: id === "manual" ? "自定义规则" : subscriptions.find(s => s.id === id)?.name ?? "已删除的订阅",
     count,
   }));
@@ -72,7 +78,9 @@ export function RuleRanking({ subscriptions }: { subscriptions: SubscriptionStat
     <div className="dns-rankings">
       <section className="dns-ranking" aria-label="拦截来源">
         <h3 className="dns-heading"><Icon name="sortDescending" />拦截来源</h3>
-        <Ranking key={period} rows={sources} />
+        {error ? <div role="alert" className="host-line text-danger">{error}
+          <Button size="sm" variant="secondary" onPress={retry}>重新加载来源</Button>
+        </div> : sources ? <Ranking key={period} rows={sources} /> : <Spinner size="sm" aria-label="正在读取拦截来源" />}
       </section>
       <Enhanced />
     </div>

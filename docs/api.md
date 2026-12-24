@@ -69,9 +69,10 @@ SQLite 文件通过 `/etc/capybara/capybara.db` 访问, 安装后实际位于 `/
 
 ## DNS 统计
 
-`GET /api/session/dns-stats?range=24h` 返回域名规则与 DoH 共用的统计. 支持 `1h`, `24h` (默认), `7d`, `30d`, 对应 60 秒, 300 秒, 3600 秒和 86400 秒的 `step`. 时间戳采用 Unix 秒.
+`GET /api/session/dns-stats?range=7d` 返回域名规则与 DoH 共用的统计. 支持 `1d` (当天), `3d`, `7d` (默认), `30d` 和 `90d`, 均包含当天. 原来请求 `1h` 或 `24h` 的客户端可改用 `1d` 查看当天累计.
 
-- `points` 按时间升序排列. `at` 为一段时间的起点, `rules`, `doh`, `upstream` 分别标记规则计数, 健康检查和上游计数是否有采样.
+- `start` 为路由器当天零点的 RFC 3339 时间, 含时区偏移. `points` 按日期升序排列, 每天一个点. `step` 为 86400, `at` 为各天起点的 Unix 秒数, 夏令时切换时相邻起点的实际间隔随之变化.
+- `rules`, `doh`, `upstream` 分别标记当天规则计数, 健康检查和上游计数是否有采样.
 - `queries`, `blocked`, `mapped`, `allowed` 为设备查询, 本地拦截, 映射和显式放行量. `requests`, `failures` 为 DoH 上游查询和失败量. `checks`, `healthy`, `latencyMs`, `latencyCount` 为检查轮数, 成功轮数, 成功探测总毫秒数和次数. `fallbacks`, `fallbackSeconds` 为进入回退的次数和持续秒数.
 - `sources` 按订阅 ID 或 `manual` 汇总拦截量. `hits` 按 `匹配方式:规则名` 汇总自定义规则命中, `subscriptionHits` 按订阅 ID 汇总全部命中. `live` 表示规则服务可用, `sampledAt` 为最近一次定时采样, `warning` 为可选的采样提示.
 - `enhanced` 和 `revision` 表示本机增强统计开关与版本. `domains` 和 `devices` 为从 `since` 起累计的拦截排行, 每项有 `name` 和 `count`. 详见[统计口径](dns-runtime.md#dns-统计).
@@ -92,11 +93,11 @@ SQLite 文件通过 `/etc/capybara/capybara.db` 访问, 安装后实际位于 `/
 | `POST /reboot` | 提交重启预设的 `id` 和 `revision`. 受理返回 202, 系统忙返回 423, 重复请求返回 429. 断线后通过会话状态核对重启结果. |
 | `POST /delete` | 提交 `id`, 任务 `revision` 和打开删除确认框时的 `backupRevision`. 自动备份开启时取 `GET /backup` 的 `deleteRevision`, 同时登记对应远程删除. 关闭时传空串. 成功返回 204. |
 | `POST /repair` | 提交 `id` 和 `revision`, 恢复已启用计划的 cron 服务, 成功返回 204. |
-| `GET /backup` | 返回 `revision`, `configured`, `enabled`, `running`, `lastAt`, `nextAt` 及可选的 `cron`, `error`. 开启时另带 `deleteRevision`, 用于核对删除目标. |
-| `POST /backup` | 提交 `action` (`enable`, `disable`, `sync`, `repair`) 和 `GET /backup` 的 `revision`. 返回当前状态, 后台上传期间轮询 GET. |
+| `GET /backup` | 返回 [WebDAV 任务状态](#webdav-同步), 自动备份开启时另带 `deleteRevision`, 用于核对删除目标. |
+| `POST /backup` | 提交 `action` (`enable`, `disable`, `sync`, `schedule`, `repair`) 和 `GET /backup` 的 `revision`. 仅 `schedule` 附带 `plan`. 返回当前状态, 后台上传期间轮询 GET. |
 | `POST /remote` | 提交 `{}`, 返回 `tasks` 数组. 每项为[备份内容](webdav.md#定时任务备份)及 `local` (本机已有该 ID) 和单条远程 `revision`. |
 | `POST /restore` | 提交 `id`, 已核对的远程 `revision` 和本机 `timezone`. 在本机按原 ID 新建任务, 全部计划关闭. 返回 `id`. |
-| `POST /history` | 提交 `id` 获取单个任务最近 100 条记录. 空串返回所有定时任务最近 30 条记录. |
+| `POST /history` | 提交任务 `id` 获取最近 90 天的运行记录, 按运行编号 `id` 降序返回. 可选 `limit` 为 1 到 100, 默认 100. 翻页时传入上页末条记录的编号 `before`, 返回编号更小的记录. 提交 `{"id":""}` 汇总所有任务最近 30 条记录. |
 | `POST /output` | 提交任务 `id` 和运行记录 `runId`, 返回合并输出 `output`. |
 
 任务列表和详情通过 `action` 区分预设. 缺少 `/bin/ubus` 时重启预设带有 `missingAction: true`. 自定义脚本的 `interpreter` 可选 `sh`, `bash` 或 `python3`. 每条计划包含 `kind` (`step`, `hour`, `daily`, `week`, `month` 或 `cron`), 布尔值 `enabled` 和[五字段表达式](openwrt.md#任务和运行计划) `cron`. 仅手动运行可提交空数组.
@@ -192,9 +193,11 @@ HTTP 409 表示受管配置冲突, 412 表示任务, 备份目标或时区已变
 [使用与文件格式](webdav.md). 各接口均需登录和同源校验. 写操作均使用 POST 和 JSON, 带 `X-Capybara-Request: 1`.
 
 - `GET /api/session/webdav` 返回 `revision`, `address`, `username` 和 `hasPassword`. POST 提交 `action` (`test`, `save`, `clear`), 当前 `revision`, `address`, `username`, `password`. 测试使用本次草稿并返回已保存设置, 清除时三个文本字段传空字符串.
-- `GET /api/session/proxy/rules-sync`, `GET /api/session/hosts/sync` 和 `GET /api/session/dns-subscriptions/sync` 分别返回 `revision`, `configured`, `enabled`, `running`, `lastAt` 和 `nextAt` (Unix 秒, 0 表示暂无). 可选字段有 `error`, `cron`, `missing` 和 `conflicts`. 每个冲突包含 `id` 以及上次同步, 本地, 远端三份记录 `base`, `local`, `remote`. 缺少的记录表示该端没有此项.
+- `GET /api/session/proxy/rules-sync`, `GET /api/session/proxy/outlets-sync`, `GET /api/session/hosts/sync`, `GET /api/session/dns-subscriptions/sync` 和 `GET /api/session/tasks/backup` 分别返回任务版本 `revision`, 连接版本 `connectionRevision`, `configured`, `enabled`, `running`, 周期 `plan`, 上次成功时间 `lastAt` 和下次定时执行时间 `nextAt` (Unix 秒, 0 表示暂无). 可选字段有路由器时区 `timezone`, `error` 和 cron 服务状态 `cron`. 双向同步另有可选的 `missing` 和 `conflicts`. 每个冲突包含 `id` 以及上次同步, 本地, 远端三份记录 `base`, `local`, `remote`. 缺少的记录表示该端没有此项.
+- 所有同步和备份任务均支持 `schedule` 修改周期并保留自动开关. 仅此操作提交 `plan`, 例如 `{"kind":"week","time":"08:30","day":1}`. `kind` 可选 `hour`, `daily`, `week`. `time` 使用 24 小时制 `HH:MM`, 每小时的小时位填 `00`. 每周的 `day` 为 0 到 6 (周日到周六), 其余周期填 0. `enabled` 关闭时仍可用 `sync` 执行一次, 双向同步支持继续处理冲突和恢复丢失的文件.
 - 自定义订阅排序冲突的每份记录包含 `order` 数组, 按对应顺序列出双方共有订阅的 `id` 和 `name`. 此项冲突可与订阅内容冲突分别选择.
-- 同路径 POST 提交 `action` (`enable`, `disable`, `sync`, `resolve`, `restore`, `repair`), 原 `revision` 和 `choices`. 处理冲突时用 `choices` 将每个冲突 ID 映射到 `local` 或 `remote`, 其余操作传 `{}`. 请求返回当前状态, 后台同步期间轮询 GET. 状态过期返回 412, 正在处理时返回 423. 系统恢复任务 ID 为 `rules-sync`.
+- 代理订阅与分组共用 `/api/session/proxy/outlets-sync`. 订阅冲突的 `proxySubscription` 包含 `id`, `name`, `autoUpdate`, `updateHours` 和脱敏地址版本 `addressRevision`. 分组冲突的 `proxyGroup` 包含 `id`, `name`, `strategy` 和有序的 `members`, 每个成员附带来源名称 `subscriptionName`. 两种标签的排序冲突分别用 `order` 表示, 可根据 ID 前缀 `s` 或 `g` 区分.
+- 各双向同步的同路径 POST 提交 `action` (`enable`, `disable`, `schedule`, `sync`, `resolve`, `restore`, `repair`), 原 `revision` 和 `choices`. 处理冲突时用 `choices` 将每个冲突 ID 映射到 `local` 或 `remote`, 其余操作传 `{}`. 请求返回当前状态, 后台同步期间轮询 GET. 状态过期返回 412, 正在处理时返回 423. 系统恢复任务 ID 为 `rules-sync`.
 
 ## 服务设置与恢复
 
@@ -205,6 +208,7 @@ HTTP 409 表示受管配置冲突, 412 表示任务, 备份目标或时区已变
 ## 程序与固件更新
 
 - `/api/session/update` 使用 GET 读取本机更新状态. 开发版返回空的 `current` 和 `supported: false`, 三种更新操作均返回 HTTP 422. 正式版通过 POST 按顺序执行 `check`, `download` 和 `restart`. 下载和重启需携带已检查的 `version`, 仅接受高于当前版本的正式版.
+- 目标版本支持从此前最近 30 个正式版升级. 当前版本超出范围时, 检查结果为 `state: "failed"`, `reason: "incompatible"`, `current` 和 `latest` 分别给出本机和目标版本. 缺少有效兼容名单时返回 `reason: "release"`. 下载和重启时重新核对已检查的名单, 过期或不兼容的请求返回 HTTP 409.
 - `check` 和 `download` 的 `target` 取自 `GET /api/session/proxy` 返回的 `programUpdateTarget`, 省略或传空字符串表示直连. HTTP 409 时重新核对版本和出口, 424 时检查 Mihomo 服务和出口, 503 时等待当前任务完成. 代理连接失败时任务返回 `reason: "proxy"`. `restart` 使用已校验的本地程序, 只需提交 `action` 和 `version`.
 - `/api/session/firmware` 使用 GET 读取本机 OpenWrt 版本和任务进度. POST 提交 `action` 和 `expected`, 分别为 `check`, `setup`, `download`, `install` 中的一项及上次读取的 `revision`. HTTP 202 表示已受理, 412 时重新读取并确认, 423 时等待冲突的任务完成.
 - 在支持[保留 ext4 容量](openwrt.md#保留-ext4-根文件系统容量)的设备上, 固件状态的 `rootBytes` 表示当前根文件系统的总字节数, 包括文件系统开销. 分区信息与目标容量由服务端读取并绑定到 `revision`. 下载进度中的 `size` 表示已下载的镜像字节数.

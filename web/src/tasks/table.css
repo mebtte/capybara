@@ -9,11 +9,17 @@
 .task-name { @apply cursor-pointer text-left font-semibold text-accent wrap-anywhere hover:underline; }
 .task-history { max-height: 32rem; overflow: auto; }
 .task-history th { position: sticky; top: 0; z-index: 1; }
-.task-table .task-detail td { border-top: 0; padding-top: 0; }
+/* 弹窗中的记录少一列, 手机横屏也能用表格. 保持记录区独立滚动, 方便翻页和关闭. */
+.task-log { @apply max-w-4xl tabular-nums; }
+.task-log .modal__body { @apply flex flex-1 flex-col gap-4 overflow-y-auto text-foreground wrap-anywhere; }
+.task-log .modal__body > .task-history { flex-shrink: 1; max-height: none; }
+@container modal (max-width: 680px) {
+  .task-log .modal__body { container: tasks / inline-size; }
+}
 @container tasks (width > 780px) {
   .task-table td { max-width: 16rem; }
-  .task-table .task-detail td { max-width: 0; }
 }
+.task-table .task-detail td { max-width: 0; border-top: 0; padding-top: 0; }
 @container tasks (max-width: 780px) {
   .task-table thead { display: none; }
   .task-table :is(table,tbody), table.task-table { display: block; }
@@ -23,6 +29,10 @@
   .task-table tr + tr td { border-top: 0; }
   .task-table td[data-label]::before { content: attr(data-label); color: var(--muted); flex: none; }
   .task-table .task-detail { border-top: 0; padding-top: 0; grid-template-columns: minmax(0,1fr); }
+  .task-table .task-detail td { max-width: none; }
   .task-name { text-align: right; }
   .task-output { width: 100%; }
+}
+@container tasks (max-width: 330px) {
+  .task-table .task-actions .button:not(.button--icon-only) { padding-inline: 8px; }
 }

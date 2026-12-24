@@ -39,7 +39,7 @@ export function Subscriptions({ panel }: { panel: ProxyPanel }) {
   const close = () => setDialog(undefined);
   return (
     <>
-      <OutletHeader name="订阅" count={state.subscriptions.length} busy={busy} add={() => open({})}>
+      <OutletHeader name="订阅" panel={panel} add={() => open({})}>
         订阅可直接作为设备出口, 自动选择延迟较低的可用节点.{" "}
         {!state.service.running && <>保存后请到<a href="#proxy">代理概览</a>启动服务, 以更新和测试节点.</>}
       </OutletHeader>

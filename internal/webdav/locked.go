@@ -25,10 +25,14 @@ const (
 	Hosts
 	Subscriptions
 	Tasks
+	ProxyOutlets
+	ResourceCount
 )
 
 func (r Resource) file() string {
 	switch r {
+	case ProxyOutlets:
+		return "proxy-outlets.json"
 	case Tasks:
 		return "tasks.json"
 	case Hosts:

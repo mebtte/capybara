@@ -8,10 +8,11 @@ import (
 	"slices"
 
 	"capybara/internal/dnsrules"
+	"capybara/internal/layout"
 	"capybara/internal/openwrt"
 )
 
-const Root = "/opt/capybara-dns"
+const Root = layout.DNS
 
 var (
 	ErrChanged      = errors.New("域名规则已变化, 请核对最新内容")

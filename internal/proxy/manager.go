@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -147,8 +148,8 @@ func (m *Manager) Pending() bool {
 }
 
 func (m *Manager) Recover(ctx context.Context) error {
-	if _, err := os.Lstat(m.root); errors.Is(err, os.ErrNotExist) {
-		return nil
+	if present, err := m.hasRoot(); !present || err != nil {
+		return err
 	}
 	release, err := m.lock()
 	if err != nil {
@@ -157,6 +158,11 @@ func (m *Manager) Recover(ctx context.Context) error {
 	defer release()
 	if err := m.recoverLocked(ctx); err != nil {
 		return err
+	}
+	if root, managed := strings.CutSuffix(m.root, Root); managed {
+		if err := migratePlatformAssets(root); err != nil {
+			return err
+		}
 	}
 	return m.migrateRelay(ctx)
 }
@@ -190,22 +196,9 @@ func (m *Manager) Execute(ctx context.Context, q Command, upload io.Reader, prog
 	if err := target.check(c, q); err != nil {
 		return err
 	}
-	if q.Action == "delete" && m.dohReference != nil {
-		used, err := m.dohReference(q.ID)
-		if err != nil {
-			return errors.New("读取加密 DNS 配置失败, 请核对后重试")
-		}
-		if used {
-			return errors.New("加密 DNS 正在使用此出口, 请先在 DNS 页面更换出口或停用 DoH")
-		}
-	}
-	if q.Action == "delete" && m.feedReference != nil {
-		used, err := m.feedReference(q.ID)
-		if err != nil {
-			return errors.New("读取域名规则订阅失败, 请核对后重试")
-		}
-		if used {
-			return errors.New("域名规则订阅正在使用此出口, 请先在 DNS 页面更换请求出口")
+	if q.Action == "delete" {
+		if err := m.checkDNSReferences(q.ID); err != nil {
+			return err
 		}
 	}
 	if progress == nil {

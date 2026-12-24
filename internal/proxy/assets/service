@@ -6,12 +6,12 @@ USE_PROCD=1
 start_service() {
     umask 077
     mkdir -p /var/run/capybara-proxy || return 1
-    /usr/bin/ucode /opt/capybara-proxy/network.uc start || return 1
+    /usr/bin/ucode @root@/network.uc start || return 1
     if [ -s /var/run/capybara-proxy/relay ]; then
         local relay
         relay="$(cat /var/run/capybara-proxy/relay)"
         procd_open_instance dns
-        procd_set_param command "/opt/capybara-proxy/dnsrelay-$relay"
+        procd_set_param command "@root@/dnsrelay-$relay"
         procd_set_param respawn
         procd_close_instance
     fi
@@ -27,23 +27,23 @@ start_service() {
                 count=$((count+1))
             done
             exec "$@"
-        ' sh /opt/capybara-proxy/mihomo -d /opt/capybara-proxy/data -f /var/run/capybara-proxy/config.json
+        ' sh @root@/mihomo -d @root@/data -f /var/run/capybara-proxy/config.json
     else
-        procd_set_param command /opt/capybara-proxy/mihomo -d /opt/capybara-proxy/data -f /var/run/capybara-proxy/config.json
+        procd_set_param command @root@/mihomo -d @root@/data -f /var/run/capybara-proxy/config.json
     fi
     procd_set_param respawn
     procd_close_instance
     procd_open_instance monitor
-    procd_set_param command /opt/capybara-proxy/monitor
+    procd_set_param command @root@/monitor
     procd_set_param respawn
     procd_close_instance
 }
 
 reload_service() {
     umask 077
-    /usr/bin/ucode /opt/capybara-proxy/network.uc reload
+    /usr/bin/ucode @root@/network.uc reload
 }
 
 service_stopped() {
-    [ ! -d /var/run/capybara-proxy ] || /usr/bin/ucode /opt/capybara-proxy/network.uc stop
+    [ ! -d /var/run/capybara-proxy ] || /usr/bin/ucode @root@/network.uc stop
 }

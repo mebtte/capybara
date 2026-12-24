@@ -136,7 +136,7 @@ func (c *Client) saveWiFiJournal(j wifiJournal) error {
 
 func readWiFiJournal(path string) (wifiJournal, error) {
 	var j wifiJournal
-	_, err := readManagedFile(path, recoverPrivateRecord, 1024, func(data []byte) bool {
+	_, err := readManagedFile(path, inspectPrivateRecord, 1024, func(data []byte) bool {
 		if json.Unmarshal(data, &j) != nil || !j.valid() || filepath.Base(path) != j.Name+".json" {
 			return false
 		}

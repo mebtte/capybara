@@ -11,34 +11,33 @@ import (
 type taskScheduler interface {
 	TaskBackupSchedule(context.Context) (openwrt.RuleSyncSchedule, error)
 	TaskBackupEnabled() (bool, error)
-	SetTaskBackupSchedule(context.Context, bool, string) error
 }
 
 type feedScheduler interface {
 	SubscriptionSyncSchedule(context.Context) (openwrt.RuleSyncSchedule, error)
 	SubscriptionSyncEnabled() (bool, error)
-	SetSubscriptionSyncSchedule(context.Context, bool, string) error
+}
+
+type outletScheduler interface {
+	ProxyOutletSyncSchedule(context.Context) (openwrt.RuleSyncSchedule, error)
+	ProxyOutletSyncEnabled() (bool, error)
 }
 
 func (m *Manager) BindDNS(d *dnsconfig.Manager) { m.dns = d }
-func (m *Manager) Job(r webdav.Resource) Job {
-	return Job{Manager: m, hosts: r == webdav.Hosts, feeds: r == webdav.Subscriptions, backup: r == webdav.Tasks}
+
+// 同一个资源标识贯穿计划, 本机快照和远端文件.
+func (m *Manager) Job(r webdav.Resource) Job { return Job{Manager: m, resource: r} }
+func (j Job) Resource() webdav.Resource      { return j.resource }
+
+func (j Job) extended() bool {
+	return (j.resource == webdav.Hosts || j.resource == webdav.Subscriptions) && j.Manager != nil && j.dns != nil
 }
-func (j Job) Resource() webdav.Resource {
-	if j.backup {
-		return webdav.Tasks
-	}
-	if j.feeds {
-		return webdav.Subscriptions
-	}
-	if j.hosts {
-		return webdav.Hosts
-	}
-	return webdav.ProxyRules
-}
-func (j Job) extended() bool { return (j.hosts || j.feeds) && j.Manager != nil && j.dns != nil }
+
 func (m *Manager) jobs() []Job {
 	list := []Job{m.For(false), m.For(true)}
+	if m.outlets != nil {
+		list = append(list, m.Job(webdav.ProxyOutlets))
+	}
 	if m.dns != nil {
 		list = append(list, m.Job(webdav.Subscriptions))
 	}
@@ -47,50 +46,58 @@ func (m *Manager) jobs() []Job {
 	}
 	return list
 }
+
 func (j Job) schedule(ctx context.Context) (openwrt.RuleSyncSchedule, error) {
-	if j.backup {
+	switch j.resource {
+	case webdav.ProxyOutlets:
+		if s, ok := j.device.(outletScheduler); ok && j.outlets != nil {
+			return s.ProxyOutletSyncSchedule(ctx)
+		}
+	case webdav.Tasks:
 		if s, ok := j.device.(taskScheduler); ok && j.tasks != nil {
 			return s.TaskBackupSchedule(ctx)
 		}
-		return openwrt.RuleSyncSchedule{}, ErrStorage
-	}
-	if j.feeds {
+	case webdav.Subscriptions:
 		if s, ok := j.device.(feedScheduler); ok && j.extended() {
 			return s.SubscriptionSyncSchedule(ctx)
 		}
-		return openwrt.RuleSyncSchedule{}, ErrStorage
+	case webdav.ProxyRules, webdav.Hosts:
+		return j.device.RuleSyncSchedule(ctx, j.resource == webdav.Hosts)
 	}
-	return j.device.RuleSyncSchedule(ctx, j.hosts)
+	return openwrt.RuleSyncSchedule{}, ErrStorage
 }
+
 func (j Job) enabled() (bool, error) {
-	if j.backup {
+	switch j.resource {
+	case webdav.ProxyOutlets:
+		if s, ok := j.device.(outletScheduler); ok && j.outlets != nil {
+			return s.ProxyOutletSyncEnabled()
+		}
+	case webdav.Tasks:
 		if s, ok := j.device.(taskScheduler); ok && j.tasks != nil {
 			return s.TaskBackupEnabled()
 		}
-		return false, ErrStorage
-	}
-	if j.feeds {
+	case webdav.Subscriptions:
 		if s, ok := j.device.(feedScheduler); ok && j.extended() {
 			return s.SubscriptionSyncEnabled()
 		}
-		return false, ErrStorage
+	case webdav.ProxyRules, webdav.Hosts:
+		return j.device.RuleSyncEnabled(j.resource == webdav.Hosts)
 	}
-	return j.device.RuleSyncEnabled(j.hosts)
+	return false, ErrStorage
 }
-func (j Job) setSchedule(ctx context.Context, on bool, rev string) error {
-	if j.backup {
+
+// 命令来自服务端固定映射. 保存周期与切换开关共用同一份任务表版本和恢复流程.
+var scheduleCommands = [...]string{
+	webdav.ProxyRules: "sync-rules", webdav.Hosts: "sync-hosts",
+	webdav.Subscriptions: "sync-dns-subscriptions", webdav.Tasks: "backup-tasks",
+	webdav.ProxyOutlets: "sync-proxy-outlets",
+}
+
+func (j Job) setSchedule(ctx context.Context, on bool, plan openwrt.SyncPlan, rev string) error {
+	if j.resource == webdav.Tasks {
 		j.taskSettings.Lock()
 		defer j.taskSettings.Unlock()
-		if s, ok := j.device.(taskScheduler); ok && j.tasks != nil {
-			return s.SetTaskBackupSchedule(ctx, on, rev)
-		}
-		return ErrStorage
 	}
-	if j.feeds {
-		if s, ok := j.device.(feedScheduler); ok && j.extended() {
-			return s.SetSubscriptionSyncSchedule(ctx, on, rev)
-		}
-		return ErrStorage
-	}
-	return j.device.SetRuleSyncSchedule(ctx, j.hosts, on, rev)
+	return j.device.SetSyncPlan(ctx, scheduleCommands[j.Resource()], on, plan, rev)
 }

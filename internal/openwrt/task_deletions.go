@@ -150,7 +150,7 @@ func replaceTaskDeletions(dir string, old, next []TaskDeletion) error {
 		}
 		info, statErr := f.Stat()
 		err = errors.Join(err, f.Close())
-		if statErr != nil || info.Mode() != 0600 || !sameManagedFile(tmp, info, 1) {
+		if statErr != nil || info.Mode() != 0600 || !sameManagedFile(tmp, info) {
 			return os.ErrPermission
 		}
 		defer os.Remove(tmp)

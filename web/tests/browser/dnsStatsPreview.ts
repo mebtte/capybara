@@ -21,18 +21,13 @@ try {
     await page.route("**/api/session/dns-rules", route => route.fulfill({ json: dnsDashboard() }));
     await page.route("**/api/session/dns-stats?*", route =>
       route.fulfill({ json: dnsReport(new URL(route.request().url()).searchParams.get("range") as Period, true) }));
-    await page.evaluate(() => { location.hash = "hosts"; });
+    await page.evaluate(() => { location.hash = "dns"; });
     await page.getByRole("slider", { name: "查询量趋势" }).waitFor();
     await page.getByRole("slider", { name: "上游查询趋势" }).waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(250);
     const view = width === 1280 ? "desktop" : width === 390 ? "mobile" : "narrow";
-    const card = page.locator(".host-list");
-    await card.screenshot({ path: destination + "/rules-" + view + ".png" });
-    const box = (await page.locator(".doh-card").boundingBox())!;
-    const stats = (await page.locator(".doh-card .dns-summary").boundingBox())!;
-    await page.screenshot({ clip: { ...box, height: stats.y + stats.height - box.y },
-      path: destination + "/doh-" + view + ".png" });
+    await page.locator(".dns-overview").screenshot({ path: destination + "/overview-" + view + ".png" });
     await page.close();
   }
 } finally {

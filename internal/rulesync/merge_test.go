@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"capybara/internal/openwrt"
+	"capybara/internal/webdav"
 )
 
 func TestIndependentIDsAndRenames(t *testing.T) {
 	j := Job{}
-	x := item{"12345678", Entry{Value: "a.example", Mode: "direct"}}
-	y := item{"88888888", x.Entry}
+	x := item{ID: "12345678", Entry: Entry{Value: "a.example", Mode: "direct"}}
+	y := item{ID: "88888888", Entry: x.Entry}
 	merged, conflicts, err := j.merge(nil, []item{x}, []item{y}, nil, false)
 	if err != nil || len(conflicts) > 0 || !slices.Equal(merged, []item{y}) {
 		t.Fatal(merged, conflicts, err)
@@ -47,7 +48,7 @@ func TestIndependentIDsAndRenames(t *testing.T) {
 
 func TestMissingLocalAndInterruptedUpload(t *testing.T) {
 	j := Job{}
-	x := item{"12345678", Entry{Value: "a.example", Mode: "direct"}}
+	x := item{ID: "12345678", Entry: Entry{Value: "a.example", Mode: "direct"}}
 	remote := []item{x}
 	s := saved{Base: remote}
 	if next, err := j.compare(&s, Command{}, nil, "", remote, "tag"); err == nil || next != nil {
@@ -111,7 +112,7 @@ func TestRejectMixedAndNullFields(t *testing.T) {
 			t.Fatal(bad)
 		}
 	}
-	j.hosts = true
+	j.resource = webdav.Hosts
 	if _, err := j.decode([]byte(`{"version":1,"hosts":[{"name":"x.lan","ip":"192.0.2.2"},{"name":"x.lan","ip":"192.0.2.3"}]}`)); err == nil {
 		t.Fatal("重复的 IPv4 映射")
 	}

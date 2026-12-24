@@ -32,7 +32,7 @@ func installManagedFile(path, content string) error {
 		err = closeErr
 	}
 	// 发布或清理前确认临时路径仍指向刚写入的私有文件.
-	if statErr != nil || info.Mode() != 0600 || !sameManagedFile(f.Name(), info, 1) {
+	if statErr != nil || info.Mode() != 0600 || !sameManagedFile(f.Name(), info) {
 		return os.ErrPermission
 	}
 	// 独占改名在一次操作中切换临时名和正式名. 中断前后文件都只有一个链接.

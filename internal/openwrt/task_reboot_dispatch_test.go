@@ -188,8 +188,8 @@ func TestTaskRebootOverlappingSchedules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dispatch()
 		dispatch()
+		if rows, err := h.List(task.ID); err != nil || len(rows) != 1 || rows[0].Status != "success" || calls != 1 {
+			t.Fatal(rows, err, calls)
+		}
 	})
-	if rows, err := h.List(task.ID); err != nil || len(rows) != 1 || rows[0].Status != "success" || calls != 1 {
-		t.Fatal(rows, err, calls)
-	}
 }

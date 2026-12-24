@@ -25,8 +25,11 @@ var (
 	errNetwork = errors.New("无法连接 WebDAV, 请检查地址, 网络和证书")
 )
 
-// 任务文件包含脚本正文. 其余同步文件, 探测和锁标记沿用较小的读取上限.
+// 任务包含脚本正文, 代理分组最多可引用 64 * 256 个节点.
 func fileLimit(name string) (int, error) {
+	if name == ProxyOutlets.file() {
+		return 4 << 20, errors.New("WebDAV 代理订阅与分组超过 4 MiB")
+	}
 	if name == Tasks.file() {
 		return 4 << 20, errors.New("WebDAV 任务备份超过 4 MiB")
 	}

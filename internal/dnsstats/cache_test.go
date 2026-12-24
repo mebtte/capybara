@@ -25,7 +25,7 @@ func TestMinuteBoundaryDuringRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := c.Report(t.Context(), db, start.Add(time.Minute), Window{60, 60}, "", false)
+	r := c.Report(t.Context(), db, start.Add(time.Minute), 7, "", false)
 	if got := total(r.Points).Queries; got != 4 {
 		t.Fatalf("跨分钟采样得到 %d", got)
 	}
@@ -47,7 +47,7 @@ func TestLateRetryKeepsCompleteArchive(t *testing.T) {
 	}
 	c.Rules = func(context.Context) (model.Snapshot, error) { return model.Snapshot{}, os.ErrNotExist }
 	stop := errors.New("已提交")
-	c.Archive = func(ctx context.Context, until int64, rows []model.Minute) error {
+	c.Archive = func(ctx context.Context, until time.Time, rows []model.Minute) error {
 		if err := db.ArchiveDNS(ctx, until, rows); err != nil {
 			return err
 		}

@@ -21,6 +21,7 @@ const (
 
 type fakeUpdater struct {
 	disabled                          bool
+	release                           update.Release
 	checkErr, downloadErr, restartErr error
 	start, finish                     chan struct{}
 	checks, downloads, restarts       int
@@ -29,7 +30,10 @@ type fakeUpdater struct {
 func (u *fakeUpdater) Supported() bool { return !u.disabled }
 func (u *fakeUpdater) Latest(context.Context) (update.Release, error) {
 	u.checks++
-	return update.Release{Version: "1.10.1", Size: 12}, u.checkErr
+	if u.release.Version != "" {
+		return u.release, u.checkErr
+	}
+	return update.Release{Version: "1.10.1", Size: 12, UpgradeFrom: "1.9.4,1.0.0"}, u.checkErr
 }
 func (u *fakeUpdater) Download(ctx context.Context, r update.Release, emit func(int64)) error {
 	u.downloads++
@@ -143,6 +147,45 @@ func TestUpdateDevelopmentBuild(t *testing.T) {
 	}
 	if u.checks+u.downloads+u.restarts != 0 {
 		t.Fatalf("updater invoked: %+v", u)
+	}
+}
+
+func TestUpdateIncompatible(t *testing.T) {
+	u := &fakeUpdater{release: update.Release{Version: "1.10.1", Size: 12, UpgradeFrom: "1.9.4"}}
+	h, call := testUpdate(t, u, "1.0.0")
+	check := func() updateStatus {
+		t.Helper()
+		call(checkBody, 202)
+		waitUpdate(t, h)
+		return call("", 200)
+	}
+	if got := check(); got.State != "failed" || got.Reason != "incompatible" || got.Latest != "1.10.1" ||
+		got.Current != "1.0.0" || got.Size != 0 || len(got.RequestID) != 16 {
+		t.Fatalf("incompatible release: %+v", got)
+	}
+	call(downloadBody, 409)
+	call(restartBody, 409)
+	// 旧页面的操作即使碰到残留的可下载或已就绪状态也要重新核对名单.
+	h.updates.release = u.release
+	h.updates.status.State = "available"
+	call(downloadBody, 409)
+	h.updates.status.State = "ready"
+	call(restartBody, 409)
+	u.release.UpgradeFrom = ""
+	if got := check(); got.State != "failed" || got.Reason != "release" || got.Latest != "" {
+		t.Fatalf("missing compatibility information: %+v", got)
+	}
+	if u.downloads != 0 || u.restarts != 0 {
+		t.Fatal("incompatible release started")
+	}
+	u.release.UpgradeFrom = "1.9.4,1.0.0"
+	if got := check(); got.State != "available" || got.Reason != "" || got.RequestID != "" {
+		t.Fatalf("retry: %+v", got)
+	}
+	call(downloadBody, 202)
+	waitUpdate(t, h)
+	if u.downloads != 1 {
+		t.Fatal("failed to download a compatible release")
 	}
 }
 

@@ -1,12 +1,74 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { SessionError } from "../src/api/session.ts";
-import { changeSync, changeWebDAV, loadSync, loadWebDAV, validAddress } from "../src/api/webdav.ts";
+import { changeSync, changeWebDAV, loadSync, loadWebDAV, validAddress, type SyncPlan } from "../src/api/webdav.ts";
 
 const revision = "a".repeat(32);
 const settings = { revision, address: "https://nas.lan/dav/", username: "admin", hasPassword: true };
-const status = { revision, configured: true, enabled: true, running: false, lastAt: 0, nextAt: 1800000000 };
+const status = { revision, configured: true, enabled: true, running: false, lastAt: 0, nextAt: 1800000000,
+  timezone: "Asia/Shanghai", plan: { kind: "daily", time: "00:00", day: 0 } };
 const signal = new AbortController().signal;
+
+test("同步和备份独立提交周期, 校验频率, 时间和星期", async t => {
+  const plans: SyncPlan[] = [
+    { kind: "hour", time: "00:59", day: 0 }, { kind: "daily", time: "05:20", day: 0 },
+    { kind: "week", time: "23:59", day: 6 }, { kind: "week", time: "01:00", day: 0 },
+  ];
+  const api = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    const expected = { action: "schedule", revision, plan: body.plan };
+    assert.deepEqual(body, url.endsWith("/backup") ? expected : { ...expected, choices: {} });
+    return Response.json({ ...status, plan: body.plan, enabled: false, nextAt: 0 });
+  });
+  const cmd = { action: "schedule", revision, choices: {} } as const;
+  for (const resource of ["rules", "outlets", "hosts", "subscriptions", "tasks"] as const) {
+    for (const plan of plans) assert.deepEqual((await changeSync(resource, { ...cmd, plan }))?.plan, plan);
+  }
+  for (const plan of [
+    undefined, { ...plans[0], time: "01:05" }, { ...plans[1], day: 1 }, { ...plans[2], day: 7 },
+    { ...plans[2], day: 0.5 }, { ...plans[1], time: "24:00" }, { ...plans[1], kind: "month" },
+  ]) {
+    api.mock.mockImplementation(() => Response.json({ ...status, plan }));
+    await assert.rejects(loadSync("rules", signal), /响应异常/);
+    await assert.rejects(changeSync("tasks", { ...cmd, plan: plan as SyncPlan }), { status: 400 });
+  }
+  await assert.rejects(changeSync("hosts", { ...cmd, action: "sync", plan: plans[0] }), { status: 400 });
+});
+
+test("代理同步校验地址版本, 全部节点, 单独节点和两类出口的独立顺序", async t => {
+  const s = { id: "s" + "1".repeat(16), name: "订阅甲" };
+  const g = { id: "g" + "2".repeat(16), name: "分组甲" };
+  const sub = { ...s, addressRevision: revision, updateHours: 12, autoUpdate: true };
+  const member = { subscription: s.id, subscriptionName: s.name, all: true };
+  const group = { ...g, strategy: "fallback", members: [member] };
+  const ordered = (first: typeof s, second: typeof s) => ({ local: { order: [first, second] }, remote: { order: [second, first] } });
+  const entries = [
+    { local: { proxySubscription: sub } },
+    { remote: { proxyGroup: group }, local: { proxyGroup: { ...group, members: [{ subscription: s.id, subscriptionName: s.name, node: "节点" }] } } },
+    ordered(s, { id: "s" + "3".repeat(16), name: "订阅乙" }),
+    ordered(g, { id: "g" + "4".repeat(16), name: "分组乙" }),
+  ];
+  const conflicts = entries.map((entry, i) => ({ ...entry, id: String(i).repeat(32) }));
+  const api = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, "/api/session/proxy/outlets-sync");
+    return Response.json({ ...status, conflicts });
+  });
+  assert.deepEqual((await loadSync("outlets", signal))?.conflicts, conflicts);
+  api.mock.mockImplementation(() => Response.json({ ...status, conflicts }));
+  await assert.rejects(loadSync("subscriptions", signal), /响应异常/);
+  for (const bad of [
+    { local: { proxySubscription: { ...sub, url: "https://user:secret@nas.lan" } } },
+    { local: { proxySubscription: { ...sub, autoUpdate: false } } },
+    { local: { proxySubscription: { ...sub, addressRevision: "" } } },
+    { local: { proxyGroup: { ...group, members: [{ ...member, node: "重复" }] } } },
+    { local: { proxyGroup: { ...group, members: [{ ...member, subscriptionName: "" }] } } },
+    { remote: { proxyGroup: { ...group, strategy: "invalid" } } },
+    ordered(s, g),
+  ]) {
+    api.mock.mockImplementation(() => Response.json({ ...status, conflicts: [{ id: revision, ...bad }] }));
+    await assert.rejects(loadSync("outlets", signal), /响应异常/);
+  }
+});
 
 test("订阅顺序冲突比较两端共同的 ID, 校验上次同步的子集和重复 ID", async t => {
   const a = { id: revision, name: "一" };

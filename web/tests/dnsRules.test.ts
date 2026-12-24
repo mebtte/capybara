@@ -87,7 +87,8 @@ test("订阅排序核对分组版本, 请求仅含分组与稳定 ID 序列", as
 });
 
 test("WebDAV 支持域名规则冲突与自定义订阅冲突, 拒绝同步预置订阅和本地出口", async t => {
-  const status = { revision: state.revision, configured: true, enabled: true, running: false, lastAt: 1, nextAt: 2 };
+  const status = { revision: state.revision, configured: true, enabled: true, running: false, lastAt: 1, nextAt: 2,
+    plan: { kind: "daily", time: "00:03", day: 0 } };
   const id = "c".repeat(32);
   const reply = (local: unknown) => Response.json({ ...status, conflicts: [{ id, local }] });
   const api = t.mock.method(globalThis, "fetch", async (url: string) => {

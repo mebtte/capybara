@@ -38,8 +38,9 @@ export interface Subscription extends Destination {
 
 // 整个订阅按来源引用, 订阅刷新后由内核和节点列表分别展开最新成员.
 export type Member = { subscription: string } & ({ node: string; all?: never } | { all: true; node?: never });
+export const groupStrategies = { "url-test": "自动选择", fallback: "故障转移" };
 export interface Group extends Destination {
-  strategy: "url-test" | "fallback";
+  strategy: keyof typeof groupStrategies;
   members: Member[];
   currentSubscription?: string;
 }

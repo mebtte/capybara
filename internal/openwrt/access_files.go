@@ -13,15 +13,11 @@ type accessChanges struct {
 }
 
 func (a accessChanges) read(name string) (string, error) {
-	return a.readAsset(name, recoverAsset)
-}
-
-func (a accessChanges) readAsset(name string, mode managedRead) (string, error) {
 	h, err := hookFor(a.root, name)
 	if err != nil {
 		return "", ErrManagementAccess
 	}
-	data, err := h.read(mode)
+	data, err := h.read()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", ErrManagementAccess
 	}

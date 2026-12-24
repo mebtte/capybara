@@ -4,9 +4,6 @@ import { maxRules, type DnsRule, type DnsSubscription } from "../api/dnsConfig";
 import { changeDnsRules, loadDnsRules, type DnsCommand } from "../api/dnsRules";
 import { message, SessionError } from "../api/session";
 import { Icon } from "../components/Icon";
-import { RuleRanking } from "../dnsStats/Ranking";
-import { StatsPanel } from "../dnsStats/StatsPanel";
-import { useDnsStats } from "../dnsStats/useDnsStats";
 import { useDohOutlets } from "../doh/ProviderOutlet";
 import { useSetting } from "../hooks/useSetting";
 import { SyncPanel } from "../webdav/SyncPanel";
@@ -17,13 +14,7 @@ import { SubscriptionEditor, type SubscriptionEdit } from "./SubscriptionEditor"
 import { Subscriptions } from "./Subscriptions";
 
 export function HostsPage({ onChange }: { onChange: (session: null) => void }) {
-  const stats = useDnsStats();
-  const [selected, setTab] = useState<"stats" | "rules" | "subscriptions">();
-  const tab = selected ?? (stats.coverage.rules ? "stats" : "rules");
-  // 首次有记录时默认展示统计. 开始操作或刷新后保持用户所在的面板.
-  useEffect(() => {
-    if (!selected && (stats.report || stats.error)) setTab(tab);
-  }, [selected, stats.report, stats.error, tab]);
+  const [tab, setTab] = useState<"rules" | "subscriptions">("rules");
   const [rule, setRule] = useState<RuleEdit>();
   const [feed, setFeed] = useState<SubscriptionEdit>();
   const [lookup, setLookup] = useState(false);
@@ -87,27 +78,22 @@ export function HostsPage({ onChange }: { onChange: (session: null) => void }) {
       {(failure || saved.error) && <p role="alert" className="text-danger">{failure || saved.error}</p>}
       {posting && !rule && !feed && <p role="status" className="flex items-center gap-2"><Spinner size="sm" />正在应用</p>}
       <Tabs selectedKey={tab} className="min-w-0 gap-4" onSelectionChange={key => {
-        if (key === "stats" || key === "rules" || key === "subscriptions") setTab(key);
+        if (key === "rules" || key === "subscriptions") setTab(key);
       }}>
         <div className="host-line">
           <Tabs.ListContainer>
             <Tabs.List aria-label="域名规则">
-              <Tabs.Tab id="stats" className="h-10 w-auto px-3 whitespace-nowrap">统计<Tabs.Indicator /></Tabs.Tab>
               <Tabs.Tab id="rules" className="h-10 w-auto gap-1 px-2.5 whitespace-nowrap">自定义<Chip size="sm">{rules.length}</Chip><Tabs.Indicator /></Tabs.Tab>
               <Tabs.Tab id="subscriptions" className="h-10 w-auto px-3 whitespace-nowrap">订阅<Tabs.Indicator /></Tabs.Tab>
             </Tabs.List>
           </Tabs.ListContainer>
           {tab === "rules" ? <Button size="sm" isDisabled={paused || rules.length >= maxRules} onPress={() => setRule({})}>
             <Icon name="plus" />添加规则
-          </Button> : tab === "subscriptions" && <Button size="sm" variant="secondary" isDisabled={paused || running || !subscriptions.some(s => s.enabled)}
+          </Button> : <Button size="sm" variant="secondary" isDisabled={paused || running || !subscriptions.some(s => s.enabled)}
             isPending={running} onPress={() => update("")}>
             {running ? <><Spinner size="sm" color="current" />正在更新</> : <><Icon name="refresh" />更新全部</>}
           </Button>}
         </div>
-        <Tabs.Panel id="stats" className="flex flex-col gap-4 p-0">
-          <StatsPanel />
-          <RuleRanking subscriptions={subscriptions} />
-        </Tabs.Panel>
         <Tabs.Panel id="rules" className="flex flex-col gap-4 p-0">
           <SyncPanel resource="hosts" revision={revision} {...sync} />
           <CustomRules rules={rules} busy={paused} edit={setRule} save={saveRules} />

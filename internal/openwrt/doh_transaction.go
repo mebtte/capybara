@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"capybara/internal/doh"
+	"capybara/internal/layout"
 )
 
 type dohTransaction struct {
@@ -17,6 +18,7 @@ type dohTransaction struct {
 	Preparing     bool
 	Fresh         bool
 	Committed     bool
+	Relocating    bool `json:",omitempty"`
 }
 
 var dohWrites = make(chan struct{}, 1)
@@ -39,8 +41,13 @@ func (c *Client) withDoHLock(ctx context.Context, cmd *doh.Command) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if _, err := os.Lstat(c.dohPath(dohJournal)); errors.Is(err, os.ErrNotExist) && cmd == nil {
-		return nil
+	if err := layout.CheckService(c.dohRoot, dohDir); err != nil {
+		return dohLayoutError(err)
+	}
+	if cmd == nil {
+		if _, err := os.Lstat(c.dohPath(dohDir)); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 	}
 	unlock, err := c.lockDeviceDHCP(ctx)
 	if err != nil {
@@ -58,7 +65,7 @@ func (c *Client) withDoHLock(ctx context.Context, cmd *doh.Command) error {
 		return errors.Join(doh.ErrRecovery, err)
 	}
 	if cmd == nil {
-		return nil
+		return c.migrateDoH(ctx)
 	}
 	snapshot, err := c.readDoH(ctx)
 	if err != nil {
@@ -168,8 +175,11 @@ func (c *Client) saveDoHTransaction(tx *dohTransaction, old string) error {
 		return doh.ErrConfig
 	}
 	if old == "" {
-		if err := c.dohDirectory(dohDir); err != nil {
+		if err := dohDirectory(c.dohPath(dohDir)); err != nil {
 			return err
+		}
+		if err := layout.EnsureLegacyDoH(c.dohRoot); err != nil {
+			return dohLayoutError(err)
 		}
 		if err := installManagedFile(c.dohPath(dohJournal), string(data)); err != nil {
 			return doh.ErrConfig
@@ -196,11 +206,15 @@ func (c *Client) recoverDoH(ctx context.Context) error {
 	if err != nil || body == "" {
 		return err
 	}
-	var tx dohTransaction
-	if json.Unmarshal([]byte(body), &tx) != nil || !tx.valid() {
+	tx, err := parseDoHTransaction(body)
+	if err != nil {
 		return doh.ErrConflict
 	}
 	switch {
+	case tx.Relocating:
+		if err := c.moveDoHAssets(tx); err != nil {
+			return err
+		}
 	case tx.Preparing:
 		if err := c.finishStockDoH(ctx, tx.Fresh); err != nil {
 			return err
@@ -210,24 +224,29 @@ func (c *Client) recoverDoH(ctx context.Context) error {
 			return err
 		}
 	}
-	return c.clearDoHTransaction(tx)
+	// 旧记录中的绝对路径只在内存中转换, 清理时仍按读取到的完整原文核对.
+	return c.dohPublish(dohJournal, body, "")
 }
 
 func (tx dohTransaction) valid() bool {
 	if tx.Preparing && tx.Committed || tx.After.Files[dohFile] == "" {
 		return false
 	}
+	assets := dohAssets()
 	for _, image := range []dohImage{tx.Before, tx.After} {
 		s, err := image.settings()
 		_, hasConfig := image.Files[dohFile]
-		if !hasConfig || err != nil || len(image.Files) != len(dohAssets())+1 {
+		if !hasConfig || err != nil || len(image.Files) != len(assets)+1 {
 			return false
 		}
-		for name := range dohAssets() {
+		for name, content := range assets {
 			body, ok := image.Files[name]
-			if !ok || body != "" && body != dohAssets()[name] && s.Assets[name] != Revision(body) {
+			if !ok || body != "" && body != content && s.assetRevision(name) != Revision(body) {
 				return false
 			}
+		}
+		if tx.Relocating {
+			continue
 		}
 		if s.Enabled {
 			if !reflect.DeepEqual(image.DNS, s.Original.encrypted(s.Strategy)) && !reflect.DeepEqual(image.DNS, s.Original) {

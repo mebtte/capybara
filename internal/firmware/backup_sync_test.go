@@ -29,6 +29,7 @@ func TestBuildBackupSync(t *testing.T) {
 		want := map[string]string{
 			base + "/webdav.json":                   `{"config":{"username":"user","password":"secret"}}`,
 			base + "/webdav-rules.json":             `{"base":[{"value":"example.com"}]}`,
+			base + "/webdav-proxy-outlets.json":     `{"base":[],"lastAt":2000}`,
 			base + "/webdav-hosts.json":             `{"base":[{"name":"router.home"}]}`,
 			base + "/webdav-dns-subscriptions.json": `{"base":[]}`,
 			base + "/webdav-tasks.json":             `{"lastAt":1000}`,
@@ -39,6 +40,7 @@ func TestBuildBackupSync(t *testing.T) {
 			proxyConfig:                             `{"rules":{"direct":["example.com"]}}`,
 			openwrt.RootCrontabPath: "15 0 * * * echo keep\n" +
 				"0 0 * * * /usr/bin/capybara sync-rules # capybara-sync-rules-v1\n" +
+				"9 0 * * * /usr/bin/capybara sync-proxy-outlets # capybara-sync-proxy-outlets-v2 daily 00:09 0\n" +
 				"3 0 * * * /usr/bin/capybara sync-hosts # capybara-sync-hosts-v1\n" +
 				"7 0 * * * /usr/bin/capybara backup-tasks # capybara-backup-tasks-v1\n",
 		}
@@ -117,7 +119,7 @@ func TestBuildBackupSyncPending(t *testing.T) {
 }
 
 func TestBuildBackupSyncUnsafe(t *testing.T) {
-	for _, kind := range []string{"linked", "hardlink", "public", "tasks-public", "deletions-link", "proxy-public", "proxy-link", "proxy-dir"} {
+	for _, kind := range []string{"linked", "hardlink", "public", "outlets-public", "tasks-public", "deletions-link", "proxy-public", "proxy-link", "proxy-dir"} {
 		t.Run(kind, func(t *testing.T) {
 			root, db, data := backupFixture(t, false)
 			source := writeSyncFixture(t, root, data+"/other", "private")
@@ -129,6 +131,8 @@ func TestBuildBackupSyncUnsafe(t *testing.T) {
 				err = os.Link(source, filepath.Join(root, data, "webdav-rules.json"))
 			case "public":
 				err = os.Chmod(writeSyncFixture(t, root, data+"/webdav-hosts.json", "private"), 0644)
+			case "outlets-public":
+				err = os.Chmod(writeSyncFixture(t, root, data+"/webdav-proxy-outlets.json", "private"), 0644)
 			case "tasks-public":
 				err = os.Chmod(writeSyncFixture(t, root, data+"/webdav-tasks.json", "private"), 0644)
 			case "deletions-link":

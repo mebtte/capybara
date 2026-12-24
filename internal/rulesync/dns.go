@@ -8,13 +8,14 @@ import (
 	"capybara/internal/dnsconfig"
 	"capybara/internal/dnsrules"
 	"capybara/internal/openwrt"
+	"capybara/internal/webdav"
 )
 
 // 同名同范围作为一个编辑单位, 将 IP 改为拦截或放行时同时核对两个地址族.
 func dnsRows(rules []dnsrules.Rule) []item {
 	rows := make([]item, 0, len(rules))
 	for _, r := range rules {
-		rows = append(rows, item{openwrt.Revision([]string{r.Name, r.Match}), Entry{DNSRule: r}})
+		rows = append(rows, item{ID: openwrt.Revision([]string{r.Name, r.Match}), Entry: Entry{DNSRule: r}})
 	}
 	return rows
 }
@@ -28,7 +29,7 @@ func dnsValues(rows []item) []dnsrules.Rule {
 func feedRows(list []dnsrules.Subscription) []item {
 	rows := make([]item, 0, len(list))
 	for _, s := range list {
-		rows = append(rows, item{s.ID, Entry{Subscription: s}})
+		rows = append(rows, item{ID: s.ID, Entry: Entry{Subscription: s}})
 	}
 	return rows
 }
@@ -61,7 +62,7 @@ func (j Job) validateDNS(rows []item) error {
 	if rows == nil {
 		return errFormat
 	}
-	if j.feeds {
+	if j.resource == webdav.Subscriptions {
 		list := feedValues(rows)
 		if !slices.Equal(feedRows(list), rows) || !slices.Equal(list, dnsconfig.Custom(list)) || dnsconfig.ValidateSubscriptions(list) != nil {
 			return errFormat
@@ -92,7 +93,7 @@ func (j Job) localDNS(ctx context.Context, history *saved) ([]item, string, erro
 	if err != nil || s.Error != "" {
 		return nil, "", errHosts
 	}
-	if j.feeds {
+	if j.resource == webdav.Subscriptions {
 		list := []dnsrules.Subscription{}
 		for _, f := range s.Subscriptions {
 			list = append(list, f.Subscription)
@@ -110,7 +111,7 @@ func (j Job) localDNS(ctx context.Context, history *saved) ([]item, string, erro
 }
 func (j Job) applyDNS(ctx context.Context, revision string, rows []item) error {
 	var err error
-	if j.feeds {
+	if j.resource == webdav.Subscriptions {
 		err = j.dns.SyncSubscriptions(ctx, revision, feedValues(rows))
 	} else {
 		err = j.dns.SetRules(ctx, revision, dnsValues(rows))

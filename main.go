@@ -25,10 +25,10 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-// 发布构建与侧边栏共用同一个版本标签.
-var version string
+// 发布构建与侧边栏共用版本标签, 兼容名单来自同一次发布.
+var version, upgradeFrom string
 
-const usage = "usage: capybara install | capybara uninstall | capybara [-db path] [-listen address] [config [options] | version | record-shutdown | sample-dns | sample-traffic | archive-traffic | sync-rules | sync-hosts | sync-dns-subscriptions | backup-tasks | update-dns | run-task trigger id revision]"
+const usage = "usage: capybara install | capybara uninstall | capybara [-db path] [-listen address] [config [options] | version | record-shutdown | sample-dns | sample-traffic | archive-traffic | sync-rules | sync-proxy-outlets | sync-hosts | sync-dns-subscriptions | backup-tasks | update-dns | run-task trigger id revision]"
 
 func main() {
 	flag.Usage = func() {
@@ -157,6 +157,15 @@ func run(addr, path string, args []string) error {
 				diagnostics.Error(context.Background(), "service.restart", "failed", diagnostics.Reason("rollback"))
 			}
 		}()
+		// 旧更新器也能启动新程序. 在接触本机数据库和系统配置前, 用新程序内置的名单复核.
+		if err := trial.CheckUpgrade(context.Background(), version, upgradeFrom); err != nil {
+			reason := "verification"
+			if errors.Is(err, update.ErrIncompatible) {
+				reason = "update_incompatible"
+			}
+			diagnostics.Error(context.Background(), "service.restart", "failed", diagnostics.Reason(reason))
+			return err
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

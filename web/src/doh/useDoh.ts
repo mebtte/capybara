@@ -5,7 +5,7 @@ import { message, SessionError } from "../api/session";
 export type SessionChange = (session: null) => void;
 
 // 编辑期间保留打开时的整组配置和版本, 只在主动提交或放弃更改后重新读取.
-export function useDoh(onChange: SessionChange, paused: boolean, reset: () => void) {
+export function useDoh(onChange: SessionChange, paused = false, reset?: () => void) {
   const [saved, setSaved] = useState<DohState>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -17,7 +17,7 @@ export function useDoh(onChange: SessionChange, paused: boolean, reset: () => vo
   const retry = () => setAttempt(n => n + 1);
 
   function changed() {
-    reset();
+    reset?.();
     setSaved(undefined);
     setError(message(new SessionError(412, "doh")));
   }
@@ -51,7 +51,7 @@ export function useDoh(onChange: SessionChange, paused: boolean, reset: () => vo
           setReadError("");
           setBusy(false);
           if (task.state === "success") {
-            reset();
+            reset?.();
             setError("");
             setSaved(undefined);
           } else if (task.state === "changed") changed();

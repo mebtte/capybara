@@ -7,11 +7,9 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
-	"time"
 )
 
 const (
@@ -170,20 +168,8 @@ func (p *Program) verify(ctx context.Context, r Release) error {
 		p.files.candidate.id.Digest != hex.EncodeToString(p.payload[:]) || p.files.receipt.verify() != nil {
 		return ErrVerification
 	}
-	f, err := p.files.candidate.verified()
-	if err != nil {
-		return ErrVerification
-	}
-	defer f.Close()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, p.staged, "version")
-	if runtime.GOOS == "linux" {
-		cmd.Path = "/proc/self/fd/3"
-		cmd.ExtraFiles = []*os.File{f}
-	}
-	out, err := cmd.Output()
-	if err != nil || string(out) != r.Version+"\n" || p.files.candidate.check() != nil {
+	tag, err := p.files.candidate.version(ctx)
+	if err != nil || tag != r.Version {
 		return ErrVerification
 	}
 	return nil

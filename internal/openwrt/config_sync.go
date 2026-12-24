@@ -16,18 +16,11 @@ func syncConfigDir(path string) error {
 }
 
 func openConfigFile(path string, private bool) (*os.File, error) {
-	f, info, err := openOwnedConfig(path, private)
-	if err != nil {
-		return nil, err
-	}
-	if info.Sys().(*syscall.Stat_t).Nlink != 1 {
-		f.Close()
-		return nil, os.ErrPermission
-	}
-	return f, nil
+	f, _, err := openOwnedConfig(path, private)
+	return f, err
 }
 
-// 始终在已打开的描述符上检查类型、属主和权限. 调用方按文件用途检查链接数.
+// 始终在已打开的描述符上检查类型, 链接数, 属主和权限.
 func openOwnedConfig(path string, private bool) (*os.File, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -36,7 +29,7 @@ func openOwnedConfig(path string, private bool) (*os.File, os.FileInfo, error) {
 	info, err := f.Stat()
 	if err == nil {
 		st := info.Sys().(*syscall.Stat_t)
-		if !info.Mode().IsRegular() || st.Uid != uint32(os.Geteuid()) ||
+		if !info.Mode().IsRegular() || st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) ||
 			info.Mode().Perm()&0022 != 0 || private && info.Mode() != 0600 {
 			err = os.ErrPermission
 		}

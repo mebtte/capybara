@@ -92,13 +92,6 @@ func (h History) claim(run *Run) (*os.File, error) {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		if err != nil {
-			return err
-		}
-		// 连续跳过时保留正在运行的记录, 供执行器写回最终结果.
-		_, err = tx.Exec(`DELETE FROM task_runs WHERE id IN (
-			SELECT id FROM task_runs WHERE task_id=?
-			ORDER BY (status='running') DESC,id DESC LIMIT -1 OFFSET 100)`, run.TaskID)
 		return err
 	})
 	return lock, err

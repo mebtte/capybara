@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	webdavPath    = sessionPath + "/webdav"
-	rulesSyncPath = proxyPath + "/rules-sync"
-	feedSyncPath  = sessionPath + "/dns-subscriptions/sync"
-	hostsSyncPath = sessionPath + "/hosts/sync"
+	webdavPath      = sessionPath + "/webdav"
+	rulesSyncPath   = proxyPath + "/rules-sync"
+	outletsSyncPath = proxyPath + "/outlets-sync"
+	feedSyncPath    = sessionPath + "/dns-subscriptions/sync"
+	hostsSyncPath   = sessionPath + "/hosts/sync"
 )
 
 func davError(w http.ResponseWriter, err error) {
@@ -83,6 +84,7 @@ func (a *api) webdavSettings(w http.ResponseWriter, r *http.Request) {
 		result, err = a.dav.Configure(r.Context(), action, revision, cfg)
 		if err == nil && action == "save" && result.Revision != revision {
 			a.syncAfterSave(r.Context(), false)
+			a.syncResource(r.Context(), webdav.ProxyOutlets)
 			a.syncAfterSave(r.Context(), true)
 			a.syncResource(r.Context(), webdav.Subscriptions)
 			a.syncResource(r.Context(), webdav.Tasks)
@@ -93,6 +95,19 @@ func (a *api) webdavSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, result)
+}
+
+type syncPlan openwrt.SyncPlan
+
+// 时间和星期只使用结构化字段, 拒绝重复键和遗漏的周日值.
+func (p *syncPlan) UnmarshalJSON(data []byte) error {
+	var day *int
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if !decodeFields(dec, map[string]any{"kind": &p.Kind, "time": &p.Time, "day": &day}) || day == nil {
+		return rulesync.ErrPlan
+	}
+	p.Day = *day
+	return nil
 }
 
 type syncChoices map[string]string
@@ -125,6 +140,8 @@ func (a *api) syncRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	resource := webdav.ProxyRules
 	switch r.URL.Path {
+	case outletsSyncPath:
+		resource = webdav.ProxyOutlets
 	case taskBackupPath:
 		resource = webdav.Tasks
 	case hostsSyncPath:
@@ -136,7 +153,8 @@ func (a *api) syncRequest(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var cmd rulesync.Command
 		var choices syncChoices
-		fields := map[string]any{"action": &cmd.Action, "revision": &cmd.Revision}
+		var plan *syncPlan
+		fields := map[string]any{"action": &cmd.Action, "revision": &cmd.Revision, "plan": &optionalField{&plan}}
 		if resource != webdav.Tasks {
 			fields["choices"] = &choices
 		}
@@ -148,6 +166,7 @@ func (a *api) syncRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cmd.Choices = choices
+		cmd.Plan = (*openwrt.SyncPlan)(plan)
 		if err := a.startSync(w, r, resource, cmd); err != nil {
 			davError(w, err)
 			return

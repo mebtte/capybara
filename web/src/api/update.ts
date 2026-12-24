@@ -7,6 +7,7 @@ const reasons = {
   no_release: "GitHub 暂无正式版本, 请稍后再检查",
   rate_limit: "GitHub 请求次数已达上限, 请稍后重试",
   release: "发布文件或校验信息异常, 请检查 GitHub 发布记录",
+  incompatible: "仅支持从此前发布的最近 30 个正式版直接升级. 请先安装兼容的中间版本",
   conflict: "更新文件已被修改, 已保留相关文件. 请核对后重新检查更新",
   verification: "更新文件校验失败, 请重新下载",
   space: "存储空间不足, 请清理后重新检查更新",
@@ -40,7 +41,10 @@ export interface UpdateStatus {
   requestId?: string;
 }
 
-export function updateError({ reason, requestId, space }: UpdateStatus) {
+export function updateError({ reason, requestId, space, latest }: UpdateStatus) {
+  if (reason === "incompatible") {
+    return withRequestId(`版本不兼容. ${latest ? `${latest} ` : "目标版本"}${reasons.incompatible}`, requestId);
+  }
   if (reason === "space" && space) {
     const required = capacity(space.requiredBytes, Math.ceil);
     const available = capacity(space.availableBytes, Math.floor);
@@ -59,6 +63,7 @@ function validStatus(data: UpdateStatus) {
   if (data.latest !== undefined && !version(data.latest)) return false;
   if (["available", "downloading", "ready", "restarting"].includes(data.state) && !data.latest) return false;
   if (data.state === "failed" && !data.reason) return false;
+  if (data.reason === "incompatible" && data.state !== "failed") return false;
   if (data.reason !== undefined && (typeof data.reason !== "string" || !Object.hasOwn(reasons, data.reason))) return false;
   const { space } = data;
   if (data.reason === "space") {

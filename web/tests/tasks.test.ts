@@ -112,3 +112,23 @@ test("任务列表和操作使用同源请求, 版本过期后保留编号并交
   assert.equal(await taskRequest("history", { id: "" }), null);
   assert.equal(await loadTasks(signal), null);
 });
+
+test("运行日志按任务和编号翻页, 校验返回的任务, 顺序和条数", async t => {
+  const query = { id: reboot.id, before: 42, limit: 2 };
+  const run = { id: 41, taskId: reboot.id, name: reboot.name, trigger: "scheduled", startedAt: snapshot.time,
+    durationMs: 120, status: "success", exitCode: null };
+  let rows = [run, { ...run, id: 16 }];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "/api/session/tasks/history");
+    assert.deepEqual(JSON.parse(String(init.body)), query);
+    return Response.json(rows);
+  });
+  assert.deepEqual(await taskRequest("history", query), rows);
+  for (const invalid of [
+    [{ ...run, taskId: "c".repeat(32) }], [{ ...run, id: 42 }], [run, run],
+    [{ ...run, id: 30 }, run], [run, { ...run, id: 3 }, { ...run, id: 1 }],
+  ]) {
+    rows = invalid;
+    await assert.rejects(taskRequest("history", query), /响应异常/);
+  }
+});

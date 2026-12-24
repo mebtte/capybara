@@ -8,7 +8,7 @@ import (
 	"capybara/internal/layout"
 )
 
-const hookDir = layout.Dir + "/hooks"
+const hookDir = layout.Hooks
 
 type serviceHook struct {
 	name, entry, target string
@@ -68,8 +68,8 @@ func (h serviceHook) content(data string) string {
 	return data
 }
 
-func (h serviceHook) readFrom(path string, mode managedRead) (string, error) {
-	buf, err := readManagedFile(path, mode, 128<<10, func(data []byte) bool {
+func (h serviceHook) readFrom(path string) (string, error) {
+	buf, err := readManagedFile(path, inspectAsset, 128<<10, func(data []byte) bool {
 		switch h.name {
 		case wifiMeterNetPath, wifiMeterKeepPath:
 			return validWiFiMeterAsset(h.name, string(data))
@@ -82,12 +82,12 @@ func (h serviceHook) readFrom(path string, mode managedRead) (string, error) {
 	return string(buf), err
 }
 
-func (h serviceHook) read(mode managedRead) (string, error) {
+func (h serviceHook) read() (string, error) {
 	if h.entry != h.target && !layout.TrustedLink(h.entry, h.target) {
 		if _, err := os.Lstat(h.entry); os.IsNotExist(err) {
 			return "", os.ErrNotExist
 		}
 		return "", os.ErrPermission
 	}
-	return h.readFrom(h.target, mode)
+	return h.readFrom(h.target)
 }

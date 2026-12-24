@@ -12,8 +12,7 @@ import (
 	"capybara/internal/dnsstats/model"
 )
 
-// 分钟数据保留到下次整点归档, 5 分钟数据保留 24 小时, 小时数据用于 7 天和 30 天视图.
-// 同一事务写入三个粒度, 重试覆盖相同时间桶, 查看长周期只读取小时汇总.
+// 复用已有的小时归档汇总自然日, 短期明细仍按原有期限清理.
 const dnsHistorySchema = `
 CREATE TABLE IF NOT EXISTS dns_history (
  step INTEGER NOT NULL CHECK(step IN (60,300,3600)),
@@ -34,7 +33,8 @@ func validDNSBucket(row model.Minute) bool {
 		row.Mapped <= row.Queries-row.Blocked && row.Allowed <= row.Queries-row.Blocked-row.Mapped
 }
 
-func (s *Store) ArchiveDNS(ctx context.Context, until int64, rows []model.Minute) error {
+func (s *Store) ArchiveDNS(ctx context.Context, cutoff time.Time, rows []model.Minute) error {
+	until := cutoff.Unix()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -50,8 +50,9 @@ func (s *Store) ArchiveDNS(ctx context.Context, until int64, rows []model.Minute
 	if err != nil {
 		return err
 	}
-	for _, window := range []struct{ step, keep int64 }{{60, 3600}, {300, 86400}, {3600, 30 * 86400}} {
+	for _, window := range []struct{ step, keep int64 }{{60, 3600}, {300, 86400}, {3600, 90 * 86400}} {
 		bins := map[int64]*model.Minute{}
+		hours := map[int64]bool{}
 		for _, row := range rows {
 			if row.At >= until || row.At < until-window.keep {
 				continue
@@ -60,10 +61,23 @@ func (s *Store) ArchiveDNS(ctx context.Context, until int64, rows []model.Minute
 				return errDNSBucket
 			}
 			at := row.At - row.At%window.step
+			if window.step == 3600 {
+				// 半小时和 45 分钟时区的本地零点落在 UTC 小时内. 分开封存两天的计数和命中来源.
+				hours[at] = true
+				local := time.Unix(row.At, 0).In(cutoff.Location())
+				midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+				at = max(at, midnight.Unix())
+			}
 			if bins[at] == nil {
 				bins[at] = &model.Minute{At: at}
 			}
 			bins[at].Add(row)
+		}
+		// 每次提交完整的 UTC 小时, 重试时同时覆盖该小时可能存在的跨日分段.
+		for hour := range hours {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM dns_history WHERE step=3600 AND at>=? AND at<?", hour, hour+3600); err != nil {
+				return err
+			}
 		}
 		for at, row := range bins {
 			// 压缩前后都按读取上限核对. 任意粒度超限时回滚本轮归档和清理.
@@ -120,7 +134,7 @@ func (s *Store) ReadDNS(ctx context.Context, step, start, until int64, add func(
 		if err := rows.Scan(&at, &data); err != nil {
 			return err
 		}
-		if len(data) == 0 || at%step != 0 {
+		if len(data) == 0 || at%step != 0 && (step != 3600 || at%60 != 0) {
 			damaged = errDNSBucket
 			continue
 		}

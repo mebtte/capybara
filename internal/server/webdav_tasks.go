@@ -16,7 +16,7 @@ type syncTasks struct {
 	mu       sync.Mutex
 	stopping bool
 	wg       sync.WaitGroup
-	workers  [webdav.Tasks + 1]syncWorker
+	workers  [webdav.ResourceCount]syncWorker
 }
 
 type syncWorker struct {
@@ -147,7 +147,7 @@ func (a *api) runSync(ctx context.Context, resource webdav.Resource, work func(c
 		if resource == webdav.Subscriptions && err == nil {
 			a.startPendingDNS(ctx)
 		}
-		if resource == webdav.ProxyRules {
+		if resource == webdav.ProxyRules || resource == webdav.ProxyOutlets {
 			a.proxyResult(err)
 		}
 		if a.dns != nil && a.dns.Pending() {

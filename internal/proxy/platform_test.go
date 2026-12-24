@@ -11,10 +11,7 @@ import (
 
 func TestPlatformAssets(t *testing.T) {
 	root := t.TempDir()
-	files := platformAssets()
-	for i := range files {
-		files[i].path = filepath.Join(root, files[i].path)
-	}
+	files := platformAssetsAt(root)
 	check := func(install bool) {
 		t.Helper()
 		if err := syncPlatformAssets(files, install); err != nil {
@@ -24,11 +21,11 @@ func TestPlatformAssets(t *testing.T) {
 	check(false)
 	check(true)
 	check(true)
-	if err := discard(files[1].path); err != nil {
+	if err := discard(filepath.Join(root, files[1].path)); err != nil {
 		t.Fatal(err)
 	}
 	check(true)
-	altered := files[0].path
+	altered := filepath.Join(root, files[0].path)
 	if err := os.WriteFile(altered, []byte("# admin"), 0600); err != nil {
 		t.Fatal(err)
 	}

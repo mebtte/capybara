@@ -1,15 +1,9 @@
 import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { DnsStats, Point } from "../api/dnsStats";
+import type { DnsStats } from "../api/dnsStats";
+import { firstTrafficDate } from "../api/traffic";
+import { DayPicker } from "../components/DayPicker";
+import { dateTicks } from "../devices/trafficChart";
 import { format, scale, tick, type Metric } from "./metrics";
-
-function stamp(seconds: number, step: number, axis = false) {
-  const d = new Date(seconds * 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const day = pad(d.getMonth() + 1) + "/" + pad(d.getDate());
-  const time = pad(d.getHours()) + ":" + pad(d.getMinutes());
-  if (axis) return step >= 3600 ? day : time;
-  return step === 86400 ? day : day + " " + time;
-}
 
 type Segment = { x: number; y: number }[];
 
@@ -46,7 +40,7 @@ function Line({ values, peak, active }: { values: (number | undefined)[]; peak: 
           );
         })}
       </svg>
-      {segments.filter(s => s.length === 1).map(([p]) => (
+      {segments.flatMap(s => values.length <= 14 || s.length === 1 ? s : []).map(p => (
         <i key={p.x} className="dns-dot" style={{ left: p.x + "%", top: p.y + "%" }} />
       ))}
       {value !== undefined && <i className="dns-dot dns-current" style={{ left: x(active) + "%", top: y(value) + "%" }} />}
@@ -54,32 +48,31 @@ function Line({ values, peak, active }: { values: (number | undefined)[]; peak: 
   );
 }
 
-function Dates({ points, step, count }: { points: Point[]; step: number; count: number }) {
+function Dates({ dates, count }: { dates: string[]; count: number }) {
   return (
     <div className="dns-dates" aria-hidden="true">
-      {Array.from({ length: count }, (_, i) => {
-        const at = Math.round((points.length - 1) * i / (count - 1));
-        return <span key={at} style={{ left: 100 * at / (points.length - 1) + "%" }}>{stamp(points[at].at, step, true)}</span>;
-      })}
+      {dateTicks(dates.length, count).map(i => (
+        <span key={i} style={{ left: 100 * i / (dates.length - 1) + "%" }}>{dates[i].slice(5)}</span>
+      ))}
     </div>
   );
 }
 
-export function Trend({ report: { points, step }, metrics }: { report: DnsStats; metrics: Metric[] }) {
+export function Trend({ report: { points, start }, metrics }: { report: DnsStats; metrics: Metric[] }) {
   const [selected, setSelected] = useState<number>();
   const data = metrics.map(m => points.map(p => p[m.group] ? m.value(p) : undefined));
   const ticks = scale(Math.max(...data.flat().map(n => n ?? 0)), metrics[0].unit);
   const end = points.length - 1;
   const index = points.findIndex(p => p.at === selected);
-  let last = end;
-  while (last > 0 && data.every(list => list[last] === undefined)) last--;
-  const active = index >= 0 ? index : last;
-  const label = stamp(points[active].at, step);
+  // 横轴沿用路由器的自然日, 在其它时区查看也显示同一个日期.
+  const dates = points.map((_, i) => firstTrafficDate(start, points.length - i));
+  const active = index >= 0 ? index : end;
+  const label = dates[active];
   const values = metrics.map((m, i) => m.name + " " + format(data[i][active], m.unit));
   const color = (m: Metric) => m.secondary ? "text-danger" : "text-accent";
 
   function select(i: number) {
-    setSelected(points[Math.min(end, Math.max(0, i))].at);
+    setSelected(i >= end ? undefined : points[Math.max(0, i)].at);
   }
   function key(event: KeyboardEvent) {
     const keys: Record<string, number> = { ArrowLeft: active - 1, ArrowDown: active - 1, ArrowUp: active + 1,
@@ -101,7 +94,7 @@ export function Trend({ report: { points, step }, metrics }: { report: DnsStats;
   return (
     <div className="dns-trend">
       <div className="dns-readout">
-        <time>{label}</time>
+        <DayPicker date={label} index={active} last={end} select={select} />
         {metrics.map((m, i) => <span className={color(m)} key={m.name}>{values[i]}</span>)}
       </div>
       <div className="dns-chart">
@@ -119,12 +112,11 @@ export function Trend({ report: { points, step }, metrics }: { report: DnsStats;
             ))}
           </div>
         </div>
-        <Dates points={points} step={step} count={7} />
-        <Dates points={points} step={step} count={3} />
+        <Dates dates={dates} count={7} />
+        <Dates dates={dates} count={3} />
       </div>
       <p className="text-xs text-muted">
-        按{step === 86400 ? "天" : step === 3600 ? "小时" : step === 60 ? "分钟" : " 5 分钟"}汇总.
-        {points.some(p => !p[metrics[0].group]) && " 空白处缺少采样."} 点选或滑动查看明细.
+        {points.some(p => !p[metrics[0].group]) && "空白处缺少采样. "}点选或横向滑动图表查看单日明细
       </p>
     </div>
   );

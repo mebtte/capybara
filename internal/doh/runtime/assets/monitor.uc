@@ -1,5 +1,5 @@
 const dir = "/var/run/capybara-doh/", statusFile = dir + "health.json";
-const configFile = "/opt/capybara-doh/config.json";
+const configFile = "@doh@/config.json";
 
 function acquire() {
     let lock = fs.open(dir + "lock", "a");

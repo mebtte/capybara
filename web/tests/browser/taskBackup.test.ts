@@ -3,8 +3,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import type { RemoteTask } from "../../src/api/taskBackup.ts";
 import type { Summary } from "../../src/api/tasks.ts";
-import type { SyncStatus } from "../../src/api/webdav.ts";
-import { openRouter } from "./router.ts";
+import { openRouter, syncStatus } from "./router.ts";
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -18,7 +17,7 @@ const preset: RemoteTask = {
   name: "重启路由器", id: "b".repeat(32), action: "reboot", local: false,
   plans: [{ kind: "week", cron: "0 4 * * 1,2,3,4,5" }], revision: "2".repeat(32),
 };
-const idle: SyncStatus = { configured: true, enabled: false, running: false, revision: "3".repeat(32), lastAt: 0, nextAt: 0 };
+const idle = { ...syncStatus("00:07", true), revision: "3".repeat(32) };
 const enabled = { ...idle, revision: "4".repeat(32), deleteRevision: "a".repeat(32),
   enabled: true, lastAt: 1800000000, nextAt: Date.parse("2027-01-16T00:07:00+08:00") / 1000 };
 
@@ -28,6 +27,9 @@ async function open(t: TestContext, width: number) {
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
   await openRouter(page);
+  await page.route("**/api/session/webdav", route => route.fulfill({ json: {
+    revision: idle.revision, address: "https://nas.lan/", username: "", hasPassword: false,
+  } }));
   const state = { backup: idle, local: [] as Summary[], remote: [script, preset], requests: [] as unknown[] };
   await page.route("**/api/session/tasks**", route => {
     const request = route.request();
@@ -36,7 +38,12 @@ async function open(t: TestContext, width: number) {
     if (action === "history") return route.fallback();
     if (request.method() === "POST") state.requests.push([action, request.postDataJSON()]);
     if (action === "backup") {
-      if (request.method() === "POST") state.backup = request.postDataJSON().action === "disable" ? idle : enabled;
+      if (request.method() === "POST") {
+        const { action } = request.postDataJSON();
+        if (action === "enable") state.backup = enabled;
+        if (action === "disable") state.backup = { ...idle, lastAt: state.backup.lastAt };
+        if (action === "sync") state.backup = { ...state.backup, lastAt: enabled.lastAt };
+      }
       return route.fulfill({ json: state.backup });
     }
     if (action === "remote") return route.fulfill({ json: { tasks: state.remote } });
@@ -60,9 +67,11 @@ async function open(t: TestContext, width: number) {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog");
   const panel = page.getByRole("region", { name: "WebDAV 自动备份" });
-  const toggle = panel.locator(".switch__content");
-  await toggle.waitFor();
-  return { page, state, button, dialog, panel, toggle };
+  const more = panel.getByRole("link", { name: "更多配置" });
+  const row = page.getByRole("region", { name: "定时任务", exact: true });
+  const toggle = row.locator(".switch__content");
+  await more.waitFor();
+  return { page, state, button, dialog, panel, row, more, toggle };
 }
 
 async function fits(page: Page) {
@@ -73,13 +82,8 @@ async function fits(page: Page) {
 
 for (const width of [320, 1280]) {
   test(width + "px 逐条核对脚本和重启任务后恢复, 备份开关与删除绑定原版本", async t => {
-    const { page, state, button, dialog, panel, toggle } = await open(t, width);
-    assert.ok(await toggle.evaluate(el => {
-      const control = el.querySelector(".switch__control")!.getBoundingClientRect();
-      const label = el.querySelector(".label")!.getBoundingClientRect();
-      return label.right < control.x && Math.abs(control.y + control.height / 2 - label.y - label.height / 2) <= 1
-        && el.clientHeight >= 40;
-    }));
+    const { page, state, button, dialog, panel, row, more, toggle } = await open(t, width);
+    assert.equal(await panel.locator(".switch__content").count(), 0);
     await button("查看远程").tap();
     await button("Review 检查磁盘").tap();
     assert.equal(await dialog.locator("pre").textContent(), script.code);
@@ -102,17 +106,29 @@ for (const width of [320, 1280]) {
     await button("查看 重启路由器").waitFor();
     await button("关闭").tap();
     await button("编辑 重启路由器").waitFor();
-    assert.equal(await page.getByText("仅手动", { exact: true }).count(), 2);
+    assert.equal(await page.locator(".task-table").getByText("仅手动", { exact: true }).count(), 2);
+    await more.tap();
+    assert.ok(await toggle.evaluate(el => {
+      const control = el.querySelector(".switch__control")!.getBoundingClientRect();
+      const label = el.querySelector(".label")!.getBoundingClientRect();
+      return label.right < control.x && Math.abs(control.y + control.height / 2 - label.y - label.height / 2) <= 1
+        && el.clientHeight >= 40;
+    }));
+    assert.equal(new URL(page.url()).hash, "#sync?task=tasks");
+    assert.equal(await row.getAttribute("data-active"), "true");
+    assert.equal(await button("查看远程").count(), 0);
     await toggle.tap();
     await dialog.getByText(/脚本以明文保存/).waitFor();
-    await dialog.getByText(/每天自动备份一次, 任务变更后立即备份/).waitFor();
+    await dialog.getByText(/立即备份/).waitFor();
     await fits(page);
     await dialog.getByText("取消", { exact: true }).tap();
     assert.equal(state.requests.length, 3);
     await toggle.tap();
     await button("确认开启").tap();
-    await panel.getByText("上次备份").waitFor();
-    await panel.getByText(/每天自动备份一次.*脚本以明文保存/).waitFor();
+    await row.getByText(/2027-01-16 00:07/).waitFor();
+    await fits(page);
+    await page.goBack();
+    await panel.getByText(/上次备份/).waitFor();
     await fits(page);
     await button("立即备份").tap();
     await button("删除 检查磁盘").tap();
@@ -129,9 +145,15 @@ for (const width of [320, 1280]) {
     state.backup = { ...state.backup, revision: "6".repeat(32), cron: "stopped" };
     await button("确认删除").tap();
     await button("删除 检查磁盘").waitFor({ state: "hidden" });
-    await panel.getByText(/cron 未运行/).waitFor();
+    await more.tap();
+    await row.getByText(/cron 未运行/).waitFor();
+    const off = page.waitForResponse(r => r.url().endsWith("/backup") && r.request().method() === "POST");
     await toggle.tap();
-    await panel.getByText("上次备份").waitFor({ state: "hidden" });
+    await off;
+    await page.goBack();
+    await panel.getByText(/上次备份/).waitFor();
+    assert.ok(await button("立即备份").isEnabled());
+    assert.ok(await button("查看远程").isEnabled());
     assert.deepEqual(state.requests, [
       ["remote", {}],
       ...[script, preset].map(({ id, revision }) => ["restore", { id, revision, timezone }]),
@@ -143,6 +165,24 @@ for (const width of [320, 1280]) {
     ]);
   });
 }
+
+test("首次手动备份核对明文提醒, 执行后保留关闭状态和查看远程入口", async t => {
+  const { page, state, button, panel, dialog } = await open(t, 320);
+  await button("立即备份").tap();
+  await dialog.getByText(/脚本以明文保存/).waitFor();
+  await fits(page);
+  await dialog.getByText("取消", { exact: true }).tap();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(state.requests, []);
+  await button("立即备份").tap();
+  await button("确认备份").tap();
+  await dialog.waitFor({ state: "hidden" });
+  await panel.getByText(/2027-01-15/).waitFor();
+  assert.equal(state.backup.enabled, false);
+  await button("查看远程").tap();
+  await button("Review 检查磁盘").waitFor();
+  assert.deepEqual(state.requests, [["backup", { action: "sync", revision: idle.revision }], ["remote", {}]]);
+});
 
 test("远程验证失败重新加载, 过期任务重新核对, 未知预置动作及缺少解释器时提示原因", async t => {
   const { page, button, state, dialog } = await open(t, 320);

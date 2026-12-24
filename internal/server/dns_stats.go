@@ -21,11 +21,11 @@ func (a *api) dnsStatsRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	period := "24h"
+	period := "7d"
 	if len(q) > 0 {
 		period = q.Get("range")
 	}
-	window, ok := dnsstats.Period(period)
+	days, ok := dnsstats.Period(period)
 	if err != nil || !ok || len(q) > 1 || len(q["range"]) > 1 {
 		w.WriteHeader(400)
 		return
@@ -53,16 +53,19 @@ func (a *api) dnsStatsRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, stop := context.WithTimeout(r.Context(), 7*time.Second)
 	defer stop()
+	// 优先使用含夏令时规则的路由器时区. 旧固件回退到流量统计使用的本地时钟.
+	now, _, err := tasks.RouterTime(ctx)
+	if err != nil {
+		now, err = a.router.LocalTime(ctx)
+		if err != nil {
+			dnsError(w, dnsconfig.ErrStorage)
+			return
+		}
+	}
 	revision, enabled, err = a.dns.Enhanced(ctx, revision, enabled)
 	if err != nil {
 		dnsError(w, err)
 		return
 	}
-	now := time.Now()
-	if period == "30d" {
-		if local, _, err := tasks.RouterTime(ctx); err == nil {
-			now = local
-		}
-	}
-	writeJSON(w, a.dnsStats.Report(ctx, a.db, now, window, revision, enabled))
+	writeJSON(w, a.dnsStats.Report(ctx, a.db, now, days, revision, enabled))
 }

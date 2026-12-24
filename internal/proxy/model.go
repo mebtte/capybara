@@ -1,8 +1,10 @@
 // Package proxy 管理 OpenWrt 上独立运行的 Mihomo 和按设备保存的路由策略.
 package proxy
 
+import "capybara/internal/layout"
+
 const (
-	Root       = "/opt/capybara-proxy"
+	Root       = layout.Proxy
 	Home       = Root + "/data"
 	Controller = "127.0.0.1:19091"
 )

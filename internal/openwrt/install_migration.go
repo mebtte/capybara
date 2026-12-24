@@ -42,6 +42,7 @@ func (i serviceInstaller) migrate(ctx context.Context, source *os.File, script s
 		return migrationError(errors.Join(
 			installCheck("migration_directory", filepath.Dir(layout.Init), syncConfigDir(filepath.Dir(init.entry))),
 			installCheck("migration_directory", filepath.Dir(layout.Script), syncConfigDir(filepath.Dir(init.path))),
+			i.migrateServiceDirs(),
 		))
 	}
 	unlock, err := i.lock()
@@ -93,7 +94,26 @@ func (i serviceInstaller) migrate(ctx context.Context, source *os.File, script s
 	if err := i.directories(true); err != nil {
 		return migrationError(err)
 	}
-	return migrationError(i.migrateFiles(&program, &init))
+	if err := i.migrateFiles(&program, &init); err != nil {
+		return migrationError(err)
+	}
+	return migrationError(i.migrateServiceDirs())
+}
+
+// 持有更新锁的服务按目录原子切换. 先完成各个可迁移的目录, 再由各服务在
+// 自己的配置锁内恢复事务和更新脚本. 单个目录冲突时其余服务仍可独立恢复.
+func (i serviceInstaller) migrateServiceDirs() error {
+	var result error
+	for _, name := range []string{layout.DoH, layout.Proxy, layout.DNS} {
+		if err := layout.PrepareService(i.root, name); err != nil {
+			reason := "migration_hooks"
+			if errors.Is(err, os.ErrExist) {
+				reason = "migration_occupied"
+			}
+			result = errors.Join(result, installCheck(reason, name, err))
+		}
+	}
+	return result
 }
 
 // 短暂的设备和存储故障交给调度器. 目录冲突或管理员改动等待核对后重试.

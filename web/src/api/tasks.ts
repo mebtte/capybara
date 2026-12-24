@@ -44,7 +44,7 @@ type Requests = {
   delete: Target & { backupRevision: string };
   run: Target;
   repair: Target;
-  history: { id: string };
+  history: { id: string; before?: number; limit?: number };
   output: { id: string; runId: number };
   preview: { plans: Plan[] };
 };
@@ -73,7 +73,7 @@ function validTime(value: number) {
 }
 
 function validRun(run: Run) {
-  return Number.isSafeInteger(run?.id) && text(run.taskId) && text(run.name) && validTime(run.startedAt)
+  return Number.isSafeInteger(run?.id) && run.id > 0 && text(run.taskId) && text(run.name) && validTime(run.startedAt)
     && ["manual", "scheduled"].includes(run.trigger) && Object.hasOwn(statuses, run.status)
     && (run.durationMs == null || Number.isFinite(run.durationMs)) && (run.exitCode == null || Number.isInteger(run.exitCode));
 }
@@ -104,13 +104,15 @@ export async function loadTasks(signal: AbortSignal) {
   return data;
 }
 
-const valid: { [K in keyof Requests]: (data: Results[K]) => boolean } = {
+const valid: { [K in keyof Requests]: (data: Results[K], body: Requests[K]) => boolean } = {
   detail: task => validSummary(task) && (task.action === "reboot" || typeof task.code === "string") && text(task.timezone),
   save: data => text(data?.id),
   run: validRun,
   repair: result => result === true,
   delete: result => result === true,
-  history: runs => Array.isArray(runs) && runs.every(validRun),
+  history: (runs, { id, before, limit }) => Array.isArray(runs) && runs.length <= (limit ?? (id ? 100 : 30))
+    && runs.every((run, index) => validRun(run) && (!id || run.taskId === id)
+      && run.id < (index ? runs[index - 1].id : before ?? Infinity)),
   output: data => typeof data?.output === "string",
   preview: data => validTime(data?.time) && text(data.timezone) && validNext(data.next),
 };
@@ -131,6 +133,6 @@ export async function taskRequest<K extends keyof Requests>(
   }
   if (!response.ok) throw responseError(response, "tasks");
   const result = response.status === 204 ? true as Results[K] : await readJSON<Results[K]>(response, "tasks");
-  if (!valid[action](result)) throw responseError(response, "tasks", 0);
+  if (!valid[action](result, body)) throw responseError(response, "tasks", 0);
   return result;
 }

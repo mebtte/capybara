@@ -148,7 +148,7 @@ func (a *api) cleanupUpdate(ctx context.Context, retry bool) bool {
 		diagnostics.Info(ctx, "service.cleanup", "recovered")
 	}
 	// 更新记录引用旧路径. 清理成功后在同一把独占锁内首次迁移, 后续重试独立调度.
-	if err == nil && a.migrateInstallation(ctx, false) {
+	if err == nil && a.migrateInstallation(ctx, retry) {
 		a.scheduleRecovery(recoverInstallation)
 	}
 	return err != nil && !blocked
@@ -162,6 +162,17 @@ func (a *api) migrateInstallation(ctx context.Context, retry bool) bool {
 	// 原因和路径作为同一份快照发布. 重查时仅记录新增或变化的冲突代码.
 	issue := openwrt.MigrationProblem(err)
 	previous := a.migrationIssue.Swap(issue)
+	if err == nil && (retry || previous != nil) {
+		// 安装恢复可能刚刚接通原服务目录. 重新处理此前因布局冲突暂停的服务.
+		for id, blocked := range map[recoveryKind]bool{
+			recoverDoH: a.dohBlocked.Load(), recoverProxy: a.proxyBlocked.Load(),
+			recoverDNS: a.dnsBlocked.Load(), recoverSync: a.davBlocked.Load(),
+		} {
+			if blocked {
+				a.scheduleRecovery(id)
+			}
+		}
+	}
 	switch {
 	case issue != nil && (previous == nil || *previous != *issue):
 		diagnostics.Warn(ctx, "service.migration", "skipped", diagnostics.Reason(cmp.Or(issue.Reason, "conflict")))

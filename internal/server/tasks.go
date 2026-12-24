@@ -23,7 +23,7 @@ type taskManager interface {
 	Change(context.Context, openwrt.TaskChange) (string, error)
 	Start(context.Context, string, string) (tasks.Run, error)
 	RebootTask(context.Context, string, string, func() error) error
-	History(context.Context, string, int64) (any, error)
+	History(context.Context, openwrt.TaskHistoryQuery) (any, error)
 	Recover(context.Context) error
 }
 
@@ -95,31 +95,28 @@ func (a *api) taskRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result = map[string]any{"time": now.Unix(), "timezone": zone, "next": next}
-	case "/history", "/output", "/detail":
-		var id *string
-		var runID int64
-		fields := map[string]any{"id": &id}
-		if action == "/output" {
-			fields["runId"] = &runID
-		}
-		if !readObject(w, r, 256, fields) {
+	case "/detail":
+		id, ok := readField(w, r, "id", 256)
+		if !ok {
 			return
 		}
-		if id == nil || !tasks.ValidID(*id) && (action != "/history" || *id != "") || action == "/output" && runID <= 0 {
+		if !tasks.ValidID(id) {
 			w.WriteHeader(400)
 			return
 		}
-		if action == "/detail" {
-			var index openwrt.TaskIndex
-			index, err = m.Index(ctx, *id)
-			if err == nil && len(index.Tasks) == 1 {
-				result = index.Tasks[0]
-			} else if err == nil {
-				err = openwrt.ErrTaskNotFound
-			}
-		} else {
-			result, err = m.History(ctx, *id, runID)
+		var index openwrt.TaskIndex
+		index, err = m.Index(ctx, id)
+		if err == nil && len(index.Tasks) == 1 {
+			result = index.Tasks[0]
+		} else if err == nil {
+			err = openwrt.ErrTaskNotFound
 		}
+	case "/history", "/output":
+		query, ok := readTaskHistory(w, r, action)
+		if !ok {
+			return
+		}
+		result, err = m.History(ctx, query)
 	case "/save", "/delete", "/run", "/repair", "/reboot":
 		a.taskWrite(w, r, action)
 		return
@@ -132,6 +129,43 @@ func (a *api) taskRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, result)
+}
+
+func readTaskHistory(w http.ResponseWriter, r *http.Request, action string) (openwrt.TaskHistoryQuery, bool) {
+	var q openwrt.TaskHistoryQuery
+	var id *string
+	var before *int64
+	var limit *int
+	fields := map[string]any{"id": &id}
+	if action == "/output" {
+		fields["runId"] = &q.RunID
+	} else {
+		fields["before"] = &optionalField{&before}
+		fields["limit"] = &optionalField{&limit}
+	}
+	if !readObject(w, r, 256, fields) {
+		return q, false
+	}
+	// 空 ID 只用于任务首页的固定汇总. 单任务按运行编号翻页, 新增记录时仍能接续上一页.
+	if action == "/history" && id != nil && *id == "" && before == nil && limit == nil {
+		return q, true
+	}
+	if id == nil || !tasks.ValidID(*id) || action == "/output" && q.RunID <= 0 ||
+		before != nil && *before <= 0 || limit != nil && (*limit <= 0 || *limit > tasks.MaxHistoryLimit) {
+		w.WriteHeader(http.StatusBadRequest)
+		return q, false
+	}
+	q.ID = *id
+	if before != nil {
+		q.Before = *before
+	}
+	if action == "/history" {
+		q.Limit = tasks.MaxHistoryLimit
+		if limit != nil {
+			q.Limit = *limit
+		}
+	}
+	return q, true
 }
 
 type taskInput struct {

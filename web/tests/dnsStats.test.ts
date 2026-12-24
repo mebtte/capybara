@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { dnsStats, periods, type Period } from "../src/api/dnsStats.ts";
+import { dnsStats, type Period } from "../src/api/dnsStats.ts";
+import { periods } from "../src/api/trafficPeriods.ts";
 import { SessionError } from "../src/api/session.ts";
 import { dohMetrics, format, ruleMetrics, scale, summary } from "../src/dnsStats/metrics.ts";
 import { dnsReport } from "./dnsStatsFixture.ts";
@@ -19,45 +20,45 @@ test("DNS 统计按时段请求, 空计数补零, 关闭增强统计时清空排
     } else gets.push(range);
     return Response.json(report, { status: 200 });
   });
-  for (const p of Object.keys(periods) as Period[]) {
-    const result = await dnsStats(p, t.signal);
-    assert.equal(result?.points.length, periods[p].size);
+  for (const { days } of periods) {
+    const result = await dnsStats(`${days}d`, t.signal);
+    assert.equal(result?.points.length, days);
     assert.equal(result?.devices.length, 20);
   }
-  assert.deepEqual(gets, ["1h", "24h", "7d", "30d"]);
-  const result = await dnsStats("1h", t.signal, { revision: dnsReport().revision, enhanced: false });
+  assert.deepEqual(gets, ["1d", "3d", "7d", "30d", "90d"]);
+  const result = await dnsStats("3d", t.signal, { revision: dnsReport().revision, enhanced: false });
   assert.deepEqual(result?.domains, []);
   assert.deepEqual(result?.devices, []);
-  await assert.rejects(dnsStats("24h", t.signal, { revision: "stale", enhanced: true }), SessionError);
+  await assert.rejects(dnsStats("7d", t.signal, { revision: "stale", enhanced: true }), SessionError);
   await assert.rejects(dnsStats("all" as Period, t.signal), SessionError);
-  assert.equal(api.mock.callCount(), 5);
-  const empty = dnsReport("1h");
+  assert.equal(api.mock.callCount(), 6);
+  const empty = dnsReport("3d");
   const points = empty.points.map(({ at }) => ({ at, rules: false, doh: false, upstream: false }));
   api.mock.mockImplementation(() => Response.json({ ...empty, points }));
-  assert.equal((await dnsStats("1h", t.signal))?.points[0].queries, 0);
+  assert.equal((await dnsStats("3d", t.signal))?.points[0].queries, 0);
   api.mock.mockImplementation(() => new Response(null, { status: 401 }));
-  assert.equal(await dnsStats("1h", t.signal), null);
+  assert.equal(await dnsStats("3d", t.signal), null);
   api.mock.mockImplementation(() => new Response(null, { status: 412 }));
-  await assert.rejects(dnsStats("1h", t.signal, { revision: empty.revision, enhanced: true }), /另一端/);
+  await assert.rejects(dnsStats("3d", t.signal, { revision: empty.revision, enhanced: true }), /另一端/);
 });
 
 test("拒绝时段错配, 采样缺号, 非法计数和超长排行", async t => {
-  const original = dnsReport("1h", true);
+  const original = dnsReport("3d", true);
   const invalid = [
-    { revision: "" }, { since: -1 }, { step: 300 }, { hits: { ad: -1 } }, { points: [] },
+    { revision: "" }, { start: "2026-12-22T00:00:00+08:00" }, { since: -1 }, { step: 300 }, { hits: { ad: -1 } }, { points: [] },
     { domains: [...original.domains, original.domains[0]] }, { devices: [{ name: "a", count: -1 }] },
-    ...[{ at: original.points[0].at - 1 }, { blocked: 1e7 }, { checks: 1, healthy: 3 }, { rules: 1 }, { latencyCount: -1 }]
+    ...[{ at: original.points[0].at - 1 }, { at: original.points[1].at }, { blocked: 1e7 }, { checks: 1, healthy: 3 }, { rules: 1 }, { latencyCount: -1 }]
       .map(p => ({ points: [{ ...original.points[0], ...p }, ...original.points.slice(1)] })),
   ];
   const api = t.mock.method(globalThis, "fetch");
   for (const change of invalid) {
     api.mock.mockImplementation(() => Response.json({ ...original, ...change }));
-    await assert.rejects(dnsStats("1h", t.signal), /响应异常/);
+    await assert.rejects(dnsStats("3d", t.signal), /响应异常/);
   }
 });
 
 test("可用率, 拦截率和成功探测延迟按采样总数计算, 缺失数据区别于真实零值", () => {
-  const row = dnsReport("1h").points[0];
+  const row = dnsReport("3d").points[0];
   const { coverage, total } = summary([
     { ...row, queries: 100, blocked: 50, checks: 1, healthy: 0, latencyMs: 45, latencyCount: 1, upstream: false },
     { ...row, queries: 900, blocked: 10, checks: 9, healthy: 8, latencyMs: 135, latencyCount: 9, requests: 0 },
@@ -73,4 +74,17 @@ test("可用率, 拦截率和成功探测延迟按采样总数计算, 缺失数�
   assert.equal(format(187, "秒"), "3 分 7 秒");
   assert.deepEqual(scale(0, "%"), [100, 75, 50, 25, 0]);
   for (const n of [0, 1, 6, 50, 101, 4e6]) assert.ok(scale(n, "次")[0] >= n);
+});
+
+test("路由器跨夏令时切换仍按三个自然日读取", async t => {
+  const report = dnsReport("3d");
+  t.mock.method(globalThis, "fetch", async () => Response.json(report));
+  for (const [start, hours] of [["2026-03-09T00:00:00-04:00", 23], ["2026-11-02T00:00:00-05:00", 25]] as const) {
+    report.start = start;
+    const end = Date.parse(start) / 1000;
+    report.points[2].at = end;
+    report.points[1].at = end - hours * 3600;
+    report.points[0].at = report.points[1].at - 86400;
+    assert.equal((await dnsStats("3d", t.signal))?.points.length, 3);
+  }
 });

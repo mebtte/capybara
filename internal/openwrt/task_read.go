@@ -89,29 +89,37 @@ func (m *TaskManager) Index(ctx context.Context, id string) (TaskIndex, error) {
 
 func (m *TaskManager) Clock(ctx context.Context) (time.Time, string, error) { return m.clock(ctx) }
 
+type TaskHistoryQuery struct {
+	ID     string
+	RunID  int64
+	Before int64
+	Limit  int
+}
+
 // 正在清理的已删除任务立即隐藏. 单条输出也同时匹配任务 ID 和记录 ID.
-func (m *TaskManager) History(ctx context.Context, id string, runID int64) (any, error) {
+func (m *TaskManager) History(ctx context.Context, query TaskHistoryQuery) (any, error) {
 	h, release, err := m.acquire(ctx, syscall.LOCK_SH)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if id != "" {
-		e, err := m.readEntry(h.Dir, id)
+	if query.ID != "" {
+		e, err := m.readEntry(h.Dir, query.ID)
 		if err != nil {
 			return nil, err
 		}
 		if e.ID == "" {
 			return nil, ErrTaskNotFound
 		}
+		if query.RunID > 0 {
+			output, err := h.Output(query.ID, query.RunID)
+			return map[string]string{"output": output}, err
+		}
+		return h.ListBefore(query.ID, query.Before, query.Limit)
 	}
-	if runID > 0 {
-		output, err := h.Output(id, runID)
-		return map[string]string{"output": output}, err
-	}
-	runs, err := h.List(id)
-	if err != nil || id != "" {
-		return runs, err
+	runs, err := h.List("")
+	if err != nil {
+		return nil, err
 	}
 	file, err := readCronFile(m.path)
 	if err != nil {

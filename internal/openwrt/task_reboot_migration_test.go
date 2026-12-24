@@ -124,6 +124,7 @@ func TestTaskMigrateRebootConflictAndRollback(t *testing.T) {
 	}
 	checkFailure(file.body+legacy+legacy, ErrCronConflict)
 	checkFailure(file.body+strings.Replace(legacy, scheduledCommand, "/sbin/reboot", 1), ErrCronConflict)
+	checkFailure(file.body+strings.Replace(legacy, scheduledCommand, scheduledCommand+"; echo custom", 1), ErrCronConflict)
 	if len(f.service.changes) != 0 {
 		t.Fatal(f.service.changes)
 	}

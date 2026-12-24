@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"capybara/internal/layout"
-	"capybara/internal/openwrt"
 )
 
 // 在同一个私有临时目录中合并 sysupgrade -b 原生配置和卡皮巴拉快照.
@@ -93,14 +92,8 @@ func copyNative(ctx context.Context, dst *tar.Writer, root, native string, histo
 		return err
 	}
 	defer gz.Close()
-	// 原生清单可能先恢复代理二进制或脚本. 在解包其内容前创建私有目录.
-	for _, item := range []struct{ dir, config string }{{proxyDir, proxyConfig}, {dnsDir, dnsConfig}} {
-		if history[item.config] == nil {
-			continue
-		}
-		if err := dst.WriteHeader(&tar.Header{Name: item.dir[1:] + "/", Typeflag: tar.TypeDir, Mode: 0700}); err != nil {
-			return err
-		}
+	if err := backupServiceDirs(dst, root); err != nil {
+		return err
 	}
 	src := tar.NewReader(gz)
 	entries := make(map[string]string)
@@ -121,7 +114,7 @@ func copyNative(ctx context.Context, dst *tar.Writer, root, native string, histo
 			return os.ErrInvalid
 		}
 		h.Name = filepath.Clean(h.Name)
-		if replacedBySnapshot("/"+h.Name) || history.contains("/"+h.Name) {
+		if serviceDirEntry("/"+h.Name) || replacedBySnapshot("/"+h.Name) || history.contains("/"+h.Name) {
 			continue
 		}
 		if err := dst.WriteHeader(h); err != nil {
@@ -130,7 +123,10 @@ func copyNative(ctx context.Context, dst *tar.Writer, root, native string, histo
 		if _, err := io.Copy(dst, src); err != nil {
 			return err
 		}
-		if h.Typeflag == tar.TypeReg && h.Size > 0 || h.Typeflag == tar.TypeSymlink {
+		if h.Typeflag == tar.TypeLink {
+			// Mihomo 的当前程序与带版本的文件共用 inode, tar 硬链接相对归档根目录.
+			entries["/"+h.Name] = "/" + strings.TrimLeft(h.Linkname, "/")
+		} else if h.Typeflag == tar.TypeReg && h.Size > 0 || h.Typeflag == tar.TypeSymlink {
 			entries["/"+h.Name] = h.Linkname
 		}
 	}
@@ -140,35 +136,4 @@ func copyNative(ctx context.Context, dst *tar.Writer, root, native string, histo
 		return os.ErrInvalid
 	}
 	return checkNative(root, entries)
-}
-
-func checkNative(root string, entries map[string]string) error {
-	for _, name := range []string{"/etc/config/network", "/etc/shadow"} {
-		if target, ok := entries[name]; !ok || target != "" {
-			return os.ErrInvalid
-		}
-	}
-	// DoH, 管理入口, WiFi 统计和限速脚本已由 keep.d 登记. 新布局还需同时保留链接指向的文件.
-	for _, group := range [][]string{openwrt.DoHAssetPaths, openwrt.AccessAssetPaths, openwrt.WiFiMeterAssetPaths, {openwrt.LimitHookPath, openwrt.LimitKeepPath}} {
-		for _, name := range group {
-			if _, err := os.Lstat(filepath.Join(root, name)); os.IsNotExist(err) {
-				continue
-			} else if err != nil {
-				return err
-			}
-			target, ok := entries[name]
-			if !ok {
-				return os.ErrInvalid
-			}
-			if target != "" {
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(filepath.Dir(name), target)
-				}
-				if link, ok := entries[target]; !ok || link != "" {
-					return os.ErrInvalid
-				}
-			}
-		}
-	}
-	return nil
 }

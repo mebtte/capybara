@@ -23,26 +23,42 @@ import (
 
 type davDevice struct {
 	*cleanupRouter
-	enabled  map[bool]bool
+	plans    map[string]openwrt.RuleSyncSchedule
 	failures []error
 	mu       sync.Mutex
 	rules    []proxy.SyncRule
+	outlets  proxy.SyncOutlets
+}
+
+func (d *davDevice) schedule(command string) openwrt.RuleSyncSchedule {
+	s := d.plans[command]
+	if s.Plan.Kind == "" {
+		s.Plan = openwrt.SyncPlan{Kind: "daily", Time: "00:00"}
+	}
+	s.Timezone = "UTC"
+	s.Revision = openwrt.Revision([]any{command, s.Plan, s.Enabled})
+	return s
 }
 
 func (d *davDevice) RuleSyncSchedule(_ context.Context, hosts bool) (openwrt.RuleSyncSchedule, error) {
-	return openwrt.RuleSyncSchedule{Enabled: d.enabled[hosts], Revision: openwrt.Revision([]bool{hosts, d.enabled[hosts]})}, nil
+	if hosts {
+		return d.schedule("sync-hosts"), nil
+	}
+	return d.schedule("sync-rules"), nil
 }
 
-func (d *davDevice) SetRuleSyncSchedule(ctx context.Context, hosts, enable bool, expected string) error {
-	s, _ := d.RuleSyncSchedule(ctx, hosts)
-	if expected != s.Revision {
+func (d *davDevice) SetSyncPlan(_ context.Context, command string, enabled bool, plan openwrt.SyncPlan, expected string) error {
+	if expected != d.schedule(command).Revision {
 		return openwrt.ErrRuleSyncChanged
 	}
-	d.enabled[hosts] = enable
+	d.plans[command] = openwrt.RuleSyncSchedule{Enabled: enabled, Plan: plan}
 	return nil
 }
 
-func (d *davDevice) RuleSyncEnabled(hosts bool) (bool, error) { return d.enabled[hosts], nil }
+func (d *davDevice) RuleSyncEnabled(hosts bool) (bool, error) {
+	s, err := d.RuleSyncSchedule(context.Background(), hosts)
+	return s.Enabled, err
+}
 
 func (d *davDevice) RecoverRuleSyncSchedule(context.Context) error {
 	if len(d.failures) == 0 {
@@ -82,7 +98,7 @@ func newDavAPI(t *testing.T) davAPI {
 		t.Fatal(err)
 	}
 	h, router, cookie := newCleanupAPI(t)
-	d := &davDevice{cleanupRouter: router, enabled: map[bool]bool{}, rules: []proxy.SyncRule{}}
+	d := &davDevice{cleanupRouter: router, plans: map[string]openwrt.RuleSyncSchedule{}, rules: []proxy.SyncRule{}}
 	d.hosts = []openwrt.Host{}
 	h.dav = rulesync.New(root, d, d)
 	h.proxy = &proxyFixture{action: func(q proxy.Command, _ io.Reader, _ func(proxy.Progress)) error {
@@ -144,7 +160,7 @@ func davCommand(action, revision string) string {
 
 func TestWebDAVAuthorization(t *testing.T) {
 	f := newDavAPI(t)
-	for _, path := range []string{webdavPath, rulesSyncPath, hostsSyncPath} {
+	for _, path := range []string{webdavPath, rulesSyncPath, outletsSyncPath, hostsSyncPath} {
 		for _, tc := range []struct {
 			method string
 			cookie *http.Cookie
@@ -175,16 +191,16 @@ func TestWebDAVAuthorization(t *testing.T) {
 	} {
 		f.send(t, webdavPath, body, 400, nil)
 	}
-	for _, path := range []string{rulesSyncPath, hostsSyncPath} {
+	for _, path := range []string{rulesSyncPath, outletsSyncPath, hostsSyncPath} {
 		cmd := davCommand("enable", f.status(t, path, "").Revision)
 		f.send(t, path, cmd, 400, nil)
 	}
-	if len(f.device.enabled) != 0 || f.settings(t, "").Address != "" {
+	if len(f.device.plans) != 0 || f.settings(t, "").Address != "" {
 		t.Fatal("invalid input changed settings")
 	}
 	f.settings(t, save)
 	choice := `"` + rev + `":"local"`
-	for _, path := range []string{rulesSyncPath, hostsSyncPath} {
+	for _, path := range []string{rulesSyncPath, outletsSyncPath, hostsSyncPath} {
 		cmd := davCommand("resolve", f.status(t, path, "").Revision)
 		for _, choices := range []string{"null", "[]", `{"bad":"local"}`, `{"` + rev + `":"both"}`, "{" + choice + "," + choice + "}"} {
 			f.send(t, path, strings.Replace(cmd, "{}", choices, 1), 400, nil)

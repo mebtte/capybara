@@ -25,7 +25,19 @@ const (
 )
 
 func (m *Manager) path(name string) string { return filepath.Join(m.root, name) }
+
+// 旧目录迁移期间, cron 和面板都应继续保护旧配置中的出口引用, 避免另建空目录.
+func (m *Manager) checkRoot() error {
+	if m.root == Root && layout.CheckService("/", Root) != nil {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (m *Manager) lock(name string) (func(), error) {
+	if err := m.checkRoot(); err != nil {
+		return nil, err
+	}
 	if !layout.TrustedDir(filepath.Dir(m.root)) {
 		return nil, ErrStorage
 	}
@@ -159,6 +171,9 @@ func (m *Manager) load() (config, error) {
 
 // 引用检查在代理锁内完成, 始终保护可以恢复到的两个版本.
 func (m *Manager) UsesOutlet(id string) (bool, error) {
+	if err := m.checkRoot(); err != nil {
+		return false, err
+	}
 	var t transaction
 	if ok, err := m.read(journalFile, &t); err != nil {
 		return false, err

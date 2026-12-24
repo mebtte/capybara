@@ -145,7 +145,14 @@ func (a *api) recoverDNS(ctx context.Context) bool {
 	if a.dns == nil {
 		return false
 	}
-	err := a.dns.Recover(ctx)
+	var err error
+	if _, native := a.router.(*openwrt.Client); native {
+		// 停用的规则服务也可能留有旧启动脚本和固件保留清单.
+		err = platform.Migrate("/")
+	}
+	if err == nil {
+		err = a.dns.Recover(ctx)
+	}
 	blocked := errors.Is(err, dnsconfig.ErrConflict) || errors.Is(err, openwrt.ErrCronConflict) || errors.Is(err, platform.ErrConflict)
 	a.dnsBlocked.Store(blocked)
 	return err != nil && !blocked

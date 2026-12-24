@@ -197,3 +197,39 @@ func TestRecoveryInstallationReasonChange(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// 上次启动可能因升级清理中断而仍在使用旧目录. 成功重试后仅唤醒此前
+// 需要重新核对的服务, 保留无关的人工冲突和正常运行的服务.
+func TestRecoveryInstallationRechecksServices(t *testing.T) {
+	for _, id := range []recoveryKind{recoverUpdate, recoverInstallation} {
+		t.Run(recoveryNames[id], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := &api{}
+				defer h.recovery.stop()
+				h.runtime.FinishUpdate = func() error { return nil }
+				h.runtime.MigrateInstallation = func(context.Context) error { return nil }
+				h.dohBlocked.Store(true)
+				h.proxyBlocked.Store(true)
+				h.dnsBlocked.Store(true)
+				h.davBlocked.Store(true)
+				h.tasksBlocked.Store(true)
+				if h.retryRecovery(t.Context(), id) {
+					t.Fatal("unexpected installation retry")
+				}
+				tasks := h.recoveryStatus().Tasks
+				if len(tasks) != 5 {
+					t.Fatal(tasks)
+				}
+				for _, task := range tasks {
+					want := "waiting"
+					if task.ID == "tasks" {
+						want = "blocked"
+					}
+					if task.State != want {
+						t.Fatal(tasks)
+					}
+				}
+			})
+		})
+	}
+}

@@ -44,6 +44,23 @@ async function open(t: TestContext, width: number) {
 }
 
 for (const width of [320, 1280]) {
+  test(`${width}px 版本不兼容时显示升级范围, 仅可重新检查`, async t => {
+    const { page, row, visit, writes, layout } = await open(t, width);
+    const idle = { current: "1.0.0", supported: true, state: "idle" };
+    await page.route("**/api/session/update", route => {
+      if (route.request().method() === "GET") return route.fulfill({ json: idle });
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({ status: 202, json: { ...idle, latest: "1.0.31", state: "failed", reason: "incompatible" } });
+    });
+    await visit();
+    await row.getByRole("button", { name: "检查更新" }).tap();
+    await row.getByRole("button", { name: "重新检查" }).waitFor();
+    assert.match(await row.getByRole("status").innerText(), /1\.0\.0\s*版本不兼容.*1\.0\.31.*最近 30 个正式版.*中间版本/);
+    assert.equal(await row.getByRole("button", { name: /下载更新|重启更新/ }).count(), 0);
+    assert.deepEqual(writes, [{ action: "check" }]);
+    await layout();
+  });
+
   test(`${width}px 开发版保留更新出口设置, 正式版可打开重启确认框`, async t => {
     const { page, row, visit } = await open(t, width);
     const methods: string[] = [];
@@ -127,6 +144,24 @@ for (const width of [320, 1280]) {
     assert.ok(await dialog.getByRole("button", { name: "删除" }).isDisabled());
   });
 }
+
+test("另一端检查到不兼容的新版时, 旧页面下载冲突后显示最新版本和升级建议", async t => {
+  const { page, row, visit, writes } = await open(t, 390);
+  const available = { current: "1.0.0", supported: true, state: "available", latest: "1.0.30" };
+  await page.route("**/api/session/update", route => {
+    if (route.request().method() === "POST") {
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({ status: 409 });
+    }
+    return route.fulfill({ json: writes.length === 0 ? available :
+      { ...available, state: "failed", reason: "incompatible", latest: "1.0.31" } });
+  });
+  await visit();
+  await row.getByRole("button", { name: "下载更新" }).tap();
+  await row.getByRole("alert").filter({ hasText: /版本不兼容.*1\.0\.31.*中间版本/ }).waitFor();
+  assert.equal(await row.getByRole("button", { name: /下载更新|重启更新/ }).count(), 0);
+  assert.deepEqual(writes, [{ action: "download", version: "1.0.30" }]);
+});
 
 test("开发版可保存更新出口, 过期配置回读后可切换为直连", async t => {
   const { page, row, visit, button, state, writes, choose, layout } = await open(t, 320);

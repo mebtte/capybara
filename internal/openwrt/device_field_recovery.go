@@ -26,7 +26,7 @@ func (f deviceField[R]) begin(change deviceChange[R]) error {
 
 func (f deviceField[R]) readChange(path string) (*deviceChange[R], error) {
 	var change deviceChange[R]
-	_, err := readManagedFile(path, recoverPrivateRecord, 4096, func(raw []byte) bool {
+	_, err := readManagedFile(path, inspectPrivateRecord, 4096, func(raw []byte) bool {
 		if json.Unmarshal(raw, &change) != nil || change.MAC == "" || DeviceMAC(change.MAC) != change.MAC ||
 			!change.Before.valid() || change.Before == change.After || !change.Before.canSet(change.After) {
 			return false

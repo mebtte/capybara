@@ -1,0 +1,38 @@
+.sync-jobs {
+  container: sync-jobs / inline-size;
+  padding: 24px 26px;
+  @apply gap-3 text-sm wrap-anywhere;
+}
+.sync-row { @apply flex flex-col gap-2 border-t border-separator pt-4; }
+.sync-row + .sync-row { margin-top: 4px; }
+.sync-summary { display: grid; grid-template-columns: 8rem 1fr auto; gap: 12px; align-items: center; }
+.sync-name { @apply flex flex-col items-start gap-1; }
+.sync-values { display: grid; grid-template-columns: 0.9fr 1fr 1fr; gap: 12px; }
+.sync-values dt { @apply mb-1 text-muted; }
+.sync-actions { @apply flex flex-wrap items-center gap-2; }
+.sync-actions .link { @apply inline-flex min-h-10 items-center gap-1 text-sm whitespace-nowrap text-accent; }
+.sync-actions .link svg { @apply size-4; }
+.sync-row, #sync-webdav { scroll-margin-top: calc(var(--header-height) + var(--safe-top) + 12px); }
+.sync-row[data-active=true] h3 { @apply text-accent; }
+.sync-row[data-active=true] h3::before {
+  content: "";
+  @apply mr-2 inline-block h-4 w-1 rounded-full bg-accent align-middle;
+}
+#sync-webdav[data-active=true] { outline: 2px solid var(--accent); }
+@container sync-jobs (max-width: 750px) {
+  .sync-summary { grid-template-columns: minmax(0, 1fr) auto; }
+  .sync-name { @apply col-span-full flex-row flex-wrap items-center justify-between gap-2; }
+  .sync-row { padding-top: 12px; }
+}
+@container sync-jobs (max-width: 620px) {
+  .sync-summary { grid-template-columns: minmax(0, 1fr); }
+}
+@container sync-jobs (max-width: 480px) {
+  .sync-values { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .sync-values > div { @apply flex items-center justify-between gap-2; }
+  .sync-values dt { @apply mb-0 shrink-0; }
+}
+@media (max-width: 680px) {
+  .sync-jobs { padding: 18px 16px; }
+  .sync-actions .button { padding-inline: 8px; }
+}

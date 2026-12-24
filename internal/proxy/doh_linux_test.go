@@ -16,6 +16,7 @@ import (
 
 	"capybara/internal/dnsstats/model"
 	"capybara/internal/doh"
+	"capybara/internal/layout"
 	"capybara/internal/proxy/dnsrelay"
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -46,10 +47,17 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := filepath.Join(dir, "capybara-proxy")
-	dns := filepath.Join(dir, "capybara-doh")
-	if directory(root) != nil || directory(dns) != nil || seedRules(root) != nil {
-		t.Fatal("failed to prepare test")
+	root := filepath.Join(dir, Root)
+	dns := filepath.Join(dir, layout.DoH)
+	proxyRun := filepath.Join(dir, runDir)
+	dohRun := filepath.Join(dir, "/var/run/capybara-doh")
+	for _, path := range []string{root, dns, proxyRun, dohRun} {
+		if err := directory(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := seedRules(root); err != nil {
+		t.Fatal(err)
 	}
 	write := func(path string, value any) {
 		t.Helper()
@@ -76,9 +84,9 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 		rule["type"] = "file"
 		delete(rule, "url")
 	}
-	write(root+"/dns.json", coreMap{"secret": c.Secret})
-	write(root+"/applied", "v1")
-	write(dns+"/active", 1)
+	write(proxyRun+"/dns.json", coreMap{"secret": c.Secret})
+	write(proxyRun+"/applied", "v1")
+	write(dohRun+"/active", 1)
 	config := doh.Default()
 	config.Enabled = true
 	config.Providers = config.Providers[:2]
@@ -92,7 +100,7 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 	publish("first")
 	checkCounters := func(generation string, queries, failures uint64) {
 		t.Helper()
-		conn, err := net.DialTimeout("unix", root+"/"+model.RelaySocket, time.Second)
+		conn, err := net.DialTimeout("unix", proxyRun+"/"+model.RelaySocket, time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +114,7 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 		}
 	}
 	done := make(chan error, 1)
-	go func() { done <- dnsrelay.RunAt(ctx, root, root) }()
+	go func() { done <- dnsrelay.RunAt(ctx, root, proxyRun) }()
 	t.Cleanup(func() {
 		if err := <-done; err != nil {
 			t.Error(err)
@@ -158,7 +166,7 @@ exec "$CAPYBARA_DOH_TEST_BIN" -test.run '^TestPlatformSystemDoH$' -test.v`)
 	cfg["proxy-groups"] = runtimeTemplate(t, c)["proxy-groups"]
 	writeRuntime(t, root, cfg)
 	reloadLocalCore(ctx, t, api)
-	write(root+"/applied", "v2")
+	write(proxyRun+"/applied", "v2")
 	checkSystemQuery(t, "udp", addr, 0)
 	config.Providers[1].Target = first
 	publish("last")

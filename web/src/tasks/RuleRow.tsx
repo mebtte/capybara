@@ -2,11 +2,10 @@ import { Button, Input, Label, Switch, ToggleButton } from "@heroui/react";
 import { frequencies } from "../api/tasks";
 import { Icon } from "../components/Icon";
 import { Choice } from "./Choice";
-import { dayOrder, encode, intervals, pad, toggle, weekdays, type Rule } from "./plans";
+import { dayOrder, encode, intervals, minutes, pad, toggle, weekdays, type Rule } from "./plans";
 
 const steps = Object.fromEntries(intervals.map(n => [n, n + " 分钟"]));
 const dates = Object.fromEntries(Array.from({ length: 31 }, (_, n) => [n + 1, `${n + 1} 日`]));
-const minutes = Object.fromEntries(Array.from({ length: 60 }, (_, n) => [n, `第 ${pad(n)} 分`]));
 
 interface Props {
   rule: Rule;

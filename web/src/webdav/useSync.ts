@@ -59,19 +59,20 @@ export function useSync({ resource, revision, busy, onChange, reload }: SyncProp
   }, [resource, revision, busy, sending, attempt, onChange, reload]);
 
   const locked = busy || !!sending || !!status?.running || !!loadError;
-  async function submit(action: SyncCommand["action"], snapshot: SyncStatus, choices: SyncCommand["choices"] = {}) {
+  async function submit(action: SyncCommand["action"], snapshot: SyncStatus,
+    choices: SyncCommand["choices"] = {}, plan?: SyncCommand["plan"]) {
     if (posting.current || locked) return false;
     posting.current = true;
     pending.current?.abort();
     setSending(action);
     setError("");
     try {
-      const next = await changeSync(resource, { action, revision: snapshot.revision, choices });
+      const next = await changeSync(resource, { action, revision: snapshot.revision, choices, plan });
       if (!next) onChange(null);
       else {
         previous.current = next;
         setStatus(next);
-        if (!next.running && action !== "disable") reload?.();
+        if (!next.running && action !== "disable" && action !== "schedule") reload?.();
       }
       return true;
     } catch (cause) {
@@ -88,7 +89,13 @@ export function useSync({ resource, revision, busy, onChange, reload }: SyncProp
     }
   }
   return {
+    resource, label: resource === "tasks" ? "备份" : "同步", onChange,
     status, locked, sending, error, loadError, submit,
+    // 计划冲突只阻止修改计划. 手动执行独立于 cron, 恢复中的任务等结果确认后再操作.
+    manualLocked: locked || status?.cron === "pending",
+    waiting: status?.cron === "pending" || status?.cron === "conflict",
     clearError: () => setError(""), retry: () => setAttempt(n => n + 1),
   };
 }
+
+export type Sync = ReturnType<typeof useSync>;

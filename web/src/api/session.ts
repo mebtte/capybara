@@ -72,7 +72,7 @@ type SystemSettings = {
 };
 type Endpoint = "/api/session" | "/api/session/proxy" | TaskEndpoint | keyof SystemSettings
   | `/api/session/proxy-traffic?${string}`
-  | "/api/session/webdav" | "/api/session/proxy/rules-sync" | "/api/session/hosts/sync"
+  | "/api/session/webdav" | "/api/session/proxy/rules-sync" | "/api/session/proxy/outlets-sync" | "/api/session/hosts/sync"
   | "/api/session/dns-rules" | `/api/session/dns-rules/lookup?name=${string}` | "/api/session/dns-subscriptions/sync"
   | `/api/session/dns-stats?range=${string}`
   | "/api/session/doh" | "/api/session/doh/setup" | "/api/session/doh/test"

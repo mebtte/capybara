@@ -49,8 +49,9 @@ func (c *Client) activateDoH(ctx context.Context, from, to dohImage, rollback bo
 	}
 	if !to.Running {
 		// 升级后初始化脚本可能缺失. 补齐受管入口再撤销残留的开机链接和运行实例.
-		if to.Files[dohService] != "" && from.Files[dohService] == "" {
-			if err := c.dohPublish(dohService, "", to.Files[dohService]); err != nil {
+		_, entryErr := os.Stat(c.dohPath(dohService))
+		if to.Files[dohService] != "" && (from.Files[dohService] == "" || os.IsNotExist(entryErr)) {
+			if err := c.dohPublish(dohService, from.Files[dohService], to.Files[dohService]); err != nil {
 				return err
 			}
 		}

@@ -5,13 +5,16 @@ import (
 	"errors"
 	"time"
 
+	"capybara/internal/openwrt"
 	"capybara/internal/webdav"
 )
 
 type Command struct {
-	Action   string
-	Revision string
-	Choices  map[string]string
+	Action     string
+	Revision   string
+	Choices    map[string]string
+	Plan       *openwrt.SyncPlan
+	manualOnly bool
 }
 
 // 自动任务与用户操作共用进程锁. 取得锁后再次核对计划, 避免执行已经关闭的计划.
@@ -38,8 +41,8 @@ func (j Job) run(ctx context.Context, cmd Command) error {
 		return err
 	}
 	err = j.sync(ctx, c, &s, cmd)
-	if j.backup {
-		s.TaskRetry = webdav.Retryable(err) || s.Owner != "" || errors.Is(err, ErrStorage)
+	if j.resource == webdav.Tasks {
+		s.TaskRetry = !cmd.manualOnly && (webdav.Retryable(err) || s.Owner != "" || errors.Is(err, ErrStorage))
 	}
 	s.Error = ""
 	if err != nil {
@@ -66,8 +69,8 @@ func (j Job) sync(ctx context.Context, c settings, s *saved, cmd Command) error 
 		}
 		s.Verified, s.LockMethod = c.Revision, method
 	}
-	if j.backup {
-		return j.backupTasks(ctx, c, s)
+	if j.resource == webdav.Tasks {
+		return j.backupTasks(ctx, c, s, !cmd.manualOnly)
 	}
 	for range 4 {
 		data, etag, err := j.readRemote(ctx, c.Config, s.LockMethod != "")
@@ -145,7 +148,7 @@ func (j Job) sync(ctx context.Context, c settings, s *saved, cmd Command) error 
 func (j Job) compare(s *saved, cmd Command, local []item, revision string, remote []item, etag string) ([]item, error) {
 	if local == nil {
 		if len(s.Base) > 0 || len(s.Upload) > 0 {
-			if j.feeds {
+			if j.resource == webdav.Subscriptions {
 				return nil, errors.New("本机域名订阅配置文件缺失, 请恢复后同步")
 			}
 			return nil, errors.New("本机代理配置文件缺失, 请恢复后同步")

@@ -1,6 +1,6 @@
-import { Button } from "@heroui/react";
 import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import { confirmedTraffic, formatBytes, type DailyTraffic } from "../api/traffic";
+import { DayPicker } from "../components/DayPicker";
 import { Icon } from "../components/Icon";
 import { chartDays, chartScale, dateTicks, totalTrend, type ChartDay } from "./trafficChart";
 
@@ -103,13 +103,7 @@ export function TrafficDaily({ rows, legacyUntil, selection }: Props) {
       {!selection && <div className="traffic-day-heading">
         <h3 className="font-semibold">{legacy ? "旧周期流量" : "每日流量"}</h3>
         {partial && <span className="text-xs text-muted">已确认部分</span>}
-        <div className="traffic-day-picker">
-          <Button size="sm" variant="ghost" isIconOnly aria-label="前一天" isDisabled={current === 0}
-            onPress={() => select(current - 1)}><Icon name="chevron" /></Button>
-          <time dateTime={day.date}>{day.date}</time>
-          <Button size="sm" variant="ghost" isIconOnly aria-label="后一天" isDisabled={current === last}
-            onPress={() => select(current + 1)}><Icon name="chevron" /></Button>
-        </div>
+        <DayPicker date={day.date} index={current} last={last} select={select} />
         <dl className="traffic-legend" aria-live="polite" aria-atomic="true">
           {values.map(({ name, series, value }) => (
             <div key={series}>
