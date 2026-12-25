@@ -1,3 +1,4 @@
+import { compactChoices } from "./compactChoices.ts";
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -60,7 +61,7 @@ for (const width of [320, 390, 1280]) {
       assert.equal(await menu.getByText("概览").getAttribute("aria-current"), "page");
     }
     await layout();
-    assert.equal(await button("近7天").getAttribute("aria-pressed"), "true");
+    await compactChoices(page).selected("近7天");
     assert.deepEqual(await totals.allTextContents(), ["19.22 GB", "2.75 GB", "21.97 GB"]);
     assert.equal(await list("设备").getByRole("button").count(), 4);
     const slider = page.getByRole("slider", { name: "每日流量" });
@@ -94,11 +95,11 @@ for (const width of [320, 390, 1280]) {
     await list("功能").getByText("节点测速及未归属流量").waitFor();
     await page.getByText(/首次同步前/).waitFor();
     assert.equal(await list("功能").getByRole("listitem").count(), 4);
-    await button("近90天").tap();
+    await compactChoices(page).choose("近90天");
     await list("功能").waitFor();
     assert.equal(await page.locator(".traffic-bar").count(), 90);
     await layout();
-    await button("当天").tap();
+    await compactChoices(page).choose("当天");
     await slider.waitFor({ state: "hidden" });
     await list("功能").waitFor();
     await layout();
@@ -175,7 +176,7 @@ test("服务状态较慢时历史先显示, 安装入口排在图表前, 从菜�
   });
   await visit("proxy?days=3&source=capybara");
   await list("功能").waitFor();
-  assert.equal(await button("近3天").getAttribute("aria-pressed"), "true");
+  await compactChoices(page).selected("近3天");
   service.resolve();
   await button("安装并启用").waitFor();
   await anchored();
@@ -185,7 +186,7 @@ test("服务状态较慢时历史先显示, 安装入口排在图表前, 从菜�
   await list("设备").waitFor();
   assert.equal(new URL(page.url()).hash, "#proxy");
   assert.equal(await page.evaluate(() => scrollY), 0);
-  assert.equal(await button("近7天").getAttribute("aria-pressed"), "true");
+  await compactChoices(page).selected("近7天");
   assert.equal(await page.locator(".usage-scope").count(), 0);
 });
 
@@ -257,14 +258,14 @@ test("代理流量快速切换时段后使用最新排行, 跨日过期的链接
   assert.equal(new URL(page.url()).hash, "#proxy?days=7&date=2026-12-13");
   await button("查看近7天").tap();
   await list("设备").waitFor();
-  await button("近3天").tap();
+  await compactChoices(page).choose("近3天");
   await started.promise;
-  await button("近30天").tap();
+  await compactChoices(page).choose("近30天");
   await list("设备").waitFor();
   delayed.resolve();
   const device = list("设备").getByText(renamed, { exact: true });
   await device.waitFor();
-  assert.equal(await button("近30天").getAttribute("aria-pressed"), "true");
+  await compactChoices(page).selected("近30天");
   assert.equal(await page.locator(".traffic-bar").count(), 30);
   assert.equal(await page.getByText("过期结果").count(), 0);
   await layout();

@@ -33,6 +33,10 @@
   .traffic-totals .traffic-range .button { @apply rounded-full px-1; flex: 1 0 28%; }
   .traffic-totals .traffic-range:has(> :last-child:nth-child(4)) .button { flex-basis: 40%; }
   .traffic-values { grid-column: 1 / -1; }
+  /* 下拉范围放在标题旁, 重置动作在统计说明旁单独排列. */
+  .traffic-section.traffic-totals:has(.traffic-range-menu-button) { display: block; }
+  .traffic-section.traffic-totals:has(.traffic-range-menu-button) :is(.traffic-heading, .traffic-footer) { display: flex; }
+  .traffic-section.traffic-totals:has(.traffic-range-menu-button) .traffic-caption { margin-top: 0; }
 }
 @container (max-width: 345px) {
   .traffic-values { display: grid; gap: 8px; }

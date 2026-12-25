@@ -64,25 +64,26 @@ type router interface {
 }
 
 type api struct {
-	dns          *dnsconfig.Manager
-	dnsStats     dnsstats.Collector
-	dnsTask      dnsTask
-	dnsBlocked   atomic.Bool
-	dohTask      dohTask
-	dohBlocked   atomic.Bool
-	testingDoH   atomic.Bool
-	proxy        proxyManager
-	proxyReads   proxyTrafficReads
-	proxyTask    proxyTask
-	dav          *rulesync.Manager
-	davTasks     syncTasks
-	davBlocked   atomic.Bool
-	proxyBlocked atomic.Bool
-	tasksBlocked atomic.Bool
-	logs         *diagnostics.Service
-	readLogs     logReader
-	reading      chan struct{}
-	repeats      repeats
+	dns                  *dnsconfig.Manager
+	dnsStats             dnsstats.Collector
+	dnsTask              dnsTask
+	dnsBlocked           atomic.Bool
+	dohTask              dohTask
+	dohBlocked           atomic.Bool
+	testingDoH           atomic.Bool
+	proxy                proxyManager
+	proxyReads           proxyTrafficReads
+	proxyTask            proxyTask
+	dav                  *rulesync.Manager
+	davTasks             syncTasks
+	davBlocked           atomic.Bool
+	proxyBlocked         atomic.Bool
+	tasksBlocked         atomic.Bool
+	statusHistoryBlocked atomic.Bool
+	logs                 *diagnostics.Service
+	readLogs             logReader
+	reading              chan struct{}
+	repeats              repeats
 	http.Handler
 	runtime           Runtime
 	updates           updateTask
@@ -160,6 +161,7 @@ func NewWithRuntime(client router, web fs.FS, db *store.Store, rt Runtime) Handl
 	mux.Handle(taskRemotePath, origin.Handler(http.HandlerFunc(a.taskRemote)))
 	mux.Handle(taskRestorePath, origin.Handler(http.HandlerFunc(a.taskRemote)))
 	mux.Handle(sessionPath+"/power-history", origin.Handler(http.HandlerFunc(a.powerHistory)))
+	mux.Handle(sessionPath+"/status-history", origin.Handler(http.HandlerFunc(a.statusHistory)))
 	mux.Handle(sessionPath+"/timezone", origin.Handler(a.setting(a.timezone)))
 	mux.Handle(sessionPath+"/hosts", origin.Handler(a.setting(a.hosts)))
 	mux.Handle(dnsStatsPath, origin.Handler(http.HandlerFunc(a.dnsStatsRequest)))

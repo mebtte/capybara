@@ -60,6 +60,9 @@ func (a *api) recoveryStatus() recoveryReport {
 	if a.cleanupBlocked.Load() && states[recoverDeviceCleanup] == "" {
 		states[recoverDeviceCleanup] = "blocked"
 	}
+	if a.statusHistoryBlocked.Load() && states[recoverStatusHistory] == "" {
+		states[recoverStatusHistory] = "blocked"
+	}
 	if a.runtime.WiFiRecoveryStatus != nil && states[recoverWiFi] != "running" {
 		switch a.runtime.WiFiRecoveryStatus() {
 		case openwrt.WiFiBlocked:

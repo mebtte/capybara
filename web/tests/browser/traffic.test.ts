@@ -1,3 +1,4 @@
+import { compactChoices } from "./compactChoices.ts";
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -51,7 +52,7 @@ for (const width of [320, 1280]) {
       return Math.abs(icon.top + icon.height / 2 - line) <= 1;
     }));
 
-    await button("近3天").tap();
+    await compactChoices(page).choose("近3天");
     await page.getByText("9 KB", { exact: true }).waitFor();
     await button("重置流量统计").tap();
     await page.getByRole("dialog").getByText("取消", { exact: true }).tap();
@@ -59,7 +60,7 @@ for (const width of [320, 1280]) {
     recovered = true;
     await warning.waitFor({ state: "detached" });
     await page.getByText("0 B/s").first().waitFor();
-    assert.equal(await button("近3天").getAttribute("aria-pressed"), "true");
+    await compactChoices(page).selected("近3天");
     assert.ok(await button("重置流量统计").isEnabled());
   });
 
@@ -93,12 +94,12 @@ for (const width of [320, 1280]) {
     const storage = page.getByRole("status").filter({ hasText: "流量存储提醒" });
     await warning.getByText(/自动重试/).first().waitFor();
     await storage.waitFor();
-    await button("近3天").tap();
+    await compactChoices(page).choose("近3天");
     await page.getByText("9 KB", { exact: true }).waitFor();
     await page.getByText("0 B/s").first().waitFor();
     const checkTraffic = async () => {
       assert.ok(await page.locator(".device-details").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-      assert.equal(await button("近3天").getAttribute("aria-pressed"), "true");
+      await compactChoices(page).selected("近3天");
       assert.ok(await page.getByText("9 KB", { exact: true }).isVisible());
       assert.ok(await page.getByText("0 B/s").first().isVisible());
       assert.ok(await storage.isVisible());
@@ -227,17 +228,17 @@ for (const width of [320, 390, 1280]) {
     const chart = page.getByRole("slider", { name: "每日流量" });
     const bars = page.locator(".traffic-daily .traffic-bar");
     const selected = () => page.locator(".traffic-daily time[datetime]").getAttribute("datetime");
-    const ranges = page.locator(".traffic-range button");
+    const ranges = page.locator(".traffic-range button,.traffic-range-menu-button");
     await ranges.first().waitFor();
-    assert.deepEqual(await ranges.allTextContents(), ["当天", "近3天", "近7天", "近30天", "近90天"]);
-    assert.equal(await button("近7天").getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await compactChoices(page).names(), ["当天", "近3天", "近7天", "近30天", "近90天"]);
+    await compactChoices(page).selected("近7天");
     assert.deepEqual(await page.locator(".traffic-totals dd").allTextContents(), ["14 KB", "7 KB", "21 KB"]);
     assert.equal(await bars.count(), 7);
-    for (const [index, days] of [1, 3, 7, 30, 90].entries()) {
-      const range = ranges.nth(index);
-      await range.tap();
+    for (const days of [1, 3, 7, 30, 90]) {
+      const name = days === 1 ? "当天" : "近" + days + "天";
+      await compactChoices(page).choose(name);
       await page.locator(".traffic-totals dd").getByText(3 * days + " KB", { exact: true }).waitFor();
-      assert.equal(await range.getAttribute("aria-pressed"), "true");
+      await compactChoices(page).selected(name);
       assert.equal(await chart.count(), days === 1 ? 0 : 1);
       if (days > 1) {
         assert.deepEqual(await bars.evaluateAll(items => items.map(el => el.getAttribute("data-date"))),
@@ -273,7 +274,7 @@ for (const width of [320, 390, 1280]) {
     assert.ok(await button("后一天").isDisabled());
     await chart.press("ArrowLeft");
     assert.equal(await selected(), trafficSample.daily[1].date);
-    await button("近3天").tap();
+    await compactChoices(page).choose("近3天");
     assert.equal(await selected(), trafficSample.daily[0].date);
     await chart.tap();
     assert.equal(await selected(), trafficSample.daily[1].date);
@@ -314,7 +315,7 @@ test("自然日缺档时设备保持速率采样, 旧周期仅在选中旧记录
   await totals.getByText(/缺少零点快照/).waitFor();
   assert.deepEqual(await totals.locator("dd").allTextContents(), ["—", "—", "—"]);
   await page.getByText("0 B/s").first().waitFor();
-  await button("近3天").tap();
+  await compactChoices(page).choose("近3天");
   await totals.getByText(/2026-12-18.*旧周期/).waitFor();
   const chart = page.getByRole("slider", { name: "每日流量" });
   assert.match(await chart.getAttribute("aria-valuetext") ?? "", /2026-12-20.*数据不完整/);

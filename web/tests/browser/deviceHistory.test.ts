@@ -4,6 +4,7 @@ import { chromium, type Browser } from "playwright";
 import type { Device } from "../../src/api/devices.ts";
 import { deviceAction, deviceDetails } from "./deviceActions.ts";
 import { openRouter } from "./router.ts";
+import { compactChoices } from "./compactChoices.ts";
 
 let browser: Browser;
 before(async () => { browser = await chromium.launch(); });
@@ -53,19 +54,21 @@ async function open(t: TestContext, width: number, devices: Device[], blocked = 
   return { page, history, details, rows, button, trigger, dialog: page.getByRole("dialog", { name: "忘记设备" }) };
 }
 
-test("手机上全部, 有线, 客厅和书房同排显示, 每项保留触控高度", async t => {
+test("手机连接方式使用下拉菜单, 保留分组数量和触控高度", async t => {
   const devices = ["", "", "客厅", "客厅", "书房"].map((ssid, i) => ({
     ...online, mac: "02:12:34:56:78:0" + i, ssid, connection: ssid ? "wifi" as const : "wired" as const,
   }));
-  const { page, button, rows } = await open(t, 320, devices, false, false);
+  const { page, rows } = await open(t, 320, devices, false, false);
+  const picker = compactChoices(page, page.locator(".device-networks"), "连接方式");
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 });
     const rects = await page.locator(".device-networks button").evaluateAll(buttons =>
       buttons.map(b => ({ top: b.offsetTop, height: b.offsetHeight, width: b.offsetWidth })));
-    assert.equal(rects.length, 4);
+    assert.equal(rects.length, 1);
     assert.ok(rects.every(r => r.top === rects[0].top && r.height >= 40 && r.width >= 40), JSON.stringify(rects));
   }
-  await button("书房 1").tap();
+  assert.deepEqual(await picker.names(), ["全部5", "有线2", "客厅2", "书房1"]);
+  await picker.choose("书房 1");
   assert.equal(await rows.count(), 1);
 });
 
@@ -172,7 +175,8 @@ for (const width of [320, 1280]) {
       assert.ok(await page.locator(".device-filters button").evaluateAll(items =>
         items.every(item => item.clientHeight >= 40)));
     }
-    await button("书房 1").tap();
+    const connections = compactChoices(page, history, "连接方式");
+    await connections.choose("书房 1");
     assert.equal(await rows.count(), 1);
     const search = history.getByLabel("搜索设备");
     await search.fill("192.168.1.23");
@@ -204,7 +208,7 @@ for (const width of [320, 1280]) {
     await details.getByRole("button", { name: "关闭" }).tap();
     await history.waitFor();
     assert.equal(await search.inputValue(), "FD00::3");
-    assert.equal(await button("书房 1").getAttribute("aria-pressed"), "true");
+    await connections.selected(width <= 740 ? "书房" : "书房 1");
     assert.equal(await rows.count(), 1);
   });
 }
@@ -343,44 +347,51 @@ for (const width of [320, 390, 1280]) {
     ];
     const { page, rows, button } = await open(t, width, devices, false, false);
     const connections = page.getByRole("group", { name: "连接方式" });
+    const mobile = width <= 740;
+    const picker = compactChoices(page, connections, "连接方式");
     const options = connections.getByRole("button");
-    const labels = await options.locator("bdi").allTextContents();
+    if (mobile) await picker.trigger.tap();
+    const menu = picker.menu;
+    const labels = await (mobile ? menu.getByRole("menuitemradio") : options).locator("bdi").allTextContents();
     assert.deepEqual(labels.slice(0, 2), ["全部", "有线"]);
     assert.deepEqual(labels.slice(2).sort(), [ssid, "书房", "未识别 WiFi"].sort());
-    await button("未识别 WiFi 1").waitFor();
-    const offsets = await options.evaluateAll(buttons => buttons.map(el => {
+    const offsets = await (mobile ? menu.getByRole("menuitemradio") : options).evaluateAll(items => items.map(el => {
       const label = el.querySelector("bdi")!;
       const box = el.querySelector("svg")?.getBoundingClientRect();
       const center = label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).lineHeight) / 2;
       return { offset: box ? box.top + box.height / 2 - center : 0, fits: el.scrollWidth <= el.clientWidth + 1, height: el.clientHeight };
     }));
     assert.ok(offsets.every(({ offset, fits, height }) => Math.abs(offset) <= 1 && fits && height >= 40), JSON.stringify(offsets));
-    await button("书房 2").tap();
+    if (mobile) {
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+    }
+    await picker.choose("书房 2");
     assert.deepEqual(await rows.locator(".device-identity").allTextContents(), ["Phone", "Phone5"]);
     await page.getByLabel("搜索设备").fill("phone5");
     await rows.getByText("Phone5").waitFor();
     assert.equal(await rows.count(), 1);
     await page.getByLabel("搜索设备").fill("");
-    await button(ssid + " 1").tap();
+    await picker.choose(ssid + " 1");
     await rows.getByText("TV").waitFor();
     assert.ok(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".device-list, .device-summary, .device-networks")]
       .every(el => el.scrollWidth <= el.clientWidth + 1)));
-    await connections.getByRole("button", { name: "全部 5" }).tap();
+    await picker.choose("全部 5");
     assert.equal(await rows.count(), 5);
-    await button("有线 1").tap();
+    await picker.choose("有线 1");
     await rows.getByText("Desktop").waitFor();
 
     // 最后一台有线设备离开时切回全部, 重新接入后保持选择.
     devices.shift();
     await button("刷新").tap();
-    await button("全部 4").waitFor();
-    assert.equal(await connections.getByRole("button", { name: /^有线 / }).count(), 0);
-    assert.equal(await button("全部 4").getAttribute("aria-pressed"), "true");
+    await picker.selected(mobile ? "全部" : "全部 4");
+    if (mobile) assert.equal((await picker.names()).some(name => name.startsWith("有线")), false);
+    else assert.equal(await connections.getByRole("button", { name: /^有线 / }).count(), 0);
     assert.equal(await rows.count(), 4);
     devices.unshift(online);
     await button("刷新").tap();
-    await button("有线 1").waitFor();
-    assert.equal(await button("全部 5").getAttribute("aria-pressed"), "true");
+    await rows.getByText("Desktop").waitFor();
+    await picker.selected(mobile ? "全部" : "全部 5");
     assert.equal(await rows.count(), 5);
   });
 }

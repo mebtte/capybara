@@ -55,6 +55,9 @@ func (a *api) AdoptSystemConfig(ctx context.Context) {
 		a.scheduleRecovery(recoverDeviceCleanup)
 	}
 	a.scheduleTraffic(ctx)
+	if a.recoverStatusHistory(ctx) {
+		a.scheduleRecovery(recoverStatusHistory)
+	}
 	// 防火墙核验前已进行首轮 WiFi 恢复, 后台接手尚未完成的网段.
 	a.checkWiFiRecovery()
 }

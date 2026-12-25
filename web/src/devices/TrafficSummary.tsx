@@ -1,6 +1,8 @@
 import { Button, ButtonGroup, Chip, Spinner } from "@heroui/react";
 import type { ReactNode } from "react";
 import { confirmedTraffic, formatBytes, type TrafficHistory } from "../api/traffic";
+import { SingleChoiceMenu } from "../components/SingleChoiceMenu";
+import { useMobileLayout } from "../hooks/useMobileLayout";
 import { TrafficDaily } from "./TrafficDaily";
 import { periods, trafficCaption, trafficPeriod } from "./trafficPeriods";
 
@@ -17,6 +19,11 @@ export function TrafficRange({ selected, onSelect, options = periods, disabled =
   options?: readonly { name: string }[];
   disabled?: boolean;
 }) {
+  const mobile = useMobileLayout();
+  if (mobile) return (
+    <SingleChoiceMenu label="统计范围" options={options.map(({ name }, value) => ({ value, name }))}
+      value={selected} onChange={onSelect} disabled={disabled} className="traffic-range-menu-button" />
+  );
   return (
     <ButtonGroup size="sm" aria-label="统计范围" className="traffic-range">
       {options.map(({ name }, i) => (

@@ -1,3 +1,4 @@
+import { compactChoices } from "./compactChoices.ts";
 import { strict as assert } from "node:assert";
 import { after, before, test } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -37,16 +38,17 @@ for (const width of [320, 1280]) {
     const rows = page.locator(".online-rows .device-summary");
     await button("近7天流量从高到低").tap();
     await rows.first().locator(".device-traffic").filter({ hasText: "900 B" }).waitFor();
-    await button("公网").tap();
+    await compactChoices(page, page.locator(".device-list"), "设备流量类型").choose("公网");
     await rows.first().locator(".device-traffic").filter({ hasText: "700 B" }).waitFor();
     await button("tablet").tap();
     const dialog = deviceDetails(page);
     await dialog.locator(".traffic-totals").getByText("100 B").first().waitFor();
-    assert.equal(await dialog.getByRole("button", { name: "公网" }).getAttribute("aria-pressed"), "true");
-    await dialog.getByRole("button", { name: "近90天" }).tap();
-    await dialog.getByRole("button", { name: "局域网" }).tap();
+    const types = compactChoices(page, dialog, "设备流量类型");
+    await types.selected("公网");
+    await compactChoices(page, dialog).choose("近90天");
+    await types.choose("局域网");
     await dialog.locator(".traffic-totals").getByText("800 B").first().waitFor();
-    assert.equal(await dialog.getByRole("button", { name: "近90天" }).getAttribute("aria-pressed"), "true");
+    await compactChoices(page, dialog).selected("近90天");
     assert.ok(await dialog.locator(".device-details").evaluate(e => e.scrollWidth <= e.clientWidth + 1));
     await dialog.getByRole("button", { name: "关闭", exact: true }).first().tap();
     await rows.first().locator(".device-traffic").filter({ hasText: "800 B" }).waitFor();
@@ -54,9 +56,10 @@ for (const width of [320, 1280]) {
     await button("离线设备 1").tap();
     const offline = page.getByRole("dialog", { name: "离线设备" });
     await offline.locator(".device-traffic").filter({ hasText: "200 B" }).waitFor();
-    await offline.getByRole("button", { name: "公网" }).tap();
+    await compactChoices(page, offline, "设备流量类型").choose("公网");
     await offline.locator(".device-traffic").filter({ hasText: "—" }).waitFor();
-    assert.ok(await offline.locator(".device-scopes button").evaluateAll(buttons =>
-      buttons.length === 3 && buttons.every(b => b.clientHeight >= 40 && b.scrollWidth <= b.clientWidth + 1)));
+    const controls = offline.locator(".device-scopes button,button[aria-label^='设备流量类型: ']");
+    assert.equal(await controls.count(), width <= 740 ? 1 : 3);
+    assert.ok(await controls.evaluateAll(buttons => buttons.every(b => b.clientHeight >= 40 && b.scrollWidth <= b.clientWidth + 1)));
   });
 }

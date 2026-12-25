@@ -1,3 +1,4 @@
+import { compactChoices } from "./compactChoices.ts";
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -74,8 +75,8 @@ for (const width of [320, 390, 1280]) {
   test(width + "px 共享统计范围, 指标切换, 手机点选和键盘选日, 时间轴完整显示", async t => {
     const { page, card, doh, openRules, reads } = await open(t, width);
     assert.deepEqual(reads, ["7d"]);
-    assert.deepEqual(await card.locator(".traffic-range button").allTextContents(), ["当天", "近3天", "近7天", "近30天", "近90天"]);
-    assert.equal(await card.locator('.traffic-range [aria-pressed="true"]').innerText(), "近7天");
+    assert.deepEqual(await compactChoices(page, card).names(), ["当天", "近3天", "近7天", "近30天", "近90天"]);
+    await compactChoices(page, card).selected("近7天");
     await card.getByText("按路由器时间每天 00:00 起算").waitFor();
     assert.equal(await page.locator(".host-list,.doh-card").count(), 0);
     await card.getByText("规则服务运行中").waitFor();
@@ -97,14 +98,14 @@ for (const width of [320, 390, 1280]) {
     await doh.getByRole("slider", { name: "平均探测延迟趋势" }).waitFor();
     await card.getByRole("button", { name: /拦截率/ }).tap();
     await card.getByRole("slider", { name: "拦截率趋势" }).waitFor();
-    await card.getByRole("button", { name: "当天" }).tap();
+    await compactChoices(page, card).choose("当天");
     await card.getByText("42,900 次").waitFor();
     assert.equal(await page.locator(".dns-trend,button.dns-metric").count(), 0);
-    assert.equal(await doh.locator('.traffic-range [aria-pressed="true"]').innerText(), "当天");
+    await compactChoices(page, doh).selected("当天");
     for (const [label, size] of [["近3天", 3], ["近30天", 30], ["近90天", 90], ["近7天", 7]] as const) {
-      await card.getByRole("button", { name: label, exact: true }).tap();
+      await compactChoices(page, card).choose(label);
       await card.locator('[role="slider"][aria-valuemax="' + size + '"]').waitFor();
-      assert.equal(await doh.getByRole("button", { name: label, exact: true }).getAttribute("aria-pressed"), "true");
+      await compactChoices(page, doh).selected(label);
       assert.ok(await page.locator(".dns-dates:visible span").evaluateAll(els => els.length >= 6 && els.every(e => e.clientHeight <= 17)));
       assert.ok(await page.locator(".dns-card,.dns-summary,.traffic-range,.dns-ranking,.dns-metric").evaluateAll(els =>
         els.every(el => el.scrollWidth <= el.clientWidth + 1)));
@@ -120,7 +121,7 @@ for (const width of [320, 390, 1280]) {
 
 for (const width of [320, 1280]) {
   test(width + "px 拦截域名和设备排行跟随时段, 优先显示设备名称", async t => {
-    const { overview, card, reads } = await open(t, width);
+    const { page, overview, card, reads } = await open(t, width);
     const ranking = overview.getByRole("region", { name: "拦截排行" });
     await ranking.getByText("ads.example.org").waitFor();
     await ranking.getByText("拦截域名和来源设备的汇总计数最多保留 90 天.").waitFor();
@@ -141,7 +142,7 @@ for (const width of [320, 1280]) {
     await ranking.getByRole("button", { name: /查看全部/ }).tap();
     assert.equal(await rows.count(), 20);
     for (const { name, days } of periods) {
-      await card.getByRole("button", { name, exact: true }).tap();
+      await compactChoices(page, card).choose(name);
       await ranking.getByText(`${name}的前 20 项, 次数为估算值.`).waitFor();
       assert.equal(await devices.getAttribute("aria-selected"), "true");
       await rows.first().getByText(`约 ${(380 * days).toLocaleString("zh-CN")} 次`).waitFor();
@@ -169,7 +170,7 @@ test("切换时段等待新排行, 延迟返回的旧时段结果不会覆盖", 
     await card.getByRole("button", { name: "近3天", exact: true }).tap();
     await started.promise;
     await ranking.waitFor({ state: "hidden" });
-    await card.getByRole("button", { name: "当天", exact: true }).tap();
+    await compactChoices(page, card).choose("当天");
     await ranking.getByText("当天的前 20 项, 次数为估算值.").waitFor();
     release.resolve();
     await completed.promise;

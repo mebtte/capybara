@@ -28,6 +28,7 @@ const (
 	recoverDoH
 	recoverSync
 	recoverDNS
+	recoverStatusHistory
 	recoveryCount
 )
 
@@ -43,6 +44,7 @@ var recoveryNames = [recoveryCount]string{
 	recoverDoH:           "doh",
 	recoverSync:          "rules-sync",
 	recoverDNS:           "dns-rules",
+	recoverStatusHistory: "status-history",
 }
 
 func (id recoveryKind) mode() activityMode {
@@ -98,6 +100,8 @@ func (a *api) retryRecovery(ctx context.Context, id recoveryKind) bool {
 		return a.upgradeRebootGuard(ctx)
 	case recoverArchive:
 		return a.retryArchive(ctx)
+	case recoverStatusHistory:
+		return a.recoverStatusHistory(ctx)
 	case recoverUpdate:
 		return a.cleanupUpdate(ctx, true)
 	case recoverInstallation:

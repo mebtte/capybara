@@ -28,7 +28,7 @@ var assets embed.FS
 // 发布构建与侧边栏共用版本标签, 兼容名单来自同一次发布.
 var version, upgradeFrom string
 
-const usage = "usage: capybara install | capybara uninstall | capybara [-db path] [-listen address] [config [options] | version | record-shutdown | sample-dns | sample-traffic | archive-traffic | sync-rules | sync-proxy-outlets | sync-hosts | sync-dns-subscriptions | backup-tasks | update-dns | run-task trigger id revision]"
+const usage = "usage: capybara install | capybara uninstall | capybara [-db path] [-listen address] [config [options] | version | record-shutdown | sample-dns | sample-traffic | sample-status | archive-traffic | sync-rules | sync-proxy-outlets | sync-hosts | sync-dns-subscriptions | backup-tasks | update-dns | run-task trigger id revision]"
 
 func main() {
 	flag.Usage = func() {
@@ -91,7 +91,8 @@ func run(addr, path string, args []string) error {
 	archive := len(args) == 1 && args[0] == archiveCommand
 	dnsSample := len(args) == 1 && args[0] == "sample-dns" && addr == ""
 	sample := len(args) == 1 && args[0] == sampleCommand
-	if len(args) > 0 && args[0] != "config" && !shutdown && !archive && !sample && !dnsSample {
+	statusSample := len(args) == 1 && args[0] == statusSampleCommand && addr == ""
+	if len(args) > 0 && args[0] != "config" && !shutdown && !archive && !sample && !dnsSample && !statusSample {
 		return errors.New(usage)
 	}
 	// 关机记录在系统已经进入关机流程后执行. 常规启动、配置命令和升级先保护数据库迁移.
@@ -109,6 +110,9 @@ func run(addr, path string, args []string) error {
 		}
 		if dnsSample {
 			return runDNSSample(path)
+		}
+		if statusSample {
+			return runStatusSample(path)
 		}
 		if sample {
 			return runTrafficSample(path)

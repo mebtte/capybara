@@ -13,19 +13,21 @@ import (
 )
 
 type Runtime struct {
-	SampleTraffic      func(context.Context)
-	Tasks              taskManager
-	ScheduleTraffic    func(ctx context.Context, apply bool, expected string) (openwrt.ArchiveSchedule, error)
-	RetryWiFi          func(context.Context) bool
-	WiFiRecoveryStatus func() openwrt.WiFiRecovery
-	UpgradeRebootGuard func(context.Context) error
-	FinishUpdate       func() error
-	Port               func() int
-	ChangePort         func(ctx context.Context, port int, save func(context.Context) error) error
-	Version            string
-	Updater            Updater
-	Firmware           FirmwareUpdater
-	UpdateFailure      string
+	SampleTraffic         func(context.Context)
+	Tasks                 taskManager
+	ScheduleTraffic       func(ctx context.Context, apply bool, expected string) (openwrt.ArchiveSchedule, error)
+	ScheduleStatusHistory func(context.Context) error
+	Temperatures          func(context.Context) []store.Temperature
+	RetryWiFi             func(context.Context) bool
+	WiFiRecoveryStatus    func() openwrt.WiFiRecovery
+	UpgradeRebootGuard    func(context.Context) error
+	FinishUpdate          func() error
+	Port                  func() int
+	ChangePort            func(ctx context.Context, port int, save func(context.Context) error) error
+	Version               string
+	Updater               Updater
+	Firmware              FirmwareUpdater
+	UpdateFailure         string
 	// MigrateInstallation 在完成升级清理后独占运行, 可由系统恢复任务重新调用.
 	MigrateInstallation func(context.Context) error
 }

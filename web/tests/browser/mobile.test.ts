@@ -27,7 +27,7 @@ test("状态页刷新公网速率和网络数量, 离线和读数缺失时保留
   const metrics = page.locator(".network-metrics");
   await metrics.first().waitFor();
   await page.getByText("自动刷新", { exact: true }).tap();
-  assert.deepEqual(await metrics.locator("dt").allTextContents(), ["实时下载", "实时上传", "WiFi 网络", "连接设备"]);
+  assert.deepEqual(await metrics.locator("dt").allTextContents(), ["下载", "上传", "WiFi 网络", "连接设备"]);
   const values = metrics.locator("dd");
   assert.deepEqual(await values.allTextContents(), ["12.5 MB/s", "640 KB/s", "2 个", "2 台"]);
 

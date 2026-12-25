@@ -5,13 +5,7 @@ import (
 	"errors"
 )
 
-type archiveCron struct {
-	file, next cronFile
-	state      cronState
-	pending    bool
-}
-
-func (m cronManager) inspectTraffic(ctx context.Context, target archiveTarget, expected string, job *archiveCron) (ArchiveSchedule, error) {
+func (m cronManager) inspectTraffic(ctx context.Context, target archiveTarget, expected string, job *cronChange) (ArchiveSchedule, error) {
 	var err error
 	job.file, err = readCronFile(m.path)
 	if errors.Is(err, ErrCronConflict) {
@@ -64,7 +58,7 @@ func (m cronManager) ensureTraffic(ctx context.Context, target archiveTarget, ap
 		return archiveReadFailure(ctx, err)
 	}
 	defer unlock()
-	var job archiveCron
+	var job cronChange
 	issue, err := m.inspectTraffic(ctx, target, expected, &job)
 	repairable := issue.Reason == "absent" || issue.Reason == "stopped" || issue.Reason == "disabled" || issue.Reason == "apply"
 	if err != nil || !apply || !repairable {

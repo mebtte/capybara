@@ -1,6 +1,8 @@
 import { Button, TextField } from "@heroui/react";
 import { Icon } from "../components/Icon";
 import { SearchInput } from "../components/SearchInput";
+import { SingleChoiceMenu } from "../components/SingleChoiceMenu";
+import { useMobileLayout } from "../hooks/useMobileLayout";
 import type { filterDevices, Filters } from "./filters";
 
 interface Props {
@@ -20,10 +22,15 @@ export function TrafficSort({ value, onChange, header }: Pick<Props, "value" | "
 }
 
 export function DeviceFilters({ value, result, onChange }: Props) {
+  const mobile = useMobileLayout();
   return (
     <div className="device-filters">
       <div role="group" aria-label="连接方式" className="device-networks">
-        {result.networks.map(({ key, label, count }) => (
+        {mobile ? <SingleChoiceMenu label="连接方式" value={result.connection}
+          options={result.networks.map(({ key, label, count }) => ({
+            value: key, name: label, detail: String(count),
+            icon: key === "all" ? undefined : key === "wired" ? "wired" : "wifi",
+          }))} onChange={connection => onChange({ ...value, connection })} /> : result.networks.map(({ key, label, count }) => (
           <Button key={key} size="sm" variant={value.connection === key ? "primary" : "secondary"}
             aria-pressed={value.connection === key} onPress={() => onChange({ ...value, connection: key })}>
             <span className="device-network-name">

@@ -1,3 +1,4 @@
+import { compactChoices } from "./compactChoices.ts";
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
@@ -32,7 +33,7 @@ async function openWiFi(t: TestContext, width: number) {
 
 for (const width of [320, 844, 1280]) {
   test(width + "px 每个热点显示近7天合计, 按天查看双频合并用量并切换五档范围", async t => {
-    const { entries, dialog, totals } = await openWiFi(t, width);
+    const { page, entries, dialog, totals } = await openWiFi(t, width);
     assert.equal(await entries.count(), 3);
     assert.match(await entries.first().innerText(), /32 GB/);
     assert.match(await entries.nth(1).innerText(), /192 MB/);
@@ -46,12 +47,12 @@ for (const width of [320, 844, 1280]) {
     if (width < 980) assert.ok(await entries.evaluateAll(buttons => buttons.every(el => el.clientHeight >= 40)));
     await entries.first().tap();
     await dialog.getByText(/双频合并统计, 包含局域网传输/).waitFor();
-    assert.equal(await dialog.getByRole("button", { name: "近7天" }).getAttribute("aria-pressed"), "true");
+    await compactChoices(page, dialog).selected("近7天");
     assert.deepEqual(await totals.allTextContents(), ["28 GB", "4 GB", "32 GB"]);
     for (const days of [1, 3, 7, 30, 90]) {
-      const select = dialog.getByRole("button", { name: days === 1 ? "当天" : "近" + days + "天" });
-      await select.tap();
-      assert.equal(await select.getAttribute("aria-pressed"), "true");
+      const label = days === 1 ? "当天" : "近" + days + "天";
+      await compactChoices(page, dialog).choose(label);
+      await compactChoices(page, dialog).selected(label);
       assert.equal(await dialog.locator(".traffic-bar").count(), days === 1 ? 0 : days);
       assert.ok(await dialog.locator(".modal__body,.traffic-totals,.wifi-traffic-filter,.traffic-range,.traffic-daily").evaluateAll(nodes =>
         nodes.every(node => node.scrollWidth <= node.clientWidth + 1)));
@@ -70,41 +71,43 @@ for (const width of [320, 844, 1280]) {
 for (const width of [320, 1280]) {
   test(width + "px 列表和流量详情共用类型, 切换和轮询保留时段及选中的日期", async t => {
     const { page, config, entries, dialog, totals } = await openWiFi(t, width);
-    const list = page.locator(".wifi-list .wifi-traffic-filter");
-    const inList = (name: string) => list.getByRole("button", { name, exact: true });
+    const list = page.locator(".wifi-list .card__header").filter({ hasText: "WiFi 列表" });
+    const listTypes = compactChoices(page, list, "WiFi 流量类型");
+    const dialogTypes = compactChoices(page, dialog, "WiFi 流量类型");
+    const ranges = compactChoices(page, dialog);
     const inDialog = (name: string) => dialog.getByRole("button", { name, exact: true });
-    assert.equal(await inList("总流量").getAttribute("aria-pressed"), "true");
+    await listTypes.selected("总流量");
     assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     if (width < 980) assert.ok(await list.getByRole("button").evaluateAll(items => items.every(el => el.clientHeight >= 40)));
-    await inList("公网").tap();
+    await listTypes.choose("公网");
     assert.match(await entries.first().getAttribute("aria-label") ?? "", /近7天公网流量 27 GB/);
     assert.match(await entries.nth(1).innerText(), /0 B/);
     await entries.first().tap();
-    assert.equal(await inDialog("公网").getAttribute("aria-pressed"), "true");
+    await dialogTypes.selected("公网");
     assert.deepEqual(await totals.allTextContents(), ["24 GB", "3 GB", "27 GB"]);
-    await inDialog("近3天").tap();
+    await ranges.choose("近3天");
     await inDialog("前一天").tap();
-    await inDialog("局域网").tap();
-    assert.equal(await inDialog("近3天").getAttribute("aria-pressed"), "true");
+    await dialogTypes.choose("局域网");
+    await ranges.selected("近3天");
     assert.deepEqual(await totals.allTextContents(), ["1.38 GB", "352 MB", "1.72 GB"]);
     const chart = dialog.getByRole("slider");
     assert.match(await chart.getAttribute("aria-valuetext") ?? "", /2026-12-19.*640 MB/);
     config.trafficLAN!.home = wifiTraffic(4, 2);
     await page.clock.fastForward(10_100);
     await totals.last().getByText("66 MB").waitFor();
-    assert.equal(await inDialog("局域网").getAttribute("aria-pressed"), "true");
-    assert.equal(await inDialog("近3天").getAttribute("aria-pressed"), "true");
+    await dialogTypes.selected("局域网");
+    await ranges.selected("近3天");
     assert.match(await chart.getAttribute("aria-valuetext") ?? "", /2026-12-19.*24 MB/);
     await inDialog("关闭").tap();
     await dialog.waitFor({ state: "detached" });
-    assert.equal(await inList("局域网").getAttribute("aria-pressed"), "true");
+    await listTypes.selected("局域网");
     assert.match(await entries.first().getAttribute("aria-label") ?? "", /近7天局域网流量 192 MB/);
     // 老记录只有总量. 分类缺失仍可打开详情, 在同一弹窗切回总量.
     await entries.last().getByText("暂无数据").waitFor();
     await entries.last().tap();
     await dialog.getByText(/暂无该分类的流量记录.*nftables/).waitFor();
     assert.equal(await totals.count(), 0);
-    await inDialog("总流量").tap();
+    await dialogTypes.choose("总流量");
     assert.deepEqual(await totals.allTextContents(), ["4 GB", "512 MB", "4.5 GB"]);
   });
 }
@@ -126,11 +129,11 @@ test("等待采样和缺失数据单独提示, 流量刷新保留选择, 完整�
   await dialog.getByText(/等待首次采样/).waitFor();
   data.home.states.fill("ready");
   await page.clock.fastForward(10_100);
-  const select = dialog.getByRole("button", { name: "近30天" });
-  await select.tap();
+  const ranges = compactChoices(page, dialog);
+  await ranges.choose("近30天");
   assert.deepEqual(await totals.allTextContents(), ["0 B", "0 B", "0 B"]);
   data.home = wifiTraffic(4, 2);
   await page.clock.fastForward(10_100);
   await totals.last().getByText("804 MB").waitFor();
-  assert.equal(await select.getAttribute("aria-pressed"), "true");
+  await ranges.selected("近30天");
 });

@@ -29,3 +29,9 @@
   .modal__body { overflow: visible; }
   .modal__footer { margin-top: 12px; }
 }
+.choice-menu-trigger { @apply min-h-11 min-w-0 max-w-full gap-1.5; }
+.choice-menu-trigger .chevron { @apply size-3.5 shrink-0 rotate-90; }
+.choice-menu-popover { @apply min-w-28; max-width: calc(100vw - 24px); }
+.choice-menu-popover .menu-item { @apply min-h-11; }
+.choice-menu-option-label { @apply flex min-w-0 flex-1 items-start gap-1.5; }
+.choice-menu-option-label svg { @apply size-4 shrink-0; margin-top: calc((1lh - 1rem) / 2); }

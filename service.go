@@ -175,6 +175,10 @@ func (s startup) run(ctx context.Context, web fs.FS, program *update.Program, fa
 		// 已登记的归档命令继续使用稳定的数据库入口.
 		return device.TrafficSchedule(ctx, s.cronPath, apply, expected)
 	}
+	rt.Temperatures = device.Temperatures
+	rt.ScheduleStatusHistory = func(ctx context.Context) error {
+		return device.EnsureStatusHistorySchedule(ctx, s.cronPath)
+	}
 	if s.addr == "" {
 		rt.ChangePort = svc.changePort
 	}

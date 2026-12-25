@@ -1,7 +1,7 @@
 import { Card, Meter } from "@heroui/react";
 import type { Session } from "../api/session";
 import { Icon } from "../components/Icon";
-import { capacity } from "../format";
+import { capacity, clockDuration } from "../format";
 
 function DiskUsage({ disk }: { disk: Session["system"]["disk"] }) {
   if (!disk || !Number.isFinite(disk.total) || !Number.isFinite(disk.used)
@@ -25,6 +25,8 @@ export function SystemCard({ system }: { system: Session["system"] }) {
     <Card className="status-card">
       <Card.Title><Icon name="router" />系统信息</Card.Title>
       <dl className="details">
+        <div><dt>设备名</dt><dd>{system.hostname}</dd></div>
+        <div><dt>运行时间</dt><dd>{clockDuration(system.uptime)}</dd></div>
         <div><dt>设备型号</dt><dd>{system.model || "未知"}</dd></div>
         <div><dt>固件版本</dt><dd>OpenWrt {system.version}</dd></div>
         <div><dt>内核版本</dt><dd>{system.kernel || "未知"}</dd></div>

@@ -1,6 +1,8 @@
 import { Button, ButtonGroup } from "@heroui/react";
 import { wiFiTrafficScopes, type WiFiTrafficScope } from "../api/wifi";
 import { Icon } from "../components/Icon";
+import { SingleChoiceMenu } from "../components/SingleChoiceMenu";
+import { useMobileLayout } from "../hooks/useMobileLayout";
 
 const options = {
   traffic: { label: "总流量", icon: "sum" },
@@ -27,6 +29,12 @@ export function usageNote(scope: WiFiTrafficScope, dual: boolean) {
 }
 
 export function WiFiTrafficFilter({ scope, onSelect }: TrafficFilter) {
+  const mobile = useMobileLayout();
+  if (mobile) return (
+    <SingleChoiceMenu label="WiFi 流量类型" options={wiFiTrafficScopes.map(value => ({
+      value, name: options[value].label, icon: options[value].icon,
+    }))} value={scope} onChange={onSelect} />
+  );
   return (
     <ButtonGroup size="sm" aria-label="WiFi 流量类型" className="wifi-traffic-filter">
       {wiFiTrafficScopes.map(key => (

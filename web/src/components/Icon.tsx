@@ -27,6 +27,7 @@ const icons = {
   power: <path d="M12 3v9M6.5 5.5a9 9 0 1 0 11 0"/>,
   plus: <path d="M5 12h14M12 5v14"/>,
   activity: <path d="M2 12h5l3-9 4 18 3-9h5"/>,
+  thermometer: <path d="M14 14.76V5a2 2 0 0 0-4 0v9.76a4 4 0 1 0 4 0ZM12 9v9"/>,
   sum: <path d="M19 7V4H5l7 8-7 8h14v-3"/>,
   menu: <path d="M3 5h18M3 12h18M3 19h18"/>,
   check: <path d="m4 12 5 5L20 6"/>,

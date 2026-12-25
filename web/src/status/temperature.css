@@ -1,0 +1,37 @@
+.temperature-card {
+  @apply col-span-full;
+}
+.temperature-card, .temperature-menu {
+  --status-temperature-blue: #2869a7;
+  --status-temperature-purple: #7953a2;
+  --status-temperature-amber: #935b21;
+}
+.temperature-card .card__title { @apply flex-wrap; }
+.temperature-menu-trigger { @apply ml-auto; }
+.temperature-card .status-note:has(+ .temperature-menu-trigger) { @apply ml-0; }
+.temperature-menu-trigger .chevron { @apply size-3.5 rotate-90; }
+.temperature-menu .temperature-option-info { @apply flex min-w-0 flex-1 items-center justify-between gap-2; }
+.temperature-menu .temperature-option-info strong { @apply shrink-0 font-semibold tabular-nums; }
+.temperature-menu .menu-item, .temperature-menu-trigger { @apply min-h-11; }
+
+.temperature-sensors {
+  @apply flex flex-wrap items-start gap-2;
+}
+.temperature-sensor {
+  @apply h-auto min-h-9 min-w-0 max-w-full items-center gap-1.5 border px-2.5 py-1 text-left text-xs;
+  border-color: var(--sensor-color);
+}
+.temperature-sensor[data-selected] {
+  background: color-mix(in srgb, var(--sensor-color) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--sensor-color) 24%, var(--surface));
+  color: var(--sensor-color);
+}
+.temperature-sensor:not([data-selected]) { background: transparent; color: var(--sensor-color); }
+.temperature-sensor:not([data-selected]) .temperature-label { @apply line-through; }
+.temperature-label { @apply truncate font-medium; }
+.temperature-sensor strong { @apply shrink-0 font-semibold tabular-nums whitespace-nowrap; }
+.temperature-card .status-chart { --status-plot-height: 145px; }
+.temperature-card .status-trend [data-series] path { stroke-width: 1.25px; }
+@media (pointer: coarse) {
+  .temperature-sensor { @apply min-h-11; }
+}

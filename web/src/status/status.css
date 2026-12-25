@@ -1,9 +1,10 @@
 @import "./cards.css";
+@import "./temperature.css";
 
 .status-page {
   --gap: 20px;
 }
-.status-actions, .device-banner p {
+.status-actions {
   display: flex;
   align-items: center;
 }
@@ -25,37 +26,10 @@
 @media (prefers-reduced-motion: no-preference) {
   .status-actions [data-pending] .refresh { animation: refresh-turn .6s linear infinite; }
 }
-.device-banner {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  gap: 0;
-  padding: 32px;
-  background: linear-gradient(110deg, #f3e8cd, #fff1cd 70%);
-  color: var(--foreground);
-  margin-bottom: var(--gap);
-}
-.device-banner::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0 0 0 auto;
-  width: min(42%, 260px);
-  background: url("/spring.svg") center 50% / cover;
-  mask-image: linear-gradient(to right, transparent, black 35%);
-}
-.device-name { font-size: 30px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
-.device-banner p { font-size: 14px; gap: 8px; margin-top: 16px; }
-.device-banner .clock { @apply size-4; }
-.device-banner strong { font-size: 16px; font-weight: 600; }
-.device-name, .device-banner p { max-width: 66%; }
 @media (max-width: 780px) {
   .status-page { --gap: 14px; }
   .status-actions { gap: 14px; }
   .status-actions time { display: none; }
-  .device-banner { padding: 26px 22px; }
-  .device-banner::before { width: 220px; }
-  .device-name { font-size: 24px; }
 }
 @media (max-width: 600px) {
   .status-page { --gap: 12px; }
@@ -63,11 +37,4 @@
   .status-actions .button { @apply size-10; }
   .status-actions .button span:not([data-slot]) { display: none; }
   .status-actions .switch__content { gap: 6px; }
-  .device-banner { padding: 20px 16px; }
-  /* 为运行时间留出一行, 在小屏上缩小插画. */
-  .device-banner::before { width: clamp(96px, 100% - 202px, min(40%, 180px)); }
-  .device-name, .device-banner p { max-width: 69%; }
-  .device-name { font-size: 21px; }
-  .device-banner p { @apply mt-2 flex-wrap gap-1 text-xs; }
-  .device-banner strong { font-size: 14px; }
 }

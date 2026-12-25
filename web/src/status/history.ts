@@ -1,43 +1,48 @@
 import type { Session } from "../api/session.ts";
 
-export const windowMs = 60_000;
+export const historySeconds = 24 * 60 * 60;
 
 export interface Point {
   time: number;
-  uptime: number;
-  wanDevice: string;
-  wanUptime: number;
   cpu?: number;
   memory?: number;
   download?: number;
   upload?: number;
+  temperatures?: Record<string, number>;
 }
 
-// 各曲线独立保留有效零值, 缺失或异常读数在对应位置留空.
-function reading(value?: number, max = Infinity) {
+export interface Temperature {
+  id: string;
+  name: string;
+  celsius: number;
+}
+
+export interface StatusHistory {
+  time: number;
+  points: Point[];
+  temperatures?: Temperature[];
+}
+
+export function bounded(value?: number, max = Infinity) {
   return value !== undefined && Number.isFinite(value) && value >= 0 && value <= max ? value : undefined;
 }
 
-export function append(history: Point[], system: Session["system"], time: number): Point[] {
-  const { uptime, memoryTotal, memoryAvailable, wan } = system;
-  const rate = wan.up ? wan.rate : undefined;
-  const point: Point = {
-    time, uptime, wanDevice: wan.device, wanUptime: wan.uptime,
-    cpu: reading(system.cpuUsage, 100),
-    memory: Number.isFinite(memoryTotal) && memoryTotal > 0 && reading(memoryAvailable, memoryTotal) !== undefined
+export function liveStatus(system: Session["system"]) {
+  const { memoryTotal, memoryAvailable, wan } = system;
+  return {
+    cpu: bounded(system.cpuUsage, 100),
+    memory: Number.isFinite(memoryTotal) && memoryTotal > 0 && bounded(memoryAvailable, memoryTotal) !== undefined
       ? (memoryTotal - memoryAvailable) / memoryTotal * 100 : undefined,
-    download: reading(rate?.download),
-    upload: reading(rate?.upload),
+    download: wan.up ? bounded(wan.rate?.download) : undefined,
+    upload: wan.up ? bounded(wan.rate?.upload) : undefined,
   };
+}
 
-  // 与路由器的 15 秒采样有效期一致. 浏览器时钟回退或路由器重启时重新开始.
-  const last = history.at(-1);
-  if (!last || time < last.time || time - last.time > 15_000 || uptime < last.uptime) return [point];
-
-  let recent = history.filter(item => item.time >= time - windowMs && item.time < time);
-  // WAN 断开或重连只重置网速, 保留同一时间段的 CPU 和内存趋势.
-  if (!wan.up || wan.device !== last.wanDevice || wan.uptime < last.wanUptime) {
-    recent = recent.map(item => ({ ...item, download: undefined, upload: undefined }));
-  }
-  return [...recent, point];
+// 以路由器时钟和返回的时间戳为准, 上次响应之后增量读取, 滚动移除过期点.
+export function mergeHistory(previous: StatusHistory | undefined, next: StatusHistory): StatusHistory {
+  const windowStart = next.time - historySeconds;
+  const currentStart = next.points[0]?.time ?? next.time + 1;
+  const prefix = previous && previous.time <= next.time
+    ? previous.points.filter(point => point.time > windowStart && point.time < currentStart) : [];
+  return { ...next, points: [...prefix, ...next.points] };
 }

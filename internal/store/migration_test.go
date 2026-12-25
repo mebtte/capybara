@@ -18,7 +18,7 @@ func checkMigrationVersion(t *testing.T, q queryer, want int) {
 
 func TestNewDatabaseTables(t *testing.T) {
 	db := openStore(t, filepath.Join(t.TempDir(), "data", "test.db"))
-	const want = "device_aliases,device_cleanups,device_history,device_meter,device_meter_counts,device_meter_days,dns_history,power_cycles,proxy_traffic_baseline,proxy_traffic_counts,proxy_traffic_days,proxy_traffic_forgotten,proxy_traffic_subscriptions,sessions,settings,traffic_archive_days,traffic_calendar_counts,traffic_calendar_days,traffic_daily,traffic_resets,traffic_totals,wan_baseline,wan_daily,wifi_traffic,wifi_traffic_bands,wifi_traffic_daily"
+	const want = "device_aliases,device_cleanups,device_history,device_meter,device_meter_counts,device_meter_days,dns_history,power_cycles,proxy_traffic_baseline,proxy_traffic_counts,proxy_traffic_days,proxy_traffic_forgotten,proxy_traffic_subscriptions,sessions,settings,status_history,traffic_archive_days,traffic_calendar_counts,traffic_calendar_days,traffic_daily,traffic_resets,traffic_totals,wan_baseline,wan_daily,wifi_traffic,wifi_traffic_bands,wifi_traffic_daily"
 	var tables string
 	if err := db.db.QueryRowContext(t.Context(), `SELECT group_concat(name ORDER BY name)
 		FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'`).Scan(&tables); err != nil {

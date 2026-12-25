@@ -73,7 +73,7 @@ func migrate(tx *sql.Tx) error {
 	if err := migrateTrafficArchive(tx); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(wanSchema + wifiTrafficSchema + proxyTrafficSchema + dnsHistorySchema); err != nil {
+	if _, err := tx.Exec(wanSchema + wifiTrafficSchema + proxyTrafficSchema + dnsHistorySchema + statusHistorySchema); err != nil {
 		return err
 	}
 	// 只在待清理任务中记录设备代理的原版本, 代理配置由独立服务持有.

@@ -31,7 +31,7 @@ export default function Overview({ session, onChange }: Props) {
   const navigation = useNavigation();
   const [taskActions, setTaskActions] = useState<HTMLDivElement | null>(null);
   const showingStatus = navigation.page === "status";
-  const status = useStatus(session.system, onChange, showingStatus);
+  const status = useStatus(onChange, showingStatus);
   const logs = useLogs(navigation.page === "logs", onChange);
   const devices = useDeviceList(navigation.page === "devices", onChange);
 
@@ -48,7 +48,7 @@ export default function Overview({ session, onChange }: Props) {
         </PageHeader>
         <div className="page-width page-content">
           {status.error && <p role="alert" className="page-error">{status.error}</p>}
-          {showingStatus && <StatusPage session={session} history={status.history} refresh={status.refresh} onChange={onChange} />}
+          {showingStatus && <StatusPage session={session} refresh={status.refresh} onChange={onChange} />}
           {navigation.page === "devices" && <DevicesPage list={devices} onChange={onChange} />}
           {navigation.page === "wifi" && <WiFiPage onChange={onChange} />}
           {navigation.page === "tasks" && (

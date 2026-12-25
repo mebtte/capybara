@@ -17,6 +17,7 @@ const names = {
   "rules-sync": "WebDAV 同步与备份",
   doh: "加密 DNS",
   "dns-rules": "域名规则",
+  "status-history": "状态历史采样",
 };
 
 function description({ id, state, reason, path }: RecoveryTask) {
@@ -30,6 +31,7 @@ function description({ id, state, reason, path }: RecoveryTask) {
   }
   if (id === "reboot" && state === "blocked") return "重启计划迁移已暂停, 请核对 cron 中的卡皮巴拉重启任务后重新检查.";
   if (id === "tasks" && state === "blocked") return "请核对任务文件和 cron 中的卡皮巴拉任务, 再重新检查.";
+  if (id === "status-history" && state === "blocked") return "请核对 cron 服务和卡皮巴拉的状态采样任务, 再重新检查.";
   if (id === "rules-sync" && state === "blocked") return "请核对 WebDAV 配置和 cron 中的同步与备份计划, 再重新检查.";
   if (id === "device-ip" && state === "blocked") return "请核对 OpenWrt 的 DHCP 静态租约和固定 IP 恢复记录, 再重新检查.";
   if (id === "device-hostname" && state === "blocked") return "请核对 OpenWrt 中待应用的 DHCP 配置和主机名恢复记录, 再重新检查.";
@@ -50,6 +52,7 @@ function description({ id, state, reason, path }: RecoveryTask) {
     case "reboot": return "旧重启计划仍待迁移到定时任务, 请检查 cron 服务和 ubus 命令.";
     case "tasks": return "任务文件和运行计划仍待恢复.";
     case "archive": return "每日流量归档计划暂时无法启用, 可在设备详情查看原因.";
+    case "status-history": return "状态历史采样计划仍待恢复.";
   }
 }
 

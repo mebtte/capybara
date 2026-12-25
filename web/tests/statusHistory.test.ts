@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { Session } from "../src/api/session.ts";
-import { append, type Point } from "../src/status/history.ts";
+import { historySeconds, liveStatus, mergeHistory } from "../src/status/history.ts";
+import { seriesLines } from "../src/status/plot.ts";
 
 const system: Session["system"] = {
   hostname: "OpenWrt", model: "Test", version: "25.12", kernel: "6.12", target: "armsr/armv8",
@@ -11,57 +12,33 @@ const system: Session["system"] = {
     rate: { download: 1024, upload: 32.5 } },
 };
 
-test("保留最近 60 秒的实际采样时间, 同一时刻用新值替换", () => {
-  let history: Point[] = [];
-  for (let time = 0; time <= 75_000; time += 5_000) history = append(history, system, time);
-  assert.equal(history.length, 13);
-  assert.equal(history[0].time, 15_000);
-  const updated = append(history, { ...system, cpuUsage: 100 }, 75_000);
-  assert.equal(updated.length, 13);
-  assert.equal(updated.at(-1)?.cpu, 100);
-  assert.equal(history.at(-1)?.cpu, 12.5);
-  assert.equal(append(updated, system, 75_001)[0].time, 20_000);
+test("实时读数与历史独立, 保留有效零值并忽略异常输入", () => {
+  assert.deepEqual(liveStatus(system), { cpu: 12.5, memory: 25, download: 1024, upload: 32.5 });
+  assert.deepEqual(liveStatus({ ...system, cpuUsage: 0, memoryAvailable: 1024, wan: { ...system.wan, up: false } }),
+    { cpu: 0, memory: 0, download: undefined, upload: undefined });
+  assert.deepEqual(liveStatus({ ...system, cpuUsage: Infinity, memoryAvailable: -1,
+    wan: { ...system.wan, rate: { download: -1, upload: 0 } } }),
+    { cpu: undefined, memory: undefined, download: undefined, upload: 0 });
 });
 
-test("暂停超过 15 秒, 时钟回退或路由器重启时重新采样", () => {
-  const history = append([], system, 1000);
-  assert.equal(append(history, system, 16_000).length, 2);
-  assert.deepEqual(append(history, system, 16_001), append([], system, 16_001));
-  assert.deepEqual(append(history, system, 999), append([], system, 999));
-  const rebooted = { ...system, uptime: 1 };
-  assert.deepEqual(append(history, rebooted, 6000), append([], rebooted, 6000));
+test("增量响应合并时间窗口, 时钟回退时以本次完整响应为准", () => {
+  const time = historySeconds + 100;
+  const previous = { time, points: [{ time: 50 }, { time: 101 }, { time: time - 60 }] };
+  const next = { time: time + 60, points: [{ time, cpu: 0 }] };
+  assert.deepEqual(mergeHistory(previous, next).points, [{ time: time - 60 }, ...next.points]);
+  assert.deepEqual(mergeHistory(next, previous), previous);
 });
 
-test("独立处理缺失, 越界和空闲读数, 内存按可用容量计算", () => {
-  const history = append([], system, 0);
-  const missing = append(history, {
-    ...system, cpuUsage: undefined, memoryAvailable: 0,
-    wan: { ...system.wan, rate: { download: -1, upload: 0 } },
-  }, 5000);
-  const restored = append(missing, {
-    ...system, cpuUsage: 0, memoryAvailable: 1024,
-    wan: { ...system.wan, rate: { download: 0, upload: Infinity } },
-  }, 10_000);
-  assert.deepEqual(restored.map(p => [p.cpu, p.memory, p.download, p.upload]), [
-    [12.5, 25, 1024, 32.5], [undefined, 100, undefined, 0], [0, 0, 0, undefined],
-  ]);
-  for (const patch of [
-    { cpuUsage: NaN, memoryTotal: 0 }, { cpuUsage: 101, memoryAvailable: 1025 },
-    { cpuUsage: -1, memoryAvailable: -1 },
-  ]) {
-    const [point] = append([], { ...system, ...patch }, 0);
-    assert.equal(point.cpu, undefined);
-    assert.equal(point.memory, undefined);
-  }
-});
-
-test("WAN 离线, 接口变化或连接时长回退时只清除旧网速", () => {
-  const history = append([], system, 0);
-  for (const patch of [{ up: false }, { device: "pppoe-wan" }, { uptime: 1 }]) {
-    const wan = { ...system.wan, ...patch };
-    const [previous, current] = append(history, { ...system, wan }, 5000);
-    assert.deepEqual(previous, { ...history[0], download: undefined, upload: undefined });
-    assert.deepEqual([current.download, current.upload], wan.up ? [1024, 32.5] : [undefined, undefined]);
-    assert.equal(history[0].download, 1024);
-  }
+test("缺失样本只断开对应曲线并保留有效负温和零值", () => {
+  const time = historySeconds;
+  const points = [
+    { time: time - 600, temperatures: { soc: -5 } },
+    { time: time - 300, temperatures: { soc: 0 } },
+    { time, temperatures: { soc: 12 } },
+  ];
+  const sensor = { key: "soc", value: (point: typeof points[number]) => point.temperatures.soc };
+  assert.deepEqual(seriesLines(points, sensor, time, -10, 20, 450).map(line => line.count), [3]);
+  assert.deepEqual(seriesLines([points[0], points[2]], sensor, time, -10, 20, 450).map(line => line.count), [1, 1]);
+  assert.deepEqual(seriesLines([{ time: time - 60, upload: 0 }, { time: time - 30 }, { time, upload: 25 }],
+    { key: "up", value: point => point.upload }, time, 0, 100, 90).map(line => line.count), [1, 1]);
 });
