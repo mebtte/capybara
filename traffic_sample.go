@@ -31,7 +31,8 @@ func runTrafficSample(path string) error {
 	if current, err := os.Lstat(path); err != nil || !os.SameFile(before, current) {
 		return traffic.ErrArchiveWrite
 	}
-	return sampleTraffic(context.Background(), openwrt.New(), db)
+	device := openwrt.New()
+	return errors.Join(sampleTraffic(context.Background(), device, db), pruneDNSHistory(device, db))
 }
 
 func sampleProxyTraffic(ctx context.Context, device *openwrt.Client, db *store.Store) error {

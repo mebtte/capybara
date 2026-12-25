@@ -13,13 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"capybara/internal/dnsrules"
-	"capybara/internal/dnsstats/model"
 	"capybara/internal/layout"
 	"capybara/internal/proxy/assets"
 )
@@ -43,8 +41,6 @@ type Service struct {
 	socket                   net.Listener
 	done                     chan struct{}
 	stats                    statistics
-	control                  sync.Mutex
-	enhanced                 string
 }
 
 // 在回读文件版本和两个监听端点就绪后才确认切换. 更新过程中保留原快照供并发查询.
@@ -141,7 +137,7 @@ func Start(ctx context.Context) (*Service, error) {
 	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return nil, errors.New("DNS 运行目录异常")
 	}
-	s := &Service{manifest: Root + "/rules", runDir: Dir, binary: os.Args[0], inspect: inspect, apply: firewall, done: make(chan struct{}), enhanced: model.EnhancedPath}
+	s := &Service{manifest: Root + "/rules", runDir: Dir, binary: os.Args[0], inspect: inspect, apply: firewall, done: make(chan struct{})}
 	path := Dir + "/" + Socket
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
 		os.Remove(path)
@@ -154,7 +150,7 @@ func Start(ctx context.Context) (*Service, error) {
 		s.socket.Close()
 		return nil, err
 	}
-	s.syncStats()
+	s.stats.current(time.Now())
 	go s.serveProxy()
 	return s, nil
 }
@@ -174,7 +170,6 @@ func (s *Service) Allows(peer netip.Addr) bool {
 
 // netifd 与系统配置事件主动刷新. 定期核查覆盖自定义 hosts 文件, 租约和防火墙重建.
 func (s *Service) Watch(ctx context.Context, events <-chan os.Signal) {
-	go s.watchStats(ctx)
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {

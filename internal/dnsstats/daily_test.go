@@ -26,15 +26,16 @@ func TestDNSLocalCalendar(t *testing.T) {
 			now := today.Add(12 * time.Hour)
 			var rows []model.Minute
 			for _, age := range []int{90, 89, 7, 6, 2, 1, 0} {
-				rows = append(rows, model.Minute{At: today.AddDate(0, 0, -age).Unix(), Rules: true, Queries: 1,
-					Hits: map[string]uint64{"exact:test.example": 1}})
+				rows = append(rows, model.Minute{At: today.AddDate(0, 0, -age).Unix(), Rules: true, Queries: 1, Blocked: 1,
+					Hits:    map[string]uint64{"exact:test.example": 1},
+					Domains: map[string]uint64{"ads.example": 1}, Devices: map[string]uint64{"192.0.2.10": 1}})
 			}
 			rows = append(rows, model.Minute{At: today.Unix() - 60, DoH: true, Checks: 3, Healthy: 2})
 			if err := db.ArchiveDNS(t.Context(), now, rows); err != nil {
 				t.Fatal(err)
 			}
 			for days, queries := range map[int]uint64{1: 1, 3: 3, 7: 4, 30: 5, 90: 6} {
-				r := c.Report(t.Context(), db, now, days, "", false)
+				r := c.Report(t.Context(), db, now, days)
 				last := days - 1
 				if r.Warning != "" || r.Start != today || r.Points[last].At != today.Unix() || r.Points[last].DoH ||
 					total(r.Points).Queries != queries || r.Hits["exact:test.example"] != queries {
@@ -46,6 +47,7 @@ func TestDNSLocalCalendar(t *testing.T) {
 				if days >= 7 && r.Points[last-3].Rules {
 					t.Fatal("缺档日期应保留空缺")
 				}
+				checkDNSRank(t, r, queries)
 			}
 		})
 	}
@@ -57,8 +59,10 @@ func TestDNSMidnightInsideArchiveHour(t *testing.T) {
 		ctx := t.Context()
 		zero := time.Date(2027, 1, 1, 0, 0, 0, 0, time.FixedZone("local", offset*60))
 		rows := []model.Minute{
-			{At: zero.Unix() - 60, Rules: true, Queries: 5, Blocked: 2, Sources: map[string]uint64{"feed": 2}},
-			{At: zero.Unix(), Rules: true, Queries: 7, Blocked: 1, Sources: map[string]uint64{"feed": 1}},
+			{At: zero.Unix() - 60, Rules: true, Queries: 5, Blocked: 2, Sources: map[string]uint64{"feed": 2},
+				Domains: map[string]uint64{"ads.example": 2}, Devices: map[string]uint64{"192.0.2.10": 2}},
+			{At: zero.Unix(), Rules: true, Queries: 7, Blocked: 1, Sources: map[string]uint64{"feed": 1},
+				Domains: map[string]uint64{"ads.example": 1}, Devices: map[string]uint64{"192.0.2.10": 1}},
 		}
 		c.Rules = func(context.Context) (model.Snapshot, error) {
 			return model.Snapshot{StartedAt: 1, Minutes: rows}, nil
@@ -76,12 +80,14 @@ func TestDNSMidnightInsideArchiveHour(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			day := c.Report(ctx, db, now, 1, "", false)
-			three := c.Report(ctx, db, now, 3, "", false)
+			day := c.Report(ctx, db, now, 1)
+			three := c.Report(ctx, db, now, 3)
 			if day.Points[0].Queries != 7 || day.Sources["feed"] != 1 || three.Points[1].Queries != 5 ||
 				three.Points[2].Queries != 7 || three.Sources["feed"] != 3 {
 				t.Fatal(offset, now, day.Points, three.Points, three.Sources)
 			}
+			checkDNSRank(t, day, 1)
+			checkDNSRank(t, three, 3)
 		}
 	}
 }

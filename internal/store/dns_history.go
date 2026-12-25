@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,6 +23,19 @@ CREATE TABLE IF NOT EXISTS dns_history (
 ) STRICT, WITHOUT ROWID;`
 
 const dnsBucketLimit = 1 << 20
+
+type dnsArchiveWindow struct{ step, keep int64 }
+
+var dnsArchiveWindows = [...]dnsArchiveWindow{{60, 3600}, {300, 86400}, {3600, 90 * 86400}}
+
+func (w dnsArchiveWindow) oldest(cutoff time.Time) int64 {
+	oldest := cutoff.Unix() - w.keep
+	if w.step == 3600 {
+		// 夏令时回拨后的 90 个自然日可能比固定秒数多一小时.
+		oldest = min(oldest, dnsMidnight(cutoff).AddDate(0, 0, -89).Unix())
+	}
+	return oldest
+}
 
 var (
 	errDNSBucket      = errors.New("DNS 统计记录异常")
@@ -50,11 +64,12 @@ func (s *Store) ArchiveDNS(ctx context.Context, cutoff time.Time, rows []model.M
 	if err != nil {
 		return err
 	}
-	for _, window := range []struct{ step, keep int64 }{{60, 3600}, {300, 86400}, {3600, 90 * 86400}} {
+	for _, window := range dnsArchiveWindows {
 		bins := map[int64]*model.Minute{}
 		hours := map[int64]bool{}
+		oldest := window.oldest(cutoff)
 		for _, row := range rows {
-			if row.At >= until || row.At < until-window.keep {
+			if row.At >= until || row.At < oldest {
 				continue
 			}
 			if row.At%60 != 0 || !validDNSBucket(row) {
@@ -65,13 +80,12 @@ func (s *Store) ArchiveDNS(ctx context.Context, cutoff time.Time, rows []model.M
 				// 半小时和 45 分钟时区的本地零点落在 UTC 小时内. 分开封存两天的计数和命中来源.
 				hours[at] = true
 				local := time.Unix(row.At, 0).In(cutoff.Location())
-				midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
-				at = max(at, midnight.Unix())
+				at = max(at, dnsMidnight(local).Unix())
 			}
 			if bins[at] == nil {
 				bins[at] = &model.Minute{At: at}
 			}
-			bins[at].Add(row)
+			addDNSHistory(bins[at], row, window.step == 3600)
 		}
 		// 每次提交完整的 UTC 小时, 重试时同时覆盖该小时可能存在的跨日分段.
 		for hour := range hours {
@@ -84,36 +98,77 @@ func (s *Store) ArchiveDNS(ctx context.Context, cutoff time.Time, rows []model.M
 			if !validDNSBucket(*row) {
 				return errDNSBucket
 			}
-			raw, err := json.Marshal(row)
+			row.Domains = limitDNSHistoryRanks(row.Domains, 8<<10)
+			row.Devices = limitDNSHistoryRanks(row.Devices, 4<<10)
+			err := encodeDNSBucket(row, &compressed, writer)
+			if errors.Is(err, errDNSBucketLarge) && (len(row.Domains) > 0 || len(row.Devices) > 0) {
+				// 排行是可选明细. 若空间不足, 优先提交查询量和规则命中.
+				row.Domains, row.Devices = nil, nil
+				err = encodeDNSBucket(row, &compressed, writer)
+			}
 			if err != nil {
 				return err
-			}
-			if len(raw) > dnsBucketLimit {
-				return errDNSBucketLarge
-			}
-			compressed.Reset()
-			writer.Reset(&compressed)
-			if _, err := writer.Write(raw); err != nil {
-				return err
-			}
-			if err := writer.Close(); err != nil {
-				return err
-			}
-			if compressed.Len() > dnsBucketLimit {
-				return errDNSBucketLarge
 			}
 			if _, err := stmt.ExecContext(ctx, window.step, at, compressed.Bytes()); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM dns_history WHERE step=? AND at<?", window.step, until-window.keep); err != nil {
-			return err
-		}
+	}
+	if err := pruneDNS(ctx, tx, cutoff); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
 
-// 每次只解码一个时间桶. 聚合历史中包含受管规则标识, 域名和设备访问排行只在转发进程中维护.
+// PruneDNS 供系统采样任务清理历史, 在 DNS 服务停止时仍按归档期限执行.
+func (s *Store) PruneDNS(ctx context.Context, cutoff time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := pruneDNS(ctx, tx, cutoff); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func pruneDNS(ctx context.Context, tx *sql.Tx, cutoff time.Time) error {
+	for _, window := range dnsArchiveWindows {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM dns_history WHERE step=? AND at<?", window.step, window.oldest(cutoff)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func encodeDNSBucket(row *model.Minute, compressed *bytes.Buffer, writer *flate.Writer) error {
+	raw, err := json.Marshal(row)
+	if err != nil {
+		return err
+	}
+	if len(raw) > dnsBucketLimit {
+		return errDNSBucketLarge
+	}
+	compressed.Reset()
+	writer.Reset(compressed)
+	if _, err := writer.Write(raw); err != nil {
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	if compressed.Len() > dnsBucketLimit {
+		return errDNSBucketLarge
+	}
+	return nil
+}
+
+func dnsMidnight(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+}
+
+// 每次只解码一个时间桶. 旧版归档缺少排行字段时仍可读取基础统计.
 func (s *Store) ReadDNS(ctx context.Context, step, start, until int64, add func(model.Minute)) error {
 	step = min(step, int64(time.Hour/time.Second))
 	if step <= 0 {

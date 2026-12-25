@@ -4,6 +4,7 @@ import { deviceAliasError } from "../api/alias";
 import { DeviceAliasChanged, saveDeviceAlias } from "../api/deviceAlias";
 import type { Device } from "../api/devices";
 import { message } from "../api/session";
+import { DeviceLabel } from "./DeviceLabel";
 import type { SessionExpired } from "./useDeviceList";
 
 interface Props {
@@ -52,7 +53,15 @@ export function DeviceAliasDialog({ device, onClose, onChange, onSaved }: Props)
           <Form onSubmit={submit}>
             <Modal.Header><Modal.Heading>{device.alias ? "修改设备别名" : "设置设备别名"}</Modal.Heading></Modal.Header>
             <Modal.Body className="flex flex-col gap-3">
-              <p className="wrap-anywhere">{device.hostname && <>设备名 <bdi>{device.hostname}</bdi> · </>}{device.mac.toUpperCase()}</p>
+              <div className="flex flex-col gap-1">
+                <div>
+                  {conflict && expectedAlias && <span className="text-sm text-muted">当前别名 </span>}
+                  <DeviceLabel device={{ ...device, alias: expectedAlias }} />
+                </div>
+                {expectedAlias && device.hostname && expectedAlias !== device.hostname && (
+                  <p className="text-sm text-muted wrap-anywhere">设备名 <bdi>{device.hostname}</bdi></p>
+                )}
+              </div>
               <TextField aria-label="设备别名" autoFocus fullWidth value={draft} isReadOnly={busy}
                 isInvalid={!!invalid} onChange={value => { setDraft(value); setFailure(""); }}>
                 <Input autoComplete="off" placeholder="例如 客厅电视" />
@@ -64,7 +73,7 @@ export function DeviceAliasDialog({ device, onClose, onChange, onSaved }: Props)
               </TextField>
               {conflict && (
                 <div className="flex flex-col gap-1 text-sm">
-                  <p className="wrap-anywhere">当前别名 <strong><bdi>{expectedAlias || "未设置"}</bdi></strong></p>
+                  {!expectedAlias && <p>当前别名 <strong>未设置</strong></p>}
                   <p role="alert" className="text-danger">{message(conflict)}</p>
                 </div>
               )}

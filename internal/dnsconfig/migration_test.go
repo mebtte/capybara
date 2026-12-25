@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"capybara/internal/dnsrules"
-	"capybara/internal/dnsstats/model"
 	"capybara/internal/layout"
 )
 
@@ -27,12 +26,8 @@ func TestMigrationWithPendingRules(t *testing.T) {
 	}
 	m := New(filepath.Join(root, layout.LegacyDNS), d, nil, apply)
 	before := state(t, m)
-	rev, _, err := m.Enhanced(ctx, "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, _, err := m.Enhanced(ctx, rev, true)
-	if err != nil {
+	const token = "0123456789abcdef0123456789abcdef"
+	if err := os.WriteFile(filepath.Join(root, layout.LegacyDNS, "enhanced"), []byte(token), 0600); err != nil {
 		t.Fatal(err)
 	}
 	d.fail = true
@@ -40,7 +35,7 @@ func TestMigrationWithPendingRules(t *testing.T) {
 	if err := m.SetRules(ctx, before.Revision, []dnsrules.Rule{block}); !errors.Is(err, ErrApply) || !m.Pending() {
 		t.Fatal(err)
 	}
-	// 目录切换后继续恢复原事务, 再次中断仍保留快照和统计开关.
+	// 目录切换后继续恢复原事务, 再次中断仍保留快照和旧版文件.
 	if err := layout.PrepareService(root, layout.DNS); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +52,7 @@ func TestMigrationWithPendingRules(t *testing.T) {
 	if current.Pending() || state(t, current).Revision != before.Revision {
 		t.Fatal("迁移后的 DNS 规则恢复异常")
 	}
-	if body, err := os.ReadFile(filepath.Join(root, model.EnhancedPath)); err != nil || string(body) != token {
+	if body, err := os.ReadFile(filepath.Join(root, layout.DNS, "enhanced")); err != nil || string(body) != token {
 		t.Fatal(string(body), err)
 	}
 }

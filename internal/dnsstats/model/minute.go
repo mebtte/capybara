@@ -1,10 +1,6 @@
 // Package model 只包含采样和转发进程之间的轻量数据类型.
 package model
 
-import "capybara/internal/layout"
-
-const EnhancedPath = layout.DNS + "/enhanced"
-
 // At 为分钟起点. 三个可用标记分别区分真实的零计数和采集空缺.
 type Minute struct {
 	At               int64             `json:"at"`
@@ -26,6 +22,8 @@ type Minute struct {
 	Sources          map[string]uint64 `json:"sources,omitempty"`
 	Hits             map[string]uint64 `json:"hits,omitempty"`
 	SubscriptionHits map[string]uint64 `json:"subscriptionHits,omitempty"`
+	Domains          map[string]uint64 `json:"domains,omitempty"`
+	Devices          map[string]uint64 `json:"devices,omitempty"`
 }
 
 type Ranking struct {
@@ -33,11 +31,8 @@ type Ranking struct {
 	Count uint64 `json:"count"`
 }
 
-// 增强排行只通过本机私有套接字按需读取. 历史归档仅使用 Minutes.
+// 私有套接字返回进程起点和最近的累计分钟桶, 便于采样器识别重启.
 type Snapshot struct {
-	StartedAt        int64
-	Since            int64
-	Token            string
-	Minutes          []Minute
-	Domains, Devices []Ranking
+	StartedAt int64
+	Minutes   []Minute
 }

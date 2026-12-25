@@ -3,7 +3,6 @@
 @import "./components/overview.css";
 @import "./components/controls.css";
 @import "./status/status.css";
-@import "./reboot/power.css";
 @import "./tasks/tasks.css";
 @import "./system/system.css";
 @import "./webdav/sync.css";
@@ -14,6 +13,7 @@
 @import "./devices/devices.css";
 @import "./wifi/wifi.css";
 @import "./logs/logs.css";
+@import "./logs/power.css";
 @import "./proxy/proxy.css";
 
 :root {

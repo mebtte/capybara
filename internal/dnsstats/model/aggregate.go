@@ -20,6 +20,8 @@ func (m *Minute) Add(v Minute) {
 	m.Sources = Merge(m.Sources, v.Sources)
 	m.Hits = Merge(m.Hits, v.Hits)
 	m.SubscriptionHits = Merge(m.SubscriptionHits, v.SubscriptionHits)
+	m.Domains = mergeMinuteRankings(m.Domains, v.Domains, MinuteDomainLimit)
+	m.Devices = mergeMinuteRankings(m.Devices, v.Devices, MinuteDeviceLimit)
 }
 
 func Merge(dst, src map[string]uint64) map[string]uint64 {

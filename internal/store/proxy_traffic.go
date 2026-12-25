@@ -48,6 +48,7 @@ type ProxyTrafficKey struct {
 
 type ProxyTrafficLabel struct {
 	Name, Deleted string
+	IsAlias       bool
 }
 
 type ProxyTrafficCounts map[ProxyTrafficKey]TrafficCounts

@@ -20,7 +20,7 @@ try {
     await page.route("**/api/session/doh", route => route.fulfill({ json: dohState }));
     await page.route("**/api/session/dns-rules", route => route.fulfill({ json: dnsDashboard() }));
     await page.route("**/api/session/dns-stats?*", route =>
-      route.fulfill({ json: dnsReport(new URL(route.request().url()).searchParams.get("range") as Period, true) }));
+      route.fulfill({ json: dnsReport(new URL(route.request().url()).searchParams.get("range") as Period) }));
     await page.evaluate(() => { location.hash = "dns"; });
     await page.getByRole("slider", { name: "查询量趋势" }).waitFor();
     await page.getByRole("slider", { name: "上游查询趋势" }).waitFor();

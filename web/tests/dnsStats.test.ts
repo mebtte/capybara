@@ -6,47 +6,43 @@ import { SessionError } from "../src/api/session.ts";
 import { dohMetrics, format, ruleMetrics, scale, summary } from "../src/dnsStats/metrics.ts";
 import { dnsReport } from "./dnsStatsFixture.ts";
 
-test("DNS 统计按时段请求, 空计数补零, 关闭增强统计时清空排行榜", async t => {
+test("DNS 统计按时段读取排行, 缺省的样本计数补零", async t => {
   const gets: string[] = [];
   const api = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const range = url.split("=")[1] as Period;
-    const report = dnsReport(range, true);
     assert.equal(url, "/api/session/dns-stats?range=" + range);
     assert.equal(init.mode, "same-origin");
-    if (init.method === "POST") {
-      assert.equal(new Headers(init.headers).get("X-Capybara-Request"), "1");
-      assert.deepEqual(JSON.parse(String(init.body)), { revision: report.revision, enhanced: false });
-      report.enhanced = false;
-    } else gets.push(range);
-    return Response.json(report, { status: 200 });
+    assert.equal(init.method, "GET");
+    gets.push(range);
+    return Response.json(dnsReport(range));
   });
   for (const { days } of periods) {
     const result = await dnsStats(`${days}d`, t.signal);
     assert.equal(result?.points.length, days);
     assert.equal(result?.devices.length, 20);
+    assert.equal(result?.devices[0].count, 380 * days);
+    assert.equal(result?.domains[0].count, 180 * days);
   }
   assert.deepEqual(gets, ["1d", "3d", "7d", "30d", "90d"]);
-  const result = await dnsStats("3d", t.signal, { revision: dnsReport().revision, enhanced: false });
-  assert.deepEqual(result?.domains, []);
-  assert.deepEqual(result?.devices, []);
-  await assert.rejects(dnsStats("7d", t.signal, { revision: "stale", enhanced: true }), SessionError);
   await assert.rejects(dnsStats("all" as Period, t.signal), SessionError);
-  assert.equal(api.mock.callCount(), 6);
+  assert.equal(api.mock.callCount(), 5);
   const empty = dnsReport("3d");
   const points = empty.points.map(({ at }) => ({ at, rules: false, doh: false, upstream: false }));
-  api.mock.mockImplementation(() => Response.json({ ...empty, points }));
-  assert.equal((await dnsStats("3d", t.signal))?.points[0].queries, 0);
+  api.mock.mockImplementation(() => Response.json({ ...empty, points, domains: undefined, devices: undefined }));
+  const result = await dnsStats("3d", t.signal);
+  assert.equal(result?.points[0].queries, 0);
+  assert.deepEqual(result?.domains, []);
+  assert.deepEqual(result?.devices, []);
   api.mock.mockImplementation(() => new Response(null, { status: 401 }));
   assert.equal(await dnsStats("3d", t.signal), null);
-  api.mock.mockImplementation(() => new Response(null, { status: 412 }));
-  await assert.rejects(dnsStats("3d", t.signal, { revision: empty.revision, enhanced: true }), /另一端/);
 });
 
 test("拒绝时段错配, 采样缺号, 非法计数和超长排行", async t => {
-  const original = dnsReport("3d", true);
+  const original = dnsReport("3d");
   const invalid = [
-    { revision: "" }, { start: "2026-12-22T00:00:00+08:00" }, { since: -1 }, { step: 300 }, { hits: { ad: -1 } }, { points: [] },
+    { start: "2026-12-22T00:00:00+08:00" }, { step: 300 }, { hits: { ad: -1 } }, { points: [] },
     { domains: [...original.domains, original.domains[0]] }, { devices: [{ name: "a", count: -1 }] },
+    { devices: [{ name: "192.168.1.100", count: 1, deviceName: false }] },
     ...[{ at: original.points[0].at - 1 }, { at: original.points[1].at }, { blocked: 1e7 }, { checks: 1, healthy: 3 }, { rules: 1 }, { latencyCount: -1 }]
       .map(p => ({ points: [{ ...original.points[0], ...p }, ...original.points.slice(1)] })),
   ];

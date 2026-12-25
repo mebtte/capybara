@@ -3,7 +3,9 @@ package dnsstats
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -12,6 +14,11 @@ import (
 
 type History interface {
 	ReadDNS(context.Context, int64, int64, int64, func(model.Minute)) error
+}
+
+type DeviceRanking struct {
+	model.Ranking
+	DeviceName string `json:"deviceName,omitempty"`
 }
 
 type Report struct {
@@ -27,7 +34,7 @@ type Report struct {
 	SubscriptionHits map[string]uint64 `json:"subscriptionHits"`
 	Hits             map[string]uint64 `json:"hits"`
 	Domains          []model.Ranking   `json:"domains"`
-	Devices          []model.Ranking   `json:"devices"`
+	Devices          []DeviceRanking   `json:"devices"`
 	Warning          string            `json:"warning,omitempty"`
 }
 
@@ -58,16 +65,17 @@ func (r *Report) add(v model.Minute) {
 	r.SubscriptionHits = model.Merge(r.SubscriptionHits, v.SubscriptionHits)
 	r.Hits = model.Merge(r.Hits, v.Hits)
 	v.Sources, v.SubscriptionHits, v.Hits = nil, nil, nil
+	v.Domains, v.Devices = nil, nil
 	r.Points[i].Add(v)
 }
 
 // 页面读取先复制内存缓冲, 再叠加服务最新计数. GET 始终保留 cron 的原始游标.
-func (c Collector) Report(ctx context.Context, db History, now time.Time, days int, revision string, enhanced bool) Report {
+func (c Collector) Report(ctx context.Context, db History, now time.Time, days int) Report {
 	sec := now.Unix()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	r := Report{Revision: revision, Enhanced: enhanced, Start: today, Step: 86400, Points: make([]model.Minute, days),
+	r := Report{Start: today, Step: 86400, Points: make([]model.Minute, days),
 		Sources: map[string]uint64{}, Hits: map[string]uint64{}, SubscriptionHits: map[string]uint64{},
-		Domains: []model.Ranking{}, Devices: []model.Ranking{}}
+		Devices: []DeviceRanking{}}
 	for i := range r.Points {
 		r.Points[i].At = today.AddDate(0, 0, i+1-days).Unix()
 	}
@@ -87,18 +95,20 @@ func (c Collector) Report(ctx context.Context, db History, now time.Time, days i
 			r.Warning = "历史归档待重试, 正在显示内存中的统计"
 		}
 	}
-	if err := db.ReadDNS(ctx, r.Step, r.Points[0].At, until, r.add); err != nil {
+	var ranks reportRanks
+	add := func(v model.Minute) {
+		if v.At >= r.Points[0].At && v.At <= sec {
+			r.add(v)
+			ranks.add(v)
+		}
+	}
+	if err := db.ReadDNS(ctx, r.Step, r.Points[0].At, until, add); err != nil {
 		r.Warning = "部分 DNS 历史读取失败"
 	}
 	s, err := c.Rules(ctx)
 	if err == nil {
 		p.overlay(s, sec)
 		r.Live = true
-		if enhanced && s.Token == revision {
-			r.Since = s.Since
-			r.Domains = append(r.Domains, s.Domains...)
-			r.Devices = append(r.Devices, s.Devices...)
-		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		r.Warning = "域名规则统计暂时不可用"
 	}
@@ -114,10 +124,12 @@ func (c Collector) Report(ctx context.Context, db History, now time.Time, days i
 			}
 		}
 	}
-	for _, v := range p.Minutes {
-		if v.At <= sec {
-			r.add(*v)
-		}
+	for _, at := range slices.Sorted(maps.Keys(p.Minutes)) {
+		add(*p.Minutes[at])
+	}
+	r.Domains = ranks.domains.top()
+	for _, row := range ranks.devices.top() {
+		r.Devices = append(r.Devices, DeviceRanking{Ranking: row})
 	}
 	return r
 }

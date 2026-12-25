@@ -58,12 +58,12 @@ func TestLiveCounts(t *testing.T) {
 	if err := s.refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	token := strings.Repeat("a", 32)
-	if err := os.WriteFile(s.enhanced, []byte(token), 0600); err != nil {
+	// 升级后仍能读取含旧版关闭记录的路由器统计.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(s.manifest), "enhanced"), []byte("-"+strings.Repeat("a", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	first := snapshotOf(t, s)
-	if first.Token != token || first.Since == 0 {
+	if first.StartedAt <= 0 || len(first.Minutes) != 1 || len(first.Minutes[0].Domains) != 0 || len(first.Minutes[0].Devices) != 0 {
 		t.Fatal(first)
 	}
 	path := s.socket.Addr().String()
@@ -106,15 +106,9 @@ func TestLiveCounts(t *testing.T) {
 		!maps.Equal(total.Hits, map[string]uint64{"subdomains:manual.example": 1, "exact:nas.example": 2, "exact:allow.example": 1}) {
 		t.Fatal(v, total)
 	}
-	if len(v.Domains) != 3 || v.Domains[0] != (model.Ranking{Name: "ads.example", Count: 3}) ||
-		len(v.Devices) != 2 || v.Devices[0] != (model.Ranking{Name: ip6.String(), Count: 3}) || v.Devices[1].Count != 1 {
-		t.Fatal(v)
-	}
-	if err := os.WriteFile(s.enhanced, []byte("-"+token), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if v := snapshotOf(t, s); v.Token != "" || v.Since != 0 || len(v.Domains)+len(v.Devices) != 0 {
-		t.Fatal(v)
+	if !maps.Equal(total.Domains, map[string]uint64{"ads.example": 3, "b.example": 1, "sub.manual.example": 1}) ||
+		!maps.Equal(total.Devices, map[string]uint64{ip4.String(): 1, ip6.String(): 3}) {
+		t.Fatal(total)
 	}
 }
 
@@ -169,31 +163,5 @@ func TestStatsTimeout(t *testing.T) {
 	start := time.Now()
 	if _, err := readStats(ctx, path); err == nil || time.Since(start) > 500*time.Millisecond {
 		t.Fatal(err)
-	}
-}
-
-func TestEnhancedToken(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "enhanced")
-	token := strings.Repeat("ab", 16)
-	for _, value := range []string{token, token + "\n", strings.ToUpper(token), "-" + token, token[1:], strings.Repeat("x", 32), strings.Repeat("0", 4096)} {
-		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
-			t.Fatal(err)
-		}
-		want := ""
-		if value == token {
-			want = token
-		}
-		if enhancedToken(path) != want {
-			t.Fatal("开关校验异常", len(value))
-		}
-	}
-	if err := os.WriteFile(path, []byte(token), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(path, path+"-link"); err != nil || enhancedToken(path+"-link") != "" {
-		t.Fatal("符号链接", err)
-	}
-	if err := os.Chmod(path, 0644); err != nil || enhancedToken(path) != "" {
-		t.Fatal("文件权限", err)
 	}
 }

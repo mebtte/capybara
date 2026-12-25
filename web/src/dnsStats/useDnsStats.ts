@@ -11,27 +11,23 @@ export function useDnsStats() {
   return useContext(StatsContext)!;
 }
 
-// 概览图表和规则命中次数共用同一时段和快照. 切到加密 DNS 时暂停轮询并保留时段.
+// 概览图表, 拦截排行和规则命中次数共用同一时段和快照. 切到加密 DNS 时暂停轮询并保留时段.
 export function useDnsReport(onChange: (session: null) => void, active: boolean) {
   const [period, setPeriod] = useState(defaultTrafficPeriodIndex);
   const range = `${periods[period].days}d` as const;
   const [report, setReport] = useState<DnsStats>();
   const [error, setError] = useState("");
-  const [saveError, setSaveError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const reading = useRef<AbortController>(undefined);
-  const saving = useRef<AbortController>(undefined);
   const retry = () => setAttempt(n => n + 1);
 
-  useEffect(() => () => saving.current?.abort(), []);
   useEffect(() => {
-    if (!active || busy) return;
+    if (!active) return;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
       clearTimeout(timer);
       reading.current?.abort();
-      if (document.hidden || saving.current) return;
+      if (document.hidden) return;
       const c = new AbortController();
       reading.current = c;
       try {
@@ -53,39 +49,15 @@ export function useDnsReport(onChange: (session: null) => void, active: boolean)
       reading.current?.abort();
       document.removeEventListener("visibilitychange", load);
     };
-  }, [range, attempt, onChange, busy, active]);
+  }, [range, attempt, onChange, active]);
 
   function select(next: number) {
-    if (saving.current || period === next) return;
+    if (period === next) return;
     reading.current?.abort();
     setReport(undefined);
     setError("");
     setPeriod(next);
   }
 
-  async function configure(enhanced: boolean) {
-    if (!report || saving.current || error) return;
-    reading.current?.abort();
-    const c = new AbortController();
-    saving.current = c;
-    setSaveError("");
-    setBusy(true);
-    try {
-      const result = await dnsStats(range, AbortSignal.any([c.signal, AbortSignal.timeout(30000)]), { enhanced, revision: report.revision });
-      if (c.signal.aborted) return;
-      if (!result) return onChange(null);
-      setReport(result);
-    } catch (cause) {
-      // 写入失败后重新读取当前状态, 包括另一端已修改设置的情况.
-      if (!c.signal.aborted) {
-        setSaveError(message(cause));
-        setReport(undefined);
-      }
-    } finally {
-      saving.current = undefined;
-      setBusy(false);
-    }
-  }
-
-  return { report, period, select, error, retry, busy, configure, saveError, ...summary(report?.points ?? []) };
+  return { report, period, select, error, retry, ...summary(report?.points ?? []) };
 }

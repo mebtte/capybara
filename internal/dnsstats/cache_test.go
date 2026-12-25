@@ -25,7 +25,7 @@ func TestMinuteBoundaryDuringRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := c.Report(t.Context(), db, start.Add(time.Minute), 7, "", false)
+	r := c.Report(t.Context(), db, start.Add(time.Minute), 7)
 	if got := total(r.Points).Queries; got != 4 {
 		t.Fatalf("跨分钟采样得到 %d", got)
 	}
@@ -39,7 +39,8 @@ func TestLateRetryKeepsCompleteArchive(t *testing.T) {
 	for _, minute := range []int{0, 59} {
 		now := start.Add(time.Duration(minute) * time.Minute)
 		c.Rules = func(context.Context) (model.Snapshot, error) {
-			return model.Snapshot{StartedAt: 1, Minutes: []model.Minute{{At: now.Unix(), Rules: true, Queries: 4}}}, nil
+			return model.Snapshot{StartedAt: 1, Minutes: []model.Minute{{At: now.Unix(), Rules: true, Queries: 4, Blocked: 4,
+				Domains: map[string]uint64{"ads.example": 4}, Devices: map[string]uint64{"192.0.2.10": 4}}}}, nil
 		}
 		if err := c.Collect(ctx, now); err != nil {
 			t.Fatal(err)
@@ -58,16 +59,20 @@ func TestLateRetryKeepsCompleteArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := Period("7d")
-	if r := c.Report(ctx, db, now, w, "", false); r.Warning == "" || total(r.Points).Queries != 8 {
+	if r := c.Report(ctx, db, now, w); r.Warning == "" || total(r.Points).Queries != 8 {
 		t.Fatal(r.Warning, total(r.Points))
+	} else {
+		checkDNSRank(t, r, 8)
 	}
 	c.Archive = db.ArchiveDNS
 	now = start.Add(127 * time.Minute)
 	if err := c.Collect(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	if r := c.Report(ctx, db, now, w, "", false); r.Warning != "" || total(r.Points).Queries != 8 {
+	if r := c.Report(ctx, db, now, w); r.Warning != "" || total(r.Points).Queries != 8 {
 		t.Fatal(r.Warning, total(r.Points))
+	} else {
+		checkDNSRank(t, r, 8)
 	}
 }
 

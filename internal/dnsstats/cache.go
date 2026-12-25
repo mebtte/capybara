@@ -123,6 +123,7 @@ func encodePending(f *os.File, p pending) error {
 		}
 		if raw.left < 1<<20 || compressed.left < 1<<20 {
 			v.Hits, v.SubscriptionHits, v.Sources = nil, nil, nil
+			v.Domains, v.Devices = nil, nil
 		}
 		if err := enc.Encode(v); err != nil {
 			return err

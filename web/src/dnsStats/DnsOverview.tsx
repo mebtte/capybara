@@ -45,9 +45,7 @@ export function DnsOverview({ onChange }: { onChange: SessionChange }) {
         </StatsPanel>
       </Card>
       <DohSummary onChange={onChange} />
-      {report && <Card className="dns-card">
-        <RuleRanking subscriptions={rules.saved?.subscriptions} error={rules.error} retry={rules.retry} />
-      </Card>}
+      <RuleRanking subscriptions={rules.saved?.subscriptions} error={rules.error} retry={rules.retry} />
     </div>
   );
 }

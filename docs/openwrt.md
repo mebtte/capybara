@@ -11,7 +11,7 @@
 | `/opt/capybara/data/` | SQLite 数据库, 任务脚本, WiFi 恢复记录和更新快照 | `/etc/capybara` |
 | `/opt/capybara/hooks/` | 管理入口, 设备限速, WiFi 统计和代理的独立脚本, nftables 规则和备份清单 | `/etc/hotplug.d/`, `/etc/capybara-*.nft` 和 `/lib/upgrade/keep.d/` 中的对应文件 |
 | `/opt/capybara/proxy/` | Mihomo, DNS 转发器, 代理配置和缓存 | `/etc/init.d/capybara-proxy` |
-| `/opt/capybara/dns/` | 域名规则, 订阅缓存, 转发器和增强统计开关 | `/etc/init.d/capybara-dns` |
+| `/opt/capybara/dns/` | 域名规则, 订阅缓存和转发器 | `/etc/init.d/capybara-dns` |
 | `/opt/capybara/doh/` | 加密 DNS 配置, 原始上游和监控脚本 | `/etc/init.d/capybara-doh` |
 
 [安装目录迁移](../internal/layout)在启动检查, 数据库提交和更新文件清理完成后执行. 迁移沿用当前进程, 保留开机自启状态, 配置, 会话和历史记录. `/opt` 需要在开机时可用, 旧文件与目标目录需位于支持原子交换的同一文件系统. 迁移中断后从已完成的步骤继续, 遇到自定义启动脚本或路径冲突时保留现场.
@@ -49,7 +49,7 @@ sha256sum /etc/init.d/capybara
 
 [域名规则](dns-runtime.md)在 `/opt/capybara/dns` 中保存 `config.json`, 已发布的 `rules` 和按内容摘要命名的订阅文件. 启用定时更新后, cron 每小时调用 `/usr/bin/capybara update-dns`. 跨 UCI, 服务和计划的变更先保存 `transaction.json`, 提交后清理. 重启时恢复未完成的切换, 管理员修改过的冲突现场保留供核对.
 
-[DNS 统计](dns-runtime.md#dns-统计)复用采样计划的安装和恢复流程. 检测到规则服务套接字, DoH 健康快照或待归档数据时, cron 每分钟调用 `/usr/bin/capybara -db '<数据库路径>' sample-dns`. Web 服务停止后采样仍由 crond 调用. `/opt/capybara/dns/enhanced` 保存增强统计开关和版本, 随固件配置备份保留.
+[DNS 统计](dns-runtime.md#dns-统计)复用采样计划的安装和恢复流程. 检测到规则服务套接字, DoH 健康快照或待归档数据时, cron 每分钟调用 `/usr/bin/capybara -db '<数据库路径>' sample-dns`. Web 服务停止后采样仍由 crond 调用. 拦截排行的小时归档保存在本机 SQLite, 随本地历史备份保留. 整点采样任务也会清理过期 DNS 历史, 包括 DNS 服务停用期间.
 
 ## 启动检查与恢复调度
 
@@ -114,7 +114,7 @@ sha256sum /etc/init.d/capybara
 
 重启前将本次开机的运行秒数写入锁文件. 保护期间允许查询状态和日志, 暂停配置写入, 服务安装和在线升级. 命令失败或路由器再次开机时清空标记. 路由器持续在线时, 标记在 30 秒后失效.
 
-在 "系统" 页面可单独确认 "立即重启", 也可点击 "路由器时间" 旁的 "开关机记录" 查看开关机时间和运行时长. 本次开机时间取自内核. 调试虚拟机的 `/var/log/wtmp` 位于内存文件系统. 正常关机或重启时, `shutdown` 钩子把开机时间和进入关机流程的时间写入 SQLite, 历史按记录时的路由器时区显示.
+在 "系统" 页面可单独确认 "立即重启". 在 "日志" 页面点击 "开关机记录" 可查看开关机时间和运行时长. 本次开机时间取自内核. 调试虚拟机的 `/var/log/wtmp` 位于内存文件系统. 正常关机或重启时, `shutdown` 钩子把开机时间和进入关机流程的时间写入 SQLite, 历史按记录时的路由器时区显示.
 
 ## Capybara 版本切换
 

@@ -37,7 +37,7 @@ var proxyFeatures = map[string]string{
 
 // ProxyReport 仅在本次请求的内存快照上计算尚未结算的流量.
 // 读数暂不可用时, 历史明细保持可查, 最后一段未确认的日期标明缺失.
-func ProxyReport(ctx context.Context, db *store.Store, now time.Time, snap proxy.TrafficSnapshot, q ProxyQuery) (ProxyUsage, error) {
+func ProxyReport(ctx context.Context, db *store.Store, now time.Time, snap proxy.TrafficSnapshot, q ProxyQuery, readDeviceNames func(context.Context) map[string]string) (ProxyUsage, error) {
 	oldest := now.AddDate(0, 0, 1-historyDays).Format(time.DateOnly)
 	h, err := db.ProxyTrafficHistory(ctx, oldest)
 	if err != nil {
@@ -81,6 +81,9 @@ func ProxyReport(ctx context.Context, db *store.Store, now time.Time, snap proxy
 		return ProxyUsage{}, err
 	}
 	result := proxyUsage(h, now, q, names)
+	if readDeviceNames != nil {
+		applyProxyDeviceNames(ctx, result.Devices, names, readDeviceNames)
+	}
 	for i, day := range result.History.Daily {
 		if day.State == incomplete && (day.Date == q.Date || q.Date == "" && i < q.Days) {
 			reason = cmp.Or(reason, "所选时段的代理流量记录不完整, 仅汇总已记录的用量")
@@ -89,6 +92,22 @@ func ProxyReport(ctx context.Context, db *store.Store, now time.Time, snap proxy
 	}
 	result.Reason = reason
 	return result, nil
+}
+
+func applyProxyDeviceNames(ctx context.Context, rows []ProxyRow, labels map[string]store.ProxyTrafficLabel, read func(context.Context) map[string]string) {
+	eligible := func(row ProxyRow) bool {
+		return row.ID != "capybara" && !row.Deleted && !labels[row.ID].IsAlias
+	}
+	// 当前名称只用于缺少别名的可见设备. 已忘记的设备继续使用留存的名称.
+	if !slices.ContainsFunc(rows, eligible) {
+		return
+	}
+	names := read(ctx)
+	for i, row := range rows {
+		if name := names[row.ID]; name != "" && eligible(row) {
+			rows[i].Name = name
+		}
+	}
 }
 
 type proxyTotals map[string]total

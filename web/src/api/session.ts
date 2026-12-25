@@ -1,5 +1,4 @@
 import type { DnsCommand } from "./dnsRules";
-import type { EnhancedCommand } from "./dnsStats";
 import type { HostList } from "./hosts";
 import type { DohCommand, DohTest } from "./doh";
 import type { HostnameUpdate } from "./hostname";
@@ -206,9 +205,8 @@ const errors: Record<Action, Partial<Record<number, string>>> = {
   hosts: { ...hostErrors, 503: "主机记录加载失败, 请稍后重试" },
   dnsStats: {
     0: "DNS 统计响应异常, 请重新加载",
-    400: "请核对 DNS 统计范围和设置",
+    400: "请核对 DNS 统计范围",
     404: "请更新卡皮巴拉以查看 DNS 统计",
-    412: "增强统计已在另一端更改, 请核对最新状态后重新确认",
     423: "DNS 统计正在更新, 请稍后重试",
     503: "DNS 统计暂时不可用, 请稍后重试",
   },
@@ -394,7 +392,7 @@ export async function request(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   body?: { password: string } | SystemSettings[keyof SystemSettings] | TaskCommand | DohCommand | DohTest
     | DeviceAliasUpdate | { mac: string; revision: string } | { expected: string } | RecoveryCommand | FirmwareCommand | ProxyCommand
-    | WebDAVCommand | SyncCommand | Pick<SyncCommand, "action" | "revision"> | Record<string, never> | DnsCommand | EnhancedCommand
+    | WebDAVCommand | SyncCommand | Pick<SyncCommand, "action" | "revision"> | Record<string, never> | DnsCommand
     | DeviceLimitUpdate | WiFiBody | { debug: boolean; expectedDebugUntil: string | null } | { port: number; expectedPort: number } | UpdateCommand,
   signal?: AbortSignal,
 ) {

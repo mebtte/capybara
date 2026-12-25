@@ -348,7 +348,7 @@ test("旧重启计划入口转到定时任务, 返回系统页可单独确认立
   await page.getByRole("heading", { name: "定时任务", level: 1 }).waitFor();
 });
 
-test("按需打开开关机记录, 加载失败可重试, 当前时长跟随路由器时钟", async t => {
+test("从日志按需打开开关机记录, 加载失败可重试, 当前时长跟随路由器时钟", async t => {
   const page = await phone(t, 320, 568);
   await page.clock.install();
   const history = [
@@ -363,10 +363,16 @@ test("按需打开开关机记录, 加载失败可重试, 当前时长跟随路�
   await navigate(page, "系统");
   const row = page.locator(".system-row").filter({ hasText: "路由器时间" });
   await row.getByText(/09:10:/).waitFor();
-  await page.clock.fastForward(60_000);
-  await row.getByText(/09:11:/).waitFor();
+  const open = button(page, "开关机记录");
+  assert.equal(await open.count(), 0);
+  await navigate(page, "日志");
+  await page.getByText("已加载连接设备", { exact: true }).waitFor();
+  const [historyBox, exportBox] = await Promise.all([open.boundingBox(), button(page, "导出日志").boundingBox()]);
+  assert.ok(historyBox && exportBox && Math.abs(historyBox.y - exportBox.y) <= 1);
+  assert.ok(historyBox.height >= 40 && exportBox.height >= 40);
+  await page.getByText("自动刷新", { exact: true }).tap();
   assert.equal(reads, 0);
-  const open = row.getByRole("button", { name: "开关机记录" });
+  await page.clock.fastForward(60_000);
   await open.tap();
   const dialog = page.getByRole("dialog", { name: "开关机记录" });
   await dialog.getByRole("button", { name: "重新加载" }).tap();
@@ -392,11 +398,11 @@ test("按需打开开关机记录, 加载失败可重试, 当前时长跟随路�
   assert.equal(reads, 3);
 });
 
-test("时区加载失败后仍可打开开关机记录", async t => {
+test("服务日志加载失败后仍可打开开关机记录", async t => {
   const page = await phone(t, 320, 568);
-  await page.route("**/api/session/timezone", route => route.fulfill({ status: 503 }));
-  await navigate(page, "系统");
-  await page.getByText(/时区加载失败/).waitFor();
+  await page.route("**/api/session/logs", route => route.fulfill({ status: 503 }));
+  await navigate(page, "日志");
+  await page.getByText(/日志服务暂时不可用/).waitFor();
   await button(page, "开关机记录").tap();
   const dialog = page.getByRole("dialog", { name: "开关机记录" });
   await dialog.getByText("本次开机").waitFor();

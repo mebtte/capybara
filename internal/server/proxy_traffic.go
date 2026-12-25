@@ -20,6 +20,10 @@ type proxyTrafficReads struct {
 	mu   sync.Mutex
 	at   time.Time
 	snap proxy.TrafficSnapshot
+
+	namesMu sync.Mutex
+	namesAt time.Time
+	names   map[string]string
 }
 
 func (p *proxyTrafficReads) clear() {
@@ -42,6 +46,37 @@ func (p *proxyTrafficReads) read(ctx context.Context, now time.Time, manager pro
 		p.at, p.snap = now, snap
 	}
 	return snap, err
+}
+
+func (p *proxyTrafficReads) deviceNames(ctx context.Context, now time.Time, r router) map[string]string {
+	// 名称查询独立限时. 同秒的流量请求共用一次设备清单, 查询失败时保留历史标签.
+	check, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	p.namesMu.Lock()
+	defer p.namesMu.Unlock()
+	if check.Err() != nil {
+		return nil
+	}
+	if p.namesAt.Unix() == now.Unix() {
+		return p.names
+	}
+	inventory, err := r.DeviceInventory(check)
+	if err != nil {
+		if ctx.Err() == nil {
+			p.namesAt, p.names = now, nil
+		}
+		return nil
+	}
+	names := make(map[string]string, len(inventory.Online)+len(inventory.Configured))
+	for _, devices := range [][]openwrt.Device{inventory.Online, inventory.Configured} {
+		for _, device := range devices {
+			if device.Hostname != "" {
+				names[device.MAC] = device.Hostname
+			}
+		}
+	}
+	p.namesAt, p.names = now, names
+	return names
 }
 
 // 代理启停和删除时及时保存统计. 系统操作已完成, 采样故障由后续整点任务续算.
@@ -123,7 +158,9 @@ func (a *api) proxyTraffic(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		snap = proxy.TrafficSnapshot{Enabled: true, Reason: "代理流量计数暂时不可用, 已保留历史统计"}
 	}
-	report, err := traffic.ProxyReport(r.Context(), a.db, now, snap, q)
+	report, err := traffic.ProxyReport(r.Context(), a.db, now, snap, q, func(ctx context.Context) map[string]string {
+		return a.proxyReads.deviceNames(ctx, now, a.router)
+	})
 	if err != nil {
 		w.WriteHeader(trafficErrorStatus(err))
 		return

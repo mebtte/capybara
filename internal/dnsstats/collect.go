@@ -85,14 +85,19 @@ func (p *pending) overlay(s model.Snapshot, now int64) {
 			Queries: advance(v.Queries, last.Queries), Blocked: advance(v.Blocked, last.Blocked),
 			Mapped: advance(v.Mapped, last.Mapped), Allowed: advance(v.Allowed, last.Allowed),
 			Sources: difference(v.Sources, last.Sources), Hits: difference(v.Hits, last.Hits),
-			SubscriptionHits: difference(v.SubscriptionHits, last.SubscriptionHits)})
+			SubscriptionHits: difference(v.SubscriptionHits, last.SubscriptionHits),
+			Domains:          difference(v.Domains, last.Domains), Devices: difference(v.Devices, last.Devices)})
 	}
 	p.Instance = s.StartedAt
 }
 
 // 缓冲中保留跨整点的末几分钟, 避免服务还在报告上一小时的增量时提前封存.
+func ArchiveCutoff(now time.Time) time.Time {
+	return now.Add(-6 * time.Minute).Truncate(time.Hour)
+}
+
 func (p *pending) cutoff() int64 {
-	return (p.At - 6*60) / 3600 * 3600
+	return ArchiveCutoff(time.Unix(p.At, 0)).Unix()
 }
 
 func (c Collector) Collect(ctx context.Context, now time.Time) error {

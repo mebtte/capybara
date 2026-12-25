@@ -1,8 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"time"
 
@@ -15,9 +18,20 @@ import (
 const dnsStatsPath = sessionPath + "/dns-stats"
 
 func (a *api) dnsStatsRequest(w http.ResponseWriter, r *http.Request) {
-	req := r.Clone(r.Context())
-	req.URL.RawQuery = ""
-	if !a.authorizeUpdate(w, req) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !sameOrigin(r) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if !a.authorized(w, r, sessionID(r)) {
+		return
+	}
+	if _, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 0)); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -30,26 +44,9 @@ func (a *api) dnsStatsRequest(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	if a.dns == nil || a.dnsStats.Rules == nil || a.db == nil {
+	if a.dnsStats.Rules == nil || a.db == nil {
 		dnsError(w, dnsconfig.ErrStorage)
 		return
-	}
-	var revision string
-	var enabled bool
-	if r.Method == http.MethodPost {
-		if !readObject(w, r, 512, map[string]any{"revision": &dnsField{&revision}, "enhanced": &dnsField{&enabled}}) {
-			return
-		}
-		if !openwrt.ValidRevision(revision) {
-			w.WriteHeader(400)
-			return
-		}
-		finish := a.beginActivity(w, sharedChange)
-		if finish == nil {
-			dnsError(w, dnsconfig.ErrBusy)
-			return
-		}
-		defer finish()
 	}
 	ctx, stop := context.WithTimeout(r.Context(), 7*time.Second)
 	defer stop()
@@ -62,10 +59,48 @@ func (a *api) dnsStatsRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	revision, enabled, err = a.dns.Enhanced(ctx, revision, enabled)
-	if err != nil {
-		dnsError(w, err)
+	report := a.dnsStats.Report(ctx, a.db, now, days)
+	// 旧版客户端仍可读取统一启用后的排行与所选时段.
+	report.Enhanced = true
+	report.Revision = openwrt.Revision("dns-statistics-on")
+	report.Since = report.Points[0].At
+	a.nameDNSDevices(ctx, report.Devices)
+	writeJSON(w, report)
+}
+
+func (a *api) nameDNSDevices(ctx context.Context, rows []dnsstats.DeviceRanking) {
+	if len(rows) == 0 {
 		return
 	}
-	writeJSON(w, a.dnsStats.Report(ctx, a.db, now, days, revision, enabled))
+	// 设备查询单独限时, 失败时仍返回已有的 DNS 统计.
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	devices, err := a.router.Devices(ctx)
+	if err != nil || len(devices) == 0 {
+		return
+	}
+	aliases, _ := a.db.DeviceAliases(ctx)
+	names := make(map[string]string, len(devices))
+	owners := make(map[netip.Addr]string, len(devices))
+	for _, device := range devices {
+		names[device.MAC] = cmp.Or(aliases[device.MAC], device.Hostname)
+		for _, raw := range device.Addresses {
+			addr, err := netip.ParseAddr(raw)
+			if err != nil {
+				continue
+			}
+			addr = addr.Unmap()
+			// 同一地址有多个当前归属时保留 IP.
+			if mac, exists := owners[addr]; exists && mac != device.MAC {
+				owners[addr] = ""
+			} else {
+				owners[addr] = device.MAC
+			}
+		}
+	}
+	for i := range rows {
+		if addr, err := netip.ParseAddr(rows[i].Name); err == nil {
+			rows[i].DeviceName = names[owners[addr.Unmap()]]
+		}
+	}
 }

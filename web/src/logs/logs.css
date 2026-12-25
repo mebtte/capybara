@@ -56,6 +56,9 @@
   .log-details dd { text-align: right; }
   .log-details .button { width: 100%; }
 }
+@container (max-width: 320px) {
+  .log-list .card__header:has(.switch) .card__title { flex-basis: 100%; }
+}
 @container (max-width: 310px) {
   .log-grid.log-row { grid-template-columns: auto minmax(0, 1fr); gap: 6px 8px; }
   .log-row time { grid-column: 1 / -1; }

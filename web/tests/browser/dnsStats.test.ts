@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { after, before, test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
-import type { EnhancedCommand, Period } from "../../src/api/dnsStats.ts";
+import type { Period } from "../../src/api/dnsStats.ts";
+import { periods } from "../../src/api/trafficPeriods.ts";
 import { dnsDashboard, dnsReport, dohState } from "../dnsStatsFixture.ts";
 import { openRouter } from "./router.ts";
 
@@ -16,27 +17,23 @@ async function open(t: TestContext, width: number, empty = false) {
   t.after(() => page.close());
   page.setDefaultTimeout(5500);
   await openRouter(page);
-  const writes: EnhancedCommand[] = [], reads: string[] = [];
-  const current = { revision: "1".repeat(32), enhanced: false };
+  const reads: Period[] = [];
   await page.route("**/api/session/doh", route => route.fulfill({ json: dohState }));
   await page.route("**/api/session/dns-rules", route => route.fulfill({ json: dnsDashboard() }));
   await page.route("**/api/session/dns-stats?*", route => {
     const req = route.request();
     const period = new URL(req.url()).searchParams.get("range") as Period;
-    if (req.method() === "POST") {
-      const update = req.postDataJSON() as EnhancedCommand;
-      writes.push(update);
-      if (current.revision !== update.revision) return route.fulfill({ status: 412 });
-      current.enhanced = update.enhanced;
-      current.revision = String(writes.length + 1).repeat(32);
-    } else reads.push(period);
-    const report = dnsReport(period, current.enhanced);
+    assert.equal(req.method(), "GET");
+    reads.push(period);
+    const report = dnsReport(period);
     if (empty) {
       report.live = false;
       report.points = report.points.map(p => ({ ...p, rules: false, upstream: false }));
       report.sources = {};
+      report.domains = [];
+      report.devices = [];
     }
-    return route.fulfill({ json: { ...report, revision: current.revision } });
+    return route.fulfill({ json: report });
   });
   const mobile = width < 980;
   const menu = page.getByRole("navigation", { name: "主菜单" });
@@ -70,7 +67,7 @@ async function open(t: TestContext, width: number, empty = false) {
   }
   await doh.getByRole("slider").waitFor();
   if (!empty) await card.getByRole("slider").waitFor();
-  return { page, overview, card, doh, openRules, current, writes, reads };
+  return { page, overview, card, doh, openRules, reads };
 }
 
 for (const width of [320, 390, 1280]) {
@@ -121,42 +118,69 @@ for (const width of [320, 390, 1280]) {
   });
 }
 
-test("增强统计按用户选择启用, 估算排行独立于时段, 关闭后清空", async t => {
-  const { overview, card, writes } = await open(t, 320);
-  const enhanced = overview.locator(".dns-ranking").last();
-  const toggle = enhanced.locator(".switch__content");
-  assert.equal(await enhanced.getByRole("list").count(), 0);
-  await toggle.tap();
-  await enhanced.getByText("ads.example.org").waitFor();
-  await enhanced.getByRole("tab", { name: "设备 IP" }).tap();
-  await enhanced.getByText("192.168.1.100").waitFor();
-  await enhanced.getByRole("button", { name: /查看全部/ }).tap();
-  assert.equal(await enhanced.getByRole("listitem").count(), 20);
-  await card.getByRole("button", { name: "近3天", exact: true }).tap();
-  await enhanced.getByText("ads.example.org").waitFor();
-  await toggle.tap();
-  await enhanced.getByText("ads.example.org").waitFor({ state: "hidden" });
-  assert.deepEqual(writes, [
-    { revision: "1".repeat(32), enhanced: true },
-    { revision: "2".repeat(32), enhanced: false },
-  ]);
+for (const width of [320, 1280]) {
+  test(width + "px 拦截域名和设备排行跟随时段, 优先显示设备名称", async t => {
+    const { overview, card, reads } = await open(t, width);
+    const ranking = overview.getByRole("region", { name: "拦截排行" });
+    await ranking.getByText("ads.example.org").waitFor();
+    await ranking.getByText("拦截域名和来源设备的汇总计数最多保留 90 天.").waitFor();
+    assert.equal(await ranking.getByRole("switch").count(), 0);
+    const devices = ranking.getByRole("tab", { name: "设备", exact: true });
+    const domains = ranking.getByRole("tab", { name: "拦截域名", exact: true });
+    assert.ok(await devices.evaluate(e => e.getBoundingClientRect().height >= 40));
+    await devices.tap();
+    await ranking.getByText("客厅平板").waitFor();
+    const rows = ranking.getByRole("listitem");
+    assert.deepEqual(await rows.nth(0).locator("bdi").allTextContents(), ["客厅平板"]);
+    assert.equal(await rows.nth(0).locator("bdi").getAttribute("title"), "192.168.1.100");
+    assert.deepEqual(await rows.nth(1).locator("bdi").allTextContents(), ["office-gateway-" + "a".repeat(48)]);
+    assert.deepEqual(await rows.nth(2).locator("bdi").allTextContents(), ["192.168.1.102"]);
+    assert.ok(await rows.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth + 1)));
+    if (width === 320) assert.ok(await rows.nth(1).locator("bdi").evaluate(name =>
+      name.clientHeight > Number.parseFloat(getComputedStyle(name).lineHeight)));
+    await ranking.getByRole("button", { name: /查看全部/ }).tap();
+    assert.equal(await rows.count(), 20);
+    for (const { name, days } of periods) {
+      await card.getByRole("button", { name, exact: true }).tap();
+      await ranking.getByText(`${name}的前 20 项, 次数为估算值.`).waitFor();
+      assert.equal(await devices.getAttribute("aria-selected"), "true");
+      await rows.first().getByText(`约 ${(380 * days).toLocaleString("zh-CN")} 次`).waitFor();
+      await domains.tap();
+      await rows.first().getByText(`约 ${(180 * days).toLocaleString("zh-CN")} 次`).waitFor();
+      await devices.tap();
+    }
+    assert.deepEqual(reads, ["7d", "1d", "3d", "7d", "30d", "90d"]);
+  });
+}
+
+test("切换时段等待新排行, 延迟返回的旧时段结果不会覆盖", { timeout: 12000 }, async t => {
+  const { page, overview, card } = await open(t, 1280);
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const completed = Promise.withResolvers<void>();
+  const ranking = overview.getByRole("region", { name: "拦截排行" });
+  await page.route("**/api/session/dns-stats?range=3d", async route => {
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ json: dnsReport("3d") });
+    completed.resolve();
+  });
+  try {
+    await ranking.getByText("ads.example.org").waitFor();
+    await card.getByRole("button", { name: "近3天", exact: true }).tap();
+    await started.promise;
+    await ranking.waitFor({ state: "hidden" });
+    await card.getByRole("button", { name: "当天", exact: true }).tap();
+    await ranking.getByText("当天的前 20 项, 次数为估算值.").waitFor();
+    release.resolve();
+    await completed.promise;
+    await ranking.getByRole("listitem").first().getByText("约 180 次").waitFor();
+  } finally {
+    release.resolve();
+  }
 });
 
-test("过期的增强统计修改显示另一端的实际状态, 用户核对后重新提交", async t => {
-  const { overview, writes, current } = await open(t, 1280);
-  const toggle = overview.locator(".dns-ranking .switch__content");
-  current.enhanced = true;
-  current.revision = "d".repeat(32);
-  await toggle.tap();
-  await overview.getByRole("alert").filter({ hasText: "另一端" }).waitFor();
-  await overview.getByText("ads.example.org").waitFor();
-  await toggle.tap();
-  await overview.getByText("ads.example.org").waitFor({ state: "hidden" });
-  assert.deepEqual(writes[1], { revision: "d".repeat(32), enhanced: false });
-});
-
-test("只有探测数据时可用率仍可查看, 规则默认打开自定义, 统计留空", async t => {
-  const { card, doh, openRules } = await open(t, 390, true);
+test("只有探测数据时可用率仍可查看, 规则默认打开自定义, 拦截排行留空", async t => {
+  const { overview, card, doh, openRules } = await open(t, 390, true);
   await doh.getByRole("slider", { name: "可用率趋势" }).waitFor();
   await doh.getByRole("button", { name: /上游查询/ }).tap();
   await doh.getByText(/暂无上游查询/).waitFor();
@@ -164,6 +188,10 @@ test("只有探测数据时可用率仍可查看, 规则默认打开自定义, �
   await card.getByText(/启用需要域名规则服务/).waitFor();
   assert.equal(await card.getByRole("slider").count(), 0);
   assert.equal(await card.locator(".dns-metric strong").first().innerText(), "—");
+  const ranking = overview.getByRole("region", { name: "拦截排行" });
+  await ranking.getByText("暂无拦截记录").waitFor();
+  await ranking.getByRole("tab", { name: "设备", exact: true }).tap();
+  await ranking.getByText("暂无拦截记录").waitFor();
   await openRules();
 });
 
@@ -199,7 +227,7 @@ test("订阅名称和 DoH 状态加载失败时继续展示图表, 可分别重�
   const retry = (name: string) => overview.getByRole("button", { name, exact: true });
   await retry("重新加载来源").waitFor();
   await retry("重新检查").waitFor();
-  await overview.getByText("增强统计", { exact: true }).waitFor();
+  await overview.getByRole("region", { name: "拦截排行" }).getByText("ads.example.org").waitFor();
   assert.equal(await overview.getByRole("slider").count(), 2);
   assert.equal(await overview.getByText("已删除的订阅").count(), 0);
   await retry("重新加载来源").click();

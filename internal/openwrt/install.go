@@ -34,18 +34,23 @@ func systemInstaller() (serviceInstaller, error) {
 	return serviceInstaller{root: "/", run: (*exec.Cmd).Run, settle: 2 * time.Second}, nil
 }
 
-func InstallService(ctx context.Context, script string) error {
+func InstallService(ctx context.Context, script string) (cleanupErr, err error) {
 	i, err := systemInstaller()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// 从内核运行的映像复制, 即使解压目录中的同名文件被替换也能安装当前版本.
 	source, err := os.Open("/proc/self/exe")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer source.Close()
-	return i.install(ctx, source, script)
+	path, pathErr := os.Readlink(source.Name())
+	cleanupErr, err = i.install(ctx, source, path, script)
+	if err == nil && pathErr != nil {
+		cleanupErr = fmt.Errorf("无法读取安装源路径: %w", pathErr)
+	}
+	return cleanupErr, err
 }
 
 // 安装和卸载共用互斥锁, 同时持有系统重启保护.
@@ -71,31 +76,34 @@ func (i serviceInstaller) script(body string) serviceFile {
 	return f
 }
 
-func (i serviceInstaller) install(ctx context.Context, source *os.File, script string) error {
+func (i serviceInstaller) install(ctx context.Context, source *os.File, sourcePath, script string) (cleanupErr, err error) {
 	unlock, err := i.lock()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
 	info, err := source.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	program := i.file(layout.Bin, layout.Program, source, info.Size())
 	init := i.script(script)
 	if err := i.inspectFiles(&program, &init, true); err != nil {
-		return err
+		return nil, err
 	}
 	if _, _, err := i.registration(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	if err := i.installFiles(ctx, &program, &init); err != nil {
-		return err
+		return nil, err
 	}
 	if err := i.activate(ctx, program, init); err != nil {
-		return fmt.Errorf("%w. 请用 logread -e capybara 查看日志, 处理后重新运行 capybara install", err)
+		return nil, fmt.Errorf("%w. 请用 logread -e capybara 查看日志, 处理后重新运行 capybara install", err)
 	}
-	return nil
+	if err := program.removeSource(sourcePath, info); err != nil {
+		return fmt.Errorf("清理安装源 %s 失败: %w", sourcePath, err), nil
+	}
+	return nil, nil
 }
 
 func (i serviceInstaller) inspectFiles(program, init *serviceFile, restore bool) error {

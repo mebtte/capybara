@@ -44,9 +44,9 @@ func TestLiveAndArchivedCounts(t *testing.T) {
 	c, db := fixture(t)
 	start := time.Date(2026, 12, 2, 11, 58, 0, 0, time.UTC)
 	at := start.Unix()
-	s := model.Snapshot{StartedAt: 1, Token: "enabled", Since: at, Domains: []model.Ranking{{Name: "hidden.example", Count: 2}},
-		Devices: []model.Ranking{{Name: "192.0.2.10", Count: 2}}, Minutes: []model.Minute{{At: at, Rules: true, Queries: 6, Blocked: 2, Allowed: 1, Mapped: 1,
-			Sources: map[string]uint64{"feed": 2}, Hits: map[string]uint64{"exact:host.example": 1}, SubscriptionHits: map[string]uint64{"feed": 3}}}}
+	s := model.Snapshot{StartedAt: 1, Minutes: []model.Minute{{At: at, Rules: true, Queries: 6, Blocked: 2, Allowed: 1, Mapped: 1,
+		Sources: map[string]uint64{"feed": 2}, Hits: map[string]uint64{"exact:host.example": 1}, SubscriptionHits: map[string]uint64{"feed": 3},
+		Domains: map[string]uint64{"ads.example": 2}, Devices: map[string]uint64{"192.0.2.10": 2}}}}
 	c.Rules = func(context.Context) (model.Snapshot, error) { return s, nil }
 	c.DoH = func(_ context.Context, now time.Time, prev model.DoHState) (model.DoHState, []model.Minute, error) {
 		if prev.At != 0 {
@@ -72,29 +72,43 @@ func TestLiveAndArchivedCounts(t *testing.T) {
 	}
 	defer z.Close()
 	data, err := io.ReadAll(z)
-	if err != nil || bytes.Contains(data, []byte("hidden.example")) || bytes.Contains(data, []byte("192.0.2.10")) || bytes.Contains(data, []byte("enabled")) {
-		t.Fatal("增强信息写入采样文件", err)
+	if err != nil || !bytes.Contains(data, []byte("ads.example")) || !bytes.Contains(data, []byte("192.0.2.10")) {
+		t.Fatal("采样文件缺少增强统计", err)
 	}
 	s.Minutes[0].Queries++
+	s.Minutes[0].Blocked++
+	s.Minutes[0].Domains["ads.example"]++
+	s.Minutes[0].Devices["192.0.2.10"]++
 	for i := 0; i < 2; i++ {
-		r := c.Report(ctx, db, start.Add(10*time.Second), 7, "enabled", true)
-		if !r.Live || len(r.Domains) != 1 || len(r.Devices) != 1 || total(r.Points).Queries != 7 || r.Sources["feed"] != 2 {
+		r := c.Report(ctx, db, start.Add(10*time.Second), 7)
+		if !r.Live || total(r.Points).Queries != 7 || r.Sources["feed"] != 2 {
 			t.Fatal("预览重复累计", total(r.Points))
 		}
+		checkDNSRank(t, r, 3)
 	}
 	tick(10 * time.Second)
 	s.StartedAt = 2
-	s.Minutes[0] = model.Minute{At: at, Rules: true, Queries: 3, Blocked: 1, Sources: map[string]uint64{"manual": 1}}
+	s.Minutes[0] = model.Minute{At: at, Rules: true, Queries: 3, Blocked: 1, Sources: map[string]uint64{"manual": 1},
+		Domains: map[string]uint64{"ads.example": 1}, Devices: map[string]uint64{"192.0.2.10": 1}}
 	tick(35 * time.Second)
 	s.Minutes = nil
 	tick(8 * time.Minute)
 	for period, n := range map[string]int{"1d": 1, "3d": 3, "7d": 7, "30d": 30, "90d": 90} {
 		w, ok := Period(period)
-		r := c.Report(ctx, db, start.Add(9*time.Minute), w, "changed", true)
+		r := c.Report(ctx, db, start.Add(9*time.Minute), w)
 		v := total(r.Points)
-		if !ok || len(r.Points) != n || r.Warning != "" || v.Queries != 10 || v.Blocked != 3 || v.Requests != 5 || v.Healthy != 1 || v.Checks != 2 || !v.Upstream || r.Since != 0 || len(r.Devices) > 0 || len(r.Domains) > 0 || r.Hits["exact:host.example"] != 1 || r.Sources["feed"] != 2 || r.Sources["manual"] != 1 || r.SubscriptionHits["feed"] != 3 {
+		if !ok || len(r.Points) != n || r.Warning != "" || v.Queries != 10 || v.Blocked != 4 || v.Requests != 5 || v.Healthy != 1 || v.Checks != 2 || !v.Upstream || v.Domains != nil || v.Devices != nil || r.Hits["exact:host.example"] != 1 || r.Sources["feed"] != 2 || r.Sources["manual"] != 1 || r.SubscriptionHits["feed"] != 3 {
 			t.Fatal(period, v, r.Warning, r.Sources, r.SubscriptionHits, r.Hits)
 		}
+		checkDNSRank(t, r, 4)
+	}
+}
+
+func checkDNSRank(t *testing.T, r Report, count uint64) {
+	t.Helper()
+	if len(r.Domains) != 1 || r.Domains[0] != (model.Ranking{Name: "ads.example", Count: count}) ||
+		len(r.Devices) != 1 || r.Devices[0].Ranking != (model.Ranking{Name: "192.0.2.10", Count: count}) {
+		t.Fatal(r.Domains, r.Devices)
 	}
 }
 
@@ -125,7 +139,7 @@ func TestRetryInterruptedArchive(t *testing.T) {
 		if err := c.Collect(ctx, now); !errors.Is(err, problem) {
 			t.Fatal(err)
 		}
-		if got := total(c.Report(ctx, db, now, w, "", false).Points).Queries; got != 9 {
+		if got := total(c.Report(ctx, db, now, w).Points).Queries; got != 9 {
 			t.Fatal(got)
 		}
 	}
@@ -138,7 +152,7 @@ func TestRetryInterruptedArchive(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.Dir, fileName)); !os.IsNotExist(err) {
 		t.Fatal("停用后仍有待归档文件", err)
 	}
-	if got := total(c.Report(ctx, db, now, w, "", false).Points).Queries; got != 9 {
+	if got := total(c.Report(ctx, db, now, w).Points).Queries; got != 9 {
 		t.Fatal(got)
 	}
 }
@@ -164,11 +178,11 @@ func TestCollectorLockAndMissingSamples(t *testing.T) {
 	if err := c.Collect(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	r := c.Report(ctx, db, now, 7, "", false)
+	r := c.Report(ctx, db, now, 7)
 	if !r.Points[6].Rules || r.Points[5].Rules || r.Points[6].Upstream || r.Points[6].DoH {
 		t.Fatal(r.Points[6])
 	}
-	if r := c.Report(ctx, db, now.Add(4*time.Minute), 7, "", false); r.Warning == "" {
+	if r := c.Report(ctx, db, now.Add(4*time.Minute), 7); r.Warning == "" {
 		t.Fatal("采样中断缺少提示")
 	}
 }

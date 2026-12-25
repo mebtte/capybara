@@ -240,6 +240,7 @@ test("代理流量快速切换时段后使用最新排行, 跨日过期的链接
   const { page, visit, button, list, layout } = await open(t, 320);
   const delayed = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
+  const renamed = "客厅电视盒";
   await page.route("**/api/session/proxy-traffic?*", async route => {
     const params = new URL(route.request().url()).searchParams;
     const report = proxyReport(params);
@@ -248,6 +249,7 @@ test("代理流量快速切换时段后使用最新排行, 跨日过期的链接
       await delayed.promise;
       report.devices[0].name = "过期结果";
     }
+    if (params.get("days") === "30") report.devices.find(row => row.id === source)!.name = renamed;
     await route.fulfill({ json: report });
   });
   await visit("proxy-traffic?days=7&date=2026-12-13");
@@ -260,9 +262,13 @@ test("代理流量快速切换时段后使用最新排行, 跨日过期的链接
   await button("近30天").tap();
   await list("设备").waitFor();
   delayed.resolve();
-  await page.getByText("客厅电视").waitFor();
+  const device = list("设备").getByText(renamed, { exact: true });
+  await device.waitFor();
   assert.equal(await button("近30天").getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator(".traffic-bar").count(), 30);
   assert.equal(await page.getByText("过期结果").count(), 0);
   await layout();
+  await device.tap();
+  await button("移除" + renamed).waitFor();
+  assert.equal(new URLSearchParams(page.url().split("?")[1]).get("source"), source);
 });

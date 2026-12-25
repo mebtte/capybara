@@ -35,6 +35,7 @@ func TestDNSArchiveWindowsAndRetry(t *testing.T) {
 				At: at, Rules: true, Queries: 5, Blocked: 2, DoH: true, Checks: 2, Healthy: 1,
 				LatencyMS: 12, LatencyCount: 1, Upstream: true, Requests: 4, Failures: 1,
 				Sources: map[string]uint64{"manual": 2}, Hits: map[string]uint64{"exact:example.org": 2},
+				Domains: map[string]uint64{"ads.example": 2}, Devices: map[string]uint64{"192.0.2.10": 2},
 			})
 			if at < until-day {
 				at += 3600
@@ -64,6 +65,14 @@ func TestDNSArchiveWindowsAndRetry(t *testing.T) {
 			last.Failures != tc.count || last.Sources["manual"] != tc.count*2 || last.Hits["exact:example.org"] != tc.count*2 {
 			t.Fatal(tc, last)
 		}
+		if tc.step >= 3600 {
+			if points[0].Domains["ads.example"] != 2 || points[0].Devices["192.0.2.10"] != 2 ||
+				last.Domains["ads.example"] != tc.count*2 || last.Devices["192.0.2.10"] != tc.count*2 {
+				t.Fatal("排行归档期限或计数有误", tc, points[0], last)
+			}
+		} else if len(last.Domains) != 0 || len(last.Devices) != 0 {
+			t.Fatal("排行重复归档", tc, last)
+		}
 	}
 }
 
@@ -73,11 +82,16 @@ func TestDNSArchiveLimitAndRollback(t *testing.T) {
 	row := model.Minute{At: end - 3600, Rules: true, Queries: 5, Hits: map[string]uint64{"x": 1}}
 	raw, _ := json.Marshal(row)
 	row.Hits = map[string]uint64{strings.Repeat("x", dnsBucketLimit-len(raw)+1): 1}
+	row.Domains = map[string]uint64{"ads.example": 1}
+	row.Devices = map[string]uint64{"192.0.2.10": 1}
 	if err := db.ArchiveDNS(t.Context(), time.Unix(end, 0).UTC(), []model.Minute{row}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readDNSHistory(t, db, 60, end); len(got) != 1 || got[0].Queries != 5 {
 		t.Fatal(len(got))
+	}
+	if got := readDNSHistory(t, db, 3600, end); len(got) != 1 || got[0].Queries != 5 || len(got[0].Domains) != 0 || len(got[0].Devices) != 0 {
+		t.Fatal("排行超限影响基础归档")
 	}
 	// 两个合法的分钟桶在合并到小时后超限, 分钟与 5 分钟的写入都应回滚.
 	next := model.Minute{At: row.At + 300, Rules: true, Queries: 12, Hits: map[string]uint64{"y": 1}}
@@ -89,6 +103,32 @@ func TestDNSArchiveLimitAndRollback(t *testing.T) {
 		got := readDNSHistory(t, db, step, end)
 		if len(got) != 1 || got[0].Queries != 5 {
 			t.Fatal(step, len(got))
+		}
+	}
+}
+
+func TestPruneDNSWithoutNewSamples(t *testing.T) {
+	db := openStore(t, filepath.Join(t.TempDir(), "data", "history.db"))
+	ctx := t.Context()
+	now := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	for _, age := range []int{91, 89} {
+		at := now.AddDate(0, 0, -age)
+		row := model.Minute{At: at.Unix(), Rules: true, Queries: 1, Blocked: 1,
+			Domains: map[string]uint64{"ads.example": 1}, Devices: map[string]uint64{"192.0.2.10": 1}}
+		if err := db.ArchiveDNS(ctx, at.Add(time.Hour), []model.Minute{row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows := readDNSHistory(t, db, 3600, now.Unix()); len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	for range 2 {
+		if err := db.PruneDNS(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		rows := readDNSHistory(t, db, 3600, now.Unix())
+		if len(rows) != 1 || rows[0].At != now.AddDate(0, 0, -89).Unix() || rows[0].Domains["ads.example"] != 1 || rows[0].Devices["192.0.2.10"] != 1 {
+			t.Fatal(rows)
 		}
 	}
 }

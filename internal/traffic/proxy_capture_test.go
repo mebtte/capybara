@@ -34,7 +34,7 @@ func saveProxySample(t *testing.T, db *store.Store, now time.Time, snap proxy.Tr
 
 func proxyView(t *testing.T, db *store.Store, now time.Time, snap proxy.TrafficSnapshot, q ProxyQuery) ProxyUsage {
 	t.Helper()
-	v, err := ProxyReport(t.Context(), db, now, snap, q)
+	v, err := ProxyReport(t.Context(), db, now, snap, q, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

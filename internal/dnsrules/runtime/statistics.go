@@ -14,17 +14,15 @@ type ruleKey struct{ match, name string }
 
 type bucket struct {
 	model.Minute
-	manual map[ruleKey]uint64
+	manual  map[ruleKey]uint64
+	devices map[netip.Addr]uint64
 }
 
 // 计数器归进程持有, 热更新匹配器时保留. 仅保存当前和前 5 个分钟桶.
 type statistics struct {
-	mu       sync.Mutex
-	started  int64
-	minutes  [6]bucket
-	token    string
-	since    int64
-	rankings rankings
+	mu      sync.Mutex
+	started int64
+	minutes [6]bucket
 }
 
 func (s *statistics) current(now time.Time) *bucket {
@@ -49,6 +47,21 @@ func increment[K comparable](counts *map[K]uint64, key K, limit int) {
 	}
 }
 
+func (b *bucket) rank(name string, peer netip.Addr) {
+	// 分钟内保留已收录的条目, 使每次读取的累计值可直接比较.
+	if b.Domains[name] != 0 {
+		b.Domains[name]++
+	} else if len(b.Domains) < model.MinuteDomainLimit {
+		// 经过后缀规则匹配的查询名仍需校验, 限制归档大小和显示内容.
+		if domain, err := dnsrules.NormalizeName(name); err == nil {
+			increment(&b.Domains, domain, model.MinuteDomainLimit)
+		}
+	}
+	if peer.IsValid() {
+		increment(&b.devices, peer.Unmap().WithZone(""), model.MinuteDeviceLimit)
+	}
+}
+
 // 直连与代理在规则服务完成一次匹配后共用同一入口. 旧版代理只提供域名.
 func (s *statistics) record(now time.Time, peer netip.Addr, name string, rule dnsrules.Rule, id string) {
 	if peer.IsLoopback() {
@@ -64,12 +77,7 @@ func (s *statistics) record(now time.Time, peer netip.Addr, name string, rule dn
 		if id != "" {
 			increment(&b.Sources, id, 129)
 		}
-		if s.token != "" {
-			s.rankings.domains.add(name, maxDomains)
-			if peer.IsValid() {
-				s.rankings.devices.add(peer, maxDevices)
-			}
-		}
+		b.rank(name, peer)
 	case "map":
 		b.Mapped++
 	case "allow":
@@ -87,23 +95,11 @@ func (s *statistics) record(now time.Time, peer netip.Addr, name string, rule dn
 	}
 }
 
-func (s *statistics) configure(now time.Time, token string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.current(now)
-	if s.token != token {
-		s.rankings = rankings{}
-		s.token, s.since = token, 0
-		if token != "" {
-			s.since = now.Unix()
-		}
-	}
-}
-
 func (s *statistics) snapshot(now time.Time) model.Snapshot {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	current := s.current(now)
-	out := model.Snapshot{StartedAt: s.started, Token: s.token, Since: s.since}
+	out := model.Snapshot{StartedAt: s.started}
 	for i := len(s.minutes) - 1; i >= 0; i-- {
 		at := current.At - int64(i)*60
 		if at < 0 {
@@ -116,6 +112,13 @@ func (s *statistics) snapshot(now time.Time) model.Snapshot {
 		m := b.Minute
 		m.Sources = maps.Clone(b.Sources)
 		m.SubscriptionHits = maps.Clone(b.SubscriptionHits)
+		m.Domains = maps.Clone(b.Domains)
+		if len(b.devices) > 0 {
+			m.Devices = make(map[string]uint64, len(b.devices))
+			for addr, count := range b.devices {
+				m.Devices[addr.String()] = count
+			}
+		}
 		for k, count := range b.manual {
 			if m.Hits == nil {
 				m.Hits = make(map[string]uint64, len(b.manual))
@@ -124,14 +127,5 @@ func (s *statistics) snapshot(now time.Time) model.Snapshot {
 		}
 		out.Minutes = append(out.Minutes, m)
 	}
-	if s.token == "" {
-		s.mu.Unlock()
-		return out
-	}
-	domains := s.rankings.domains.copy()
-	devices := s.rankings.devices.copy()
-	s.mu.Unlock()
-	out.Domains = top(domains, func(name string) string { return name })
-	out.Devices = top(devices, netip.Addr.String)
 	return out
 }

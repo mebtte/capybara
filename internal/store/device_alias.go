@@ -90,12 +90,12 @@ func (s *Store) SetDeviceAlias(ctx context.Context, mac, expected, alias string)
 	return alias, nil
 }
 
-// ProxyDeviceLabels 统计列表优先展示当前别名, 其次为自动名称. 忘记的设备保留历史名称至重连或过期.
+// ProxyDeviceLabels 返回别名与历史名称. 读取到当前设备名时, 只覆盖自动名称.
 func (s *Store) ProxyDeviceLabels(ctx context.Context, oldest string) (map[string]ProxyTrafficLabel, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT mac,alias,'' FROM device_aliases
-		UNION ALL SELECT mac,hostname,'' FROM device_history
+	rows, err := s.db.QueryContext(ctx, `SELECT mac,alias,'',1 FROM device_aliases
+		UNION ALL SELECT mac,hostname,'',0 FROM device_history
 		WHERE hostname<>'' AND mac NOT IN (SELECT mac FROM device_aliases)
-		UNION ALL SELECT mac,name,day FROM proxy_traffic_forgotten
+		UNION ALL SELECT mac,name,day,0 FROM proxy_traffic_forgotten
 		WHERE day>=? AND mac NOT IN (SELECT mac FROM device_aliases)`, oldest)
 	if err != nil {
 		return nil, err
@@ -105,7 +105,7 @@ func (s *Store) ProxyDeviceLabels(ctx context.Context, oldest string) (map[strin
 	for rows.Next() {
 		var mac string
 		var label ProxyTrafficLabel
-		if err := rows.Scan(&mac, &label.Name, &label.Deleted); err != nil {
+		if err := rows.Scan(&mac, &label.Name, &label.Deleted, &label.IsAlias); err != nil {
 			return nil, err
 		}
 		names[mac] = label

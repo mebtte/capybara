@@ -5,7 +5,6 @@ import { loadTimezones } from "../api/timezone";
 import { Icon } from "../components/Icon";
 import { useRouterClock } from "../hooks/useRouterClock";
 import { useSetting } from "../hooks/useSetting";
-import { PowerHistory } from "../reboot/PowerHistory";
 import { FirmwareRow } from "./firmware/FirmwareRow";
 import { HostnameEditor } from "./HostnameEditor";
 import { TimezoneEditor } from "./TimezoneEditor";
@@ -16,8 +15,7 @@ interface Props {
   onChange: (session: Session | null) => void;
 }
 
-function LocalTime({ time, onChange }: { time?: string; onChange: Props["onChange"] }) {
-  // 运行时长和设备时间共用读到的时钟, 包括打开记录弹窗前经过的时间.
+function LocalTime({ time }: { time?: string }) {
   const local = useRouterClock(time);
   return (
     <div className="system-row">
@@ -25,7 +23,6 @@ function LocalTime({ time, onChange }: { time?: string; onChange: Props["onChang
       {local ? (
         <p>{local.clock.toISOString().slice(0, 19).replace("T", " ")} <span className="text-muted">{local.offset}</span></p>
       ) : <p className="text-muted">—</p>}
-      <PowerHistory now={local?.now} onChange={onChange} />
     </div>
   );
 }
@@ -54,7 +51,7 @@ export function SystemPage({ session, onRename, onChange }: Props) {
           </>
         ) : <Spinner size="sm" />}
       </div>
-      <LocalTime time={saved?.routerTime} onChange={onChange} />
+      <LocalTime time={saved?.routerTime} />
       <FirmwareRow onChange={onChange} />
     </Card>
   );

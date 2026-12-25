@@ -5,7 +5,7 @@ import { dnsState, feed, mapped, preset } from "./dnsFixture.ts";
 export const now = Date.parse("2026-12-23T18:45:00+08:00") / 1000;
 
 // 整个页面共用同一份确定性样本, 便于核对时段合计, 来源排序和手工规则命中数.
-export function dnsReport(period: Period = "7d", enhanced = false): DnsStats {
+export function dnsReport(period: Period = "7d"): DnsStats {
   const start = "2026-12-23T00:00:00+08:00";
   const size = Number.parseInt(period, 10), step = 86400;
   const end = Date.parse(start) / 1000;
@@ -26,14 +26,15 @@ export function dnsReport(period: Period = "7d", enhanced = false): DnsStats {
   const manual = blocked - amounts.reduce((sum, n) => sum + n, 0);
   const sources = { "anti-ad": amounts[0], adrules: amounts[1], [feed.id]: amounts[2], "hagezi-light": amounts[3] };
   const domains = ["ads.example.org", "pixel.example.net", "track.example.com", "banners.example.net", "metrics.example.org"];
-  const rank = (domain: boolean) => !enhanced ? [] : Array.from({ length: 20 }, (_, i) => ({
+  const rank = (domain: boolean) => Array.from({ length: 20 }, (_, i) => ({
     name: domain ? domains[i] ?? "ads" + i + ".example.net" : "192.168.1." + (100 + i),
-    count: Math.ceil((domain ? 1274 : 2694) * (.74 ** i)),
+    count: Math.ceil((domain ? 180 : 380) * size * (.74 ** i)),
   }));
+  const deviceNames = ["客厅平板", "office-gateway-" + "a".repeat(48)];
   return {
-    start, revision: "5".repeat(32), enhanced, since: enhanced ? now - 86400 : 0, live: true, sampledAt: now, step, points,
+    start, live: true, sampledAt: now, step, points,
     sources: { ...sources, manual }, subscriptionHits: sources, hits: { "suffix:sponsor.example.org": manual },
-    domains: rank(true), devices: rank(false),
+    domains: rank(true), devices: rank(false).map((row, i) => i < deviceNames.length ? { ...row, deviceName: deviceNames[i] } : row),
   };
 }
 

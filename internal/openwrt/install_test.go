@@ -113,28 +113,51 @@ func newTestInstaller(t *testing.T) *testInstaller {
 
 func (s *testInstaller) attempt(t *testing.T) error {
 	t.Helper()
+	cleanupErr, err := s.installSource(t)
+	if cleanupErr != nil {
+		t.Fatal("clean up install source", cleanupErr)
+	}
+	if err == nil {
+		s.source = filepath.Join(s.root, layout.Program)
+	}
+	return err
+}
+
+func (s *testInstaller) installSource(t *testing.T) (error, error) {
+	t.Helper()
 	f, err := os.Open(s.source)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	return s.install(t.Context(), f, testInit)
+	return s.install(t.Context(), f, s.source, testInit)
 }
 
 func TestInstallService(t *testing.T) {
-	for _, from := range []string{"download", "installed"} {
+	for _, from := range []string{"download", "legacy"} {
 		t.Run(from, func(t *testing.T) {
 			s := newTestInstaller(t)
-			if from == "installed" {
+			if from == "legacy" {
 				if err := os.Rename(s.source, s.program); err != nil {
 					t.Fatal(err)
 				}
 				s.source = s.program
 			}
+			source := s.source
+			before, err := os.Stat(source)
+			if err != nil {
+				t.Fatal(err)
+			}
 			files := make(map[string]os.FileInfo)
-			files[s.source], _ = os.Stat(s.source)
 			if err := s.attempt(t); err != nil || s.starts != 1 || s.enables != 1 {
 				t.Fatal("install", err, s.starts, s.enables)
+			}
+			if from == "download" {
+				if _, err := os.Lstat(source); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("download remains after install", err)
+				}
+			} else if after, err := os.Stat(s.program); err != nil || !os.SameFile(before, after) {
+				t.Fatal("legacy program changed during install", err)
 			}
 			for path, target := range map[string]string{s.program: layout.Program, s.init: layout.Script, filepath.Join(s.root, layout.DataLink): layout.Data} {
 				if link, err := os.Readlink(path); err != nil || link != filepath.Join(s.root, target) {
@@ -150,9 +173,7 @@ func TestInstallService(t *testing.T) {
 				if err != nil || info.Mode() != 0755 {
 					t.Fatal(path, info, err)
 				}
-				if path != s.source {
-					files[path] = info
-				}
+				files[path] = info
 			}
 			if err := s.attempt(t); err != nil || s.starts != 1 || s.enables != 1 {
 				t.Fatal("reinstalled running service", err, s.starts, s.enables)
@@ -207,14 +228,85 @@ func TestInstallServiceRetry(t *testing.T) {
 		t.Run(fail, func(t *testing.T) {
 			s := newTestInstaller(t)
 			s.fail = fail
+			source := s.source
 			for range 2 {
 				if err := s.attempt(t); err == nil {
 					t.Fatal("accepted incomplete service state")
+				}
+				if data, err := os.ReadFile(source); err != nil || string(data) != testProgram {
+					t.Fatal("lost download during failed install", err)
 				}
 			}
 			s.fail = ""
 			if err := s.attempt(t); err != nil || s.starts != 1 || s.enables != 1 {
 				t.Fatal("retry", err, s.starts, s.enables)
+			}
+			if _, err := os.Lstat(source); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("download remains after successful retry", err)
+			}
+		})
+	}
+}
+
+func TestInstallKeepsReplacedSource(t *testing.T) {
+	s := newTestInstaller(t)
+	source, moved := s.source, s.source+".moved"
+	run := s.run
+	s.run = func(cmd *exec.Cmd) error {
+		if err := run(cmd); err != nil {
+			return err
+		}
+		if cmd.Args[1] == "enable" {
+			if err := os.Rename(source, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte(testProgram), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	}
+	if err := s.attempt(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{source, moved} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != testProgram {
+			t.Fatal("changed source file", path, err)
+		}
+	}
+}
+
+func TestInstallInSharedSourceDirectory(t *testing.T) {
+	for _, sticky := range []bool{false, true} {
+		name, mode := "writable", os.FileMode(0777)
+		if sticky {
+			name, mode = "sticky", mode|os.ModeSticky
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newTestInstaller(t)
+			dir := filepath.Join(s.root, "shared")
+			if err := os.Mkdir(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, mode); err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(dir, "download")
+			if err := os.Rename(s.source, source); err != nil {
+				t.Fatal(err)
+			}
+			s.source = source
+			cleanupErr, err := s.installSource(t)
+			if err != nil || !s.running || s.enables != 1 {
+				t.Fatal("install in shared directory", err, s.running, s.enables)
+			}
+			data, err := os.ReadFile(source)
+			if sticky {
+				if cleanupErr != nil || !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("clean up in sticky directory", cleanupErr, err)
+				}
+			} else if !errors.Is(cleanupErr, os.ErrPermission) || err != nil || string(data) != testProgram {
+				t.Fatal("retain download in writable directory", cleanupErr, err)
 			}
 		})
 	}

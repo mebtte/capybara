@@ -1,17 +1,15 @@
 import { validRouterTime } from "./time.ts";
 import { periods } from "./trafficPeriods.ts";
-import { isRevision } from "./revision.ts";
 import { readJSON, request, responseError, SessionError } from "./session.ts";
 
 export type Period = `${typeof periods[number]["days"]}d`;
-export interface EnhancedCommand { revision: string; enhanced: boolean }
 export interface Count { name: string; count: number }
+interface DeviceCount extends Count { deviceName?: string }
 const fields = ["queries", "blocked", "mapped", "allowed", "requests", "failures", "checks", "healthy",
   "latencyMs", "latencyCount", "fallbacks", "fallbackSeconds"] as const;
 export type Point = Record<typeof fields[number], number> & { at: number; rules: boolean; doh: boolean; upstream: boolean };
-export interface DnsStats extends EnhancedCommand {
+export interface DnsStats {
   start: string;
-  since: number;
   live: boolean;
   sampledAt: number;
   step: number;
@@ -20,7 +18,7 @@ export interface DnsStats extends EnhancedCommand {
   subscriptionHits: Record<string, number>;
   hits: Record<string, number>;
   domains: Count[];
-  devices: Count[];
+  devices: DeviceCount[];
   warning?: string;
 }
 
@@ -33,8 +31,7 @@ function timestamp(n: number) {
 }
 
 function validStats(data: DnsStats, days: number) {
-  if (!isRevision(data?.revision) || typeof data.enhanced !== "boolean" || !timestamp(data.since)
-    || typeof data.live !== "boolean" || !timestamp(data.sampledAt) || data.step !== 86400
+  if (typeof data?.live !== "boolean" || !timestamp(data.sampledAt) || data.step !== 86400
     || !Array.isArray(data.points) || data.points.length !== days
     || !validRouterTime(data.start) || data.points.at(-1)?.at !== Date.parse(data.start) / 1000
     || (data.warning !== undefined && typeof data.warning !== "string")) return false;
@@ -61,17 +58,15 @@ function validStats(data: DnsStats, days: number) {
   for (const key of ["domains", "devices"] as const) {
     const rows = data[key] ?? [];
     if (!Array.isArray(rows) || rows.length > 20 || rows.some(r => typeof r?.name !== "string" || !r.name || !natural(r.count))) return false;
-    data[key] = data.enhanced ? rows : [];
+    data[key] = rows;
   }
-  return true;
+  return data.devices.every(r => r.deviceName === undefined || typeof r.deviceName === "string");
 }
 
-export async function dnsStats(period: Period, signal: AbortSignal, command?: EnhancedCommand) {
+export async function dnsStats(period: Period, signal: AbortSignal) {
   const option = periods.find(p => p.days + "d" === period);
-  if (!option || command && (!isRevision(command.revision) || typeof command.enhanced !== "boolean")) {
-    throw new SessionError(400, "dnsStats");
-  }
-  const response = await request(`/api/session/dns-stats?range=${period}`, command ? "POST" : "GET", command, signal);
+  if (!option) throw new SessionError(400, "dnsStats");
+  const response = await request(`/api/session/dns-stats?range=${period}`, "GET", undefined, signal);
   if (response.status === 401) return null;
   if (!response.ok) throw responseError(response, "dnsStats");
   const data = await readJSON<DnsStats>(response, "dnsStats");

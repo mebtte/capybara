@@ -34,7 +34,7 @@ func fixture(t *testing.T) (*Service, func(string), func(string) []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{manifest: dir + "/rules", runDir: dir, binary: "test", socket: l, done: make(chan struct{}), enhanced: dir + "/enhanced",
+	s := &Service{manifest: dir + "/rules", runDir: dir, binary: "test", socket: l, done: make(chan struct{}),
 		inspect: func(context.Context) ([]byte, error) {
 			return []byte(`{"local":["+.lan","+.corp.example","nas.example"],"ports":[]}`), nil
 		},
@@ -53,7 +53,6 @@ func fixture(t *testing.T) (*Service, func(string), func(string) []byte) {
 	if err := s.refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	s.syncStats()
 	go s.serveProxy()
 	t.Cleanup(s.Close)
 	query := func(name string) []byte {

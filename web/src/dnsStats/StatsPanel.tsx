@@ -10,7 +10,7 @@ import { useDnsStats } from "./useDnsStats";
 
 export function StatsPanel({ doh = false, children }: { doh?: boolean; children: ReactNode }) {
   const [selected, setSelected] = useState<number>();
-  const { period, report, error, select, busy, coverage, total } = useDnsStats();
+  const { period, report, error, select, coverage, total } = useDnsStats();
   const metrics = doh ? dohMetrics : ruleMetrics;
   const title = doh ? "DoH 统计" : "域名统计";
   const today = report?.points.length === 1;
@@ -25,7 +25,7 @@ export function StatsPanel({ doh = false, children }: { doh?: boolean; children:
     <section className="dns-summary" aria-label={title}>
       <div className="host-line traffic-totals">
         <Card.Title><Icon name={doh ? "lock" : "hosts"} />{title}{children}</Card.Title>
-        <TrafficRange selected={period} onSelect={select} disabled={busy} />
+        <TrafficRange selected={period} onSelect={select} />
       </div>
       {!report && !error && <Spinner aria-label="正在读取统计" className="mx-auto my-6" />}
       {report && <>
